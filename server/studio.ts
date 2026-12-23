@@ -6,7 +6,9 @@ import { fromStage, isLive, poseAt } from '../shared/motion.ts'
 import { spoken } from '../shared/duck.ts'
 import { besides, joined, pausesIn, within, type Pause } from '../shared/pauses.ts'
 import type { SavedCharacter } from '../shared/presets.ts'
-import type { Asset, LayerOf, Project } from '../shared/schema.ts'
+import { beatsOf, recipeOf } from '../shared/recipe.ts'
+import { moments } from '../shared/reference.ts'
+import { tokensSchema, type Asset, type LayerOf, type Project, type Tokens } from '../shared/schema.ts'
 import type { Word } from '../shared/words.ts'
 import { assetPath } from './env.ts'
 import type { Speech } from './captions.ts'
@@ -127,11 +129,20 @@ export class Studio {
     const s = id ? await this.styles.find(id) : null
     this.#store.edit(this.styles.apply(this.#p, s, restyle), s ? `Apply the ${s.name} style` : 'Remove the style', source); return s
   }
-  async saveStyle(name: string, about: string, playbook: string, pictures: (times: number[]) => Promise<Buffer[]>, source: Source) {
-    const p = this.#p, { tokens, audio, pace } = Styles.of(p), d = p.settings.duration, tall = p.settings.height > p.settings.width, base = p.settings.style && (await this.styles.load()).find(s => s.id === p.settings.style!.id)
+  /** Exactly how the video was made. Speech is part of it when there is a model to listen with. */
+  async recipe(signal?: AbortSignal) {
+    const p = this.#p, said = this.#ears() && spoken(p, this.#library()).length ? await this.#speech.timeline('', signal).catch(e => { if (signal?.aborted) throw e; return null }) : null
+    if (this.#p.id !== p.id) throw new EditError('Another project was opened meanwhile.')
+    return recipeOf(p, said)
+  }
+  async saveStyle(o: { name: string; about: string; playbook: string; tokens?: { colors?: Partial<Tokens['colors']>; headingFont?: string; bodyFont?: string }; from?: { recipe: string; pictures: Buffer[] } }, pictures: (times: number[]) => Promise<Buffer[]>, source: Source) {
+    const { name, about, playbook } = o, p = this.#p, made = Styles.of(p), { audio, pace } = made, d = p.settings.duration, tall = p.settings.height > p.settings.width, base = p.settings.style && (await this.styles.load()).find(s => s.id === p.settings.style!.id)
+    const tokens = tokensSchema.parse({ ...made.tokens, ...(o.tokens?.headingFont ? { headingFont: o.tokens.headingFont } : {}), ...(o.tokens?.bodyFont ? { bodyFont: o.tokens.bodyFont } : {}), colors: { ...made.tokens.colors, ...o.tokens?.colors } })
     const text = playbook.trim() || base?.playbook.replace(/^# .*/, `# ${name}`) || `# ${name}\n\n${about || 'Made from a finished project.'}\n\n## Pacing\n- Something new starts about every ${pace} seconds.\n\n## Structure\n- Things arrive with "${tokens.motion.transition}".${tokens.motion.maxZoom ? `\n- The camera goes no closer than ${tokens.motion.maxZoom}×.` : ''}\n\n## Never\n- ${tall ? 'Never place text in the bottom 15% of a tall video.' : 'No text smaller than 40 pixels.'}`
-    const s = await this.styles.save({ name, about, tokens, audio: { ...audio, sounds: base?.audio.sounds ?? {} }, playbook: text }, await pictures([0.2, 0.5, 0.8].map(k => d * k)))
-    this.#store.edit([{ op: 'set_project', patch: { style: { id: s.id, name: s.name, tokens: s.tokens } } }], `Save the ${s.name} style`, source); return s
+    const s = await this.styles.save({ name, about, tokens, audio: { ...audio, sounds: base?.audio.sounds ?? {} }, playbook: text, recipe: o.from?.recipe ?? await this.recipe() }, o.from?.pictures ?? await pictures(moments(beatsOf(p).map(b => b.at), 0, d, 6)))
+    // A style learned from someone else's video isn't what this project looks like, so the project stays as it is.
+    if (!o.from) this.#store.edit([{ op: 'set_project', patch: { style: { id: s.id, name: s.name, tokens: s.tokens } } }], `Save the ${s.name} style`, source)
+    return s
   }
   async spawn(o: { id?: string; cast?: SavedCharacter['cast']; at: number; layer?: Record<string, unknown> }, source: Source) {
     const c = o.id ? await this.characters.find(o.id) : null, cast = c ? await this.characters.ready(c, async (f, name) => (await this.#store.importFile(f, name)).id) : o.cast, id = `${(c?.name ?? 'character').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'character'}-${Math.random().toString(36).slice(2, 6)}`

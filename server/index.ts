@@ -29,8 +29,10 @@ import { SOUNDS } from './library.ts'
 import { Attachments, NOTHING, type Enclosed } from './attach.ts'
 import { voiceIn } from './voice.ts'
 import { Local } from './local.ts'
-import { References } from './reference.ts'
-import { site, sitesIn } from '../shared/reference.ts'
+import { contactSheet, References } from './reference.ts'
+import { beatsOf } from '../shared/recipe.ts'
+import { moments, site, sitesIn } from '../shared/reference.ts'
+import { PLAIN } from '../shared/style.ts'
 import { Speech } from './captions.ts'
 import { LocalAssistant } from './local-assistant.ts'
 import { MAKERS } from '../shared/sound.ts'
@@ -301,6 +303,7 @@ async function drawThumb(id: string) {
   if (thumbs.size > 200) thumbs.clear()
   thumbs.set(key, jpg); return jpg
 }
+const stills = async (p: Project, times: number[], width: number) => Promise.all((await pictures(p, times, width)).map(d => d.canvas.encode('jpeg', 84)))
 const source = (v: unknown): Source => v === 'claude' ? 'claude' : 'you'
 
 async function sendFile(req: IncomingMessage, res: ServerResponse, root: string, name: string, cache = 'no-cache') {
@@ -437,13 +440,19 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     case 'POST /api/beats': return send(res, 200, await studio.beats(String(b.asset ?? '')))
     case 'POST /api/lipsync': return send(res, 200, await studio.lipsync(String(b.layer ?? ''), String(b.clip ?? ''), source(b.source)))
     case 'POST /api/styles/apply': { const s = await studio.applyStyle(b.id ? String(b.id) : null, b.restyle === true, source(b.source)); return send(res, 200, s ?? {}) }
+    case 'POST /api/recipe': {
+      const p = store.project, tall = p.settings.height > p.settings.width, d = p.settings.duration
+      return send(res, 200, await store.using(async () => { const recipe = await studio.recipe(gone(res)), times = moments(beatsOf(p).map(b => b.at), 0, d, tall ? 24 : 20); return { recipe, times, picture: await contactSheet(await stills(p, times, tall ? 200 : 320), times, tall ? 8 : 5, p.settings.height / p.settings.width) } }))
+    }
     case 'POST /api/styles/save': {
       const name = String(b.name ?? '').trim().slice(0, 80); if (!name) throw new EditError('Give the style a name.')
-      const shots = async (times: number[]) => Promise.all((await pictures(store.project, times, store.project.settings.width >= store.project.settings.height ? 960 : 540)).map(d => d.canvas.encode('jpeg', 84)))
-      return send(res, 200, await store.using(() => studio.saveStyle(name, String(b.about ?? '').slice(0, 300), String(b.playbook ?? '').slice(0, 40000), shots, source(b.source))))
+      const from = b.reference ? await references.study(String(b.reference)) : undefined, tokens = b.tokens && typeof b.tokens === 'object' ? b.tokens as object : undefined
+      if (tokens) shaped(tokensSchema, { ...PLAIN, ...tokens, colors: { ...PLAIN.colors, ...(tokens as { colors?: object }).colors } })
+      return send(res, 200, await store.using(() => studio.saveStyle({ name, about: String(b.about ?? '').slice(0, 300), playbook: String(b.playbook ?? '').slice(0, 40000), tokens, from }, times => stills(store.project, times, store.project.settings.width >= store.project.settings.height ? 960 : 540), source(b.source))))
     }
     case 'POST /api/styles/update': {
-      const was = await studio.styles.find(b.id), s = await studio.styles.save({ id: was.id, name: String(b.name ?? was.name).trim().slice(0, 80) || was.name, about: String(b.about ?? was.about).slice(0, 300), tokens: b.tokens ? shaped(tokensSchema, b.tokens) : was.tokens, audio: b.audio ? shaped(styleSoundSchema, b.audio) : was.audio, playbook: typeof b.playbook === 'string' ? b.playbook.slice(0, 40000) : was.playbook })
+      const was = await studio.styles.find(b.id); if (!was.mine) throw new EditError('That style comes with the app, so it can\'t be changed. Save one of your own.')
+      const s = await studio.styles.save({ id: was.id, name: String(b.name ?? was.name).trim().slice(0, 80) || was.name, about: String(b.about ?? was.about).slice(0, 300), tokens: b.tokens ? shaped(tokensSchema, b.tokens) : was.tokens, audio: b.audio ? shaped(styleSoundSchema, b.audio) : was.audio, playbook: typeof b.playbook === 'string' ? b.playbook.slice(0, 40000) : was.playbook })
       if (store.project.settings.style?.id === was.id) await studio.applyStyle(s.id, false, 'you')
       return send(res, 200, s)
     }

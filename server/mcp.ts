@@ -9,6 +9,7 @@ import { WARDROBE } from '../shared/wardrobe.ts'
 import { groups } from '../shared/words.ts'
 import { recipeSchema } from '../shared/synth.ts'
 import { stepLabel } from '../shared/steps.ts'
+import { missing, PARTS } from '../shared/recipe.ts'
 import { closeSounds, remaining, type SoundState } from '../shared/sound.ts'
 import { VERSION } from '../shared/version.ts'
 
@@ -153,23 +154,35 @@ server.registerTool('find_beats', {
 }, async a => say(text(await call('/api/beats', { asset: a.asset_id }))))
 server.registerTool('check_video', { title: 'Check before exporting', description: 'Looks for missing files, text off the picture or under the buttons of phone apps, clips longer than their footage, empty ends and sound that is too loud.', annotations: read }, async () => say(text(await call('/api/check', {}))))
 
-type StyleInfo = { id: string; name: string; about: string; mine: boolean; playbook: string; references: string[]; tokens: unknown; audio: unknown }
+type StyleInfo = { id: string; name: string; about: string; mine: boolean; playbook: string; recipe: string; references: string[]; tokens: unknown; audio: unknown }
+const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/), plain = z.enum(['sans', 'serif', 'poster', 'mono']).optional()
 server.registerTool('list_styles', { title: 'List styles', description: 'The saved styles: a look (colors, letters, captions, motion), sound choices and written rules for editing. Also says which one the project uses.', annotations: read }, async () => { const [list, s] = await Promise.all([call<StyleInfo[]>('/api/styles'), call<State>('/api/state')]); return say(text({ using: s.project.settings.style?.id ?? null, styles: list.map(({ id, name, about, mine }) => ({ id, name, about, mine })) })) })
 server.registerTool('apply_style', {
   title: 'Apply a style', description: 'Gives the project a style. Colors written as $primary, $accent, $bg and $text, text with a role, captions with styled:true and motion called "style" change at once. Read its rules with get_style_playbook before editing in it.',
   inputSchema: { style_id: z.string().describe('empty removes the style'), restyle_existing: z.boolean().default(false).describe('also makes text and captions that are already there follow it') }, annotations: write,
 }, async a => { const s = await call<StyleInfo>('/api/styles/apply', { id: a.style_id, restyle: a.restyle_existing, source: 'claude' }); return say(text(s.id ? { applied: s.id, tokens: s.tokens } : 'The style was removed.')) })
-server.registerTool('get_style_playbook', { title: 'Read a style\'s rules', description: 'The written editing rules of a style, its sounds and up to three reference frames. Follow them while you edit in that style.', inputSchema: { style_id: z.string() }, annotations: read }, async a => {
+server.registerTool('get_style_playbook', { title: 'Read a style\'s rules', description: 'The written rules of a style, how the video it came from was made (scene by scene, with the measurements), its sounds and up to four frames of it. Follow them while you edit in that style: the rules first, and the breakdown for exact numbers.', inputSchema: { style_id: z.string() }, annotations: read }, async a => {
   const s = (await call<StyleInfo[]>('/api/styles')).find(s => s.id === a.style_id || s.name.toLowerCase() === a.style_id.toLowerCase())
   if (!s) throw new Error('There is no such style. list_styles shows them.')
-  const pics = await Promise.all(s.references.slice(0, 3).map(async (f): Promise<Content | null> => { const r = await fetch(`${BASE}/style/${s.id}/${encodeURIComponent(f)}`).catch(() => null); return r?.ok ? { type: 'image', data: Buffer.from(await r.arrayBuffer()).toString('base64'), mimeType: /png$/i.test(f) ? 'image/png' : 'image/jpeg' } : null }))
-  return say(text({ name: s.name, about: s.about, playbook: s.playbook, sounds: s.audio, tokens: s.tokens }), ...pics.filter(p => p !== null))
+  const pics = await Promise.all(s.references.slice(0, 4).map(async (f): Promise<Content | null> => { const r = await fetch(`${BASE}/style/${s.id}/${encodeURIComponent(f)}`).catch(() => null); return r?.ok ? { type: 'image', data: Buffer.from(await r.arrayBuffer()).toString('base64'), mimeType: /png$/i.test(f) ? 'image/png' : 'image/jpeg' } : null }))
+  return say(text({ name: s.name, about: s.about, playbook: s.playbook, ...(s.recipe ? { howItWasMade: s.recipe } : {}), sounds: s.audio, tokens: s.tokens }), ...pics.filter(p => p !== null))
 })
+const HOW = `Go deep: someone who never saw the video has to be able to make another one like it from your words alone. For every part give the actual numbers (seconds, sizes as parts of the picture, zoom, volumes, colors as #hex), say why it works, and give an example with its time. Use these headings, all of them: ${PARTS.map(p => `## ${p}`).join(', ')}. "Recreate it step by step" is a numbered list in the order of work, naming the layers, motion presets and tools to use.`
+server.registerTool('analyze_video', {
+  title: 'Analyze how the video is made', description: 'Measures the open project in depth: rhythm, every scene with what is where and how it moves, text and caption treatments with sizes, camera, motion, colors and sound, with a picture of moments from start to end. Read it before writing the rules of a style with save_style_from_project, or when the user asks how a video works.', annotations: read,
+}, async () => { const r = await call<{ recipe: string; times: number[]; picture: string }>('/api/recipe', {}); return say(text(`${r.recipe}\n\nThe picture shows these moments, left to right and then down: ${r.times.join(', ')}. Look closer with render_frames wherever the numbers don't explain what you see.\n\nWhen you write a style from this: ${HOW}`), { type: 'image', data: r.picture, mimeType: 'image/jpeg' }) })
 server.registerTool('save_style_from_project', {
-  title: 'Save this look as a style', description: 'Makes a reusable style from the project: its colors, letters, captions, color correction, motion and pace, with three frames as reference. Only when the user asks. Write the playbook yourself: pacing, structure and things never to do, as short Markdown lists.',
-  inputSchema: { name: z.string().min(1).max(80), description: z.string().max(300).default(''), playbook: z.string().max(20000).default('') }, annotations: write,
-}, async a => { const s = await call<StyleInfo>('/api/styles/save', { name: a.name, about: a.description, playbook: a.playbook, source: 'claude' }); return say(text({ saved: s.id, tokens: s.tokens })) })
-
+  title: 'Save this look as a style', description: `Makes a reusable style from the project, or from a reference video: its colors, letters, captions, color correction and motion, a measured breakdown, six frames, and rules you write. Only when the user asks. First call analyze_video (or watch_reference and look_at_reference for a reference) and look closely at how the video works. ${HOW}`,
+  inputSchema: { name: z.string().min(1).max(80), description: z.string().max(300).default('').describe('one or two sentences on what the video is and what makes it feel the way it does'), playbook: z.string().max(40000).describe('the full breakdown, as Markdown'),
+    style_id: z.string().optional().describe('an own style whose rules and description this replaces, keeping its look. Leave out to make a new one'),
+    reference: z.string().optional().describe('from watch_reference, when the style comes from that video instead of the project. Give colors and fonts too, as seen in it'),
+    colors: z.object({ primary: hex, accent: hex, bg: hex, text: hex }).partial().optional(), heading_font: plain, body_font: plain }, annotations: write,
+}, async a => {
+  const gaps = missing(a.playbook)
+  if (gaps.length) throw new Error(`The style was not saved yet. The playbook says too little under: ${gaps.join(', ')}. ${HOW} Call ${a.reference ? 'look_at_reference' : 'analyze_video'} if you haven't, then try again.`)
+  if (a.style_id) { const s = await call<StyleInfo>('/api/styles/update', { id: a.style_id, playbook: a.playbook, ...(a.description ? { about: a.description } : {}) }); return say(text({ updated: s.id })) }
+  const s = await call<StyleInfo>('/api/styles/save', { name: a.name, about: a.description, playbook: a.playbook, reference: a.reference, source: 'claude', tokens: { ...(a.colors ? { colors: a.colors } : {}), ...(a.heading_font ? { headingFont: a.heading_font } : {}), ...(a.body_font ? { bodyFont: a.body_font } : {}) } }); return say(text({ saved: s.id, tokens: s.tokens, ...(a.reference ? { note: 'Saved from the reference. The project itself was not changed. Use apply_style if the user wants it here.' } : {}) }))
+})
 server.registerTool('list_characters', { title: 'List characters and clothes', description: 'Saved 2D characters to put in the video, the poses and faces they know, and the hats, hair, clothes and props for each place on the body.', inputSchema: { slot: z.enum(SLOTS).optional().describe('only the clothes for this place') }, annotations: read }, async a => {
   const list = await call<{ id: string; name: string; mine: boolean; base: string }[]>('/api/characters')
   return say(text({ characters: list.map(({ id, name, mine, base }) => ({ id, name, mine, ...(base ? { outfitOf: base } : {}) })), wardrobe: Object.fromEntries((a.slot ? [a.slot] : SLOTS).map((s: string) => [s, WARDROBE.filter(i => i.slot === s).map(i => i.id)])), poses: POSES, faces: FACES }))

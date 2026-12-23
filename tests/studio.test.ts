@@ -1,4 +1,6 @@
 // Looks and listens to small made-up files, and drives the new tools through the real server and connection.
+import { applyEdits, newProject } from '../shared/edits.ts'
+import { missing, PARTS, recipeOf } from '../shared/recipe.ts'
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -64,8 +66,13 @@ test('the assistant pins, reframes, finds beats and cuts pauses', async () => {
 test('styles are applied, saved, changed and deleted', async () => {
   assert.ok(!(await use('apply_style', { style_id: 'arcade', restyle_existing: true })).error)
   let p = await project(); assert.equal(p.settings.style!.id, 'arcade'); assert.notEqual((p.layers.find(l => l.id === 'tag') as LayerOf<'text'>).role, '')
-  const saved = await use('save_style_from_project', { name: 'My show', playbook: '# Mine\n- Cut fast.' }); assert.ok(!saved.error, saved.text)
-  const id = JSON.parse(saved.text).saved, book = await use('get_style_playbook', { style_id: 'My show' }); assert.match(book.text, /Cut fast/); assert.equal(book.pictures, 3)
+  const seen = await use('analyze_video', {}); assert.match(seen.text, /## Scene by scene/); assert.match(seen.text, /## Rhythm/); assert.equal(seen.pictures, 1)
+  // Thin rules are sent back, and nothing is saved.
+  const thin = await use('save_style_from_project', { name: 'My show', playbook: '# Mine\n- Cut fast.' }); assert.ok(thin.error); assert.match(thin.text, /too little under: In short, Hook/)
+  const deep = `# My show\n\n${PARTS.map(p => `## ${p}\n- Cut fast, about every 2.5 seconds, and let the last word of each line land on the cut.`).join('\n\n')}`
+  const saved = await use('save_style_from_project', { name: 'My show', playbook: deep, colors: { accent: '#12ab34' } }); assert.ok(!saved.error, saved.text); assert.match(saved.text, /#12ab34/)
+  const id = JSON.parse(saved.text).saved, book = await use('get_style_playbook', { style_id: 'My show' }); assert.match(book.text, /Cut fast/); assert.match(book.text, /howItWasMade.*Scene by scene/); assert.equal(book.pictures, 4)
+  assert.ok(!(await use('save_style_from_project', { name: 'x', style_id: id, playbook: deep.replaceAll('2.5', '3.5') })).error); assert.match((await use('get_style_playbook', { style_id: id })).text, /3\.5 seconds.*howItWasMade.*Scene/); assert.ok((await use('save_style_from_project', { name: 'x', style_id: 'arcade', playbook: deep })).error)
   const s = (await (await fetch(`${BASE}/api/styles`)).json()).find((x: { id: string }) => x.id === id)
   assert.equal((await post('/api/styles/update', { id, tokens: { ...s.tokens, colors: { ...s.tokens.colors, accent: '#00ff00' } } })).status, 200); assert.equal((await project()).settings.style!.tokens.colors.accent, '#00ff00')
   assert.equal((await post('/api/styles/update', { id, tokens: { ...s.tokens, colors: { accent: 'nope' } } })).status, 400)
@@ -100,4 +107,12 @@ test('color tables, ramps, green screens and characters come out in the exported
   const px = async (a: number, b: number) => [...(await run(['-ss', '0.5', '-i', x.file, '-frames:v', '1', '-vf', `crop=2:2:${a}:${b},format=rgb24`, '-f', 'rawvideo', '-'])).stdout.subarray(0, 3)]
   const mid = await px(320, 180), edge = await px(20, 20)
   assert.ok(mid[0] < 40 && mid[1] > 210 && mid[2] > 210, `${mid}`); assert.ok(edge.every(v => v < 40), `${edge}`)
+})
+test('a video is taken apart into a recipe with its real numbers', () => {
+  const p = applyEdits(newProject('r'), [{ op: 'set_project', patch: { duration: 10, handheld: 1 } }, { op: 'add_marker', marker: { at: 0, name: 'Hook' } }, { op: 'add_marker', marker: { at: 4, name: 'Proof' } },
+    { op: 'add_layer', layer: { type: 'text', id: 'a', text: 'Look at this', start: 0.5, duration: 2, x: 960, y: 200, size: 108, enter: { preset: 'pop', duration: 0.4 } } }, { op: 'add_layer', layer: { type: 'shape', id: 'b', start: 4, duration: 5, w: 960, h: 540, fill: '#ff0000' } }, { op: 'add_layer', layer: { type: 'text', id: 'h', text: 'Unseen', hidden: true } }, { op: 'add_camera', move: { at: 5, zoom: 2, duration: 0.8 } }] as never)
+  const r = recipeOf(p, [{ text: 'Hello', start: 4.2, end: 4.6 }, { text: 'there', start: 4.6, end: 5 }])
+  for (const x of [/0s to 4s, Hook/, /4s to 10s, Proof/, /0\.5s: text "Look at this", top \(50% across, 19% down\), for 2 s\. It comes in with pop over 0\.4 s/, /10% of the short side/, /50% of the width and 50% of the height/, /5s to 2× in 0\.8 s/, /Said: "Hello there"/, /handheld movement of 1/, /#ff0000/, /no sound/, /120 words a minute/]) assert.match(r, x)
+  assert.doesNotMatch(r, /Unseen|undefined|NaN|Infinity/); assert.doesNotMatch(recipeOf(newProject('e')), /undefined|NaN|Infinity/)
+  assert.equal(missing('').length, PARTS.length); assert.deepEqual(missing(PARTS.map(x => `## ${x}\n${'word '.repeat(20)}`).join('\n')), [])
 })

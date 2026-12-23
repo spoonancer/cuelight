@@ -15,7 +15,7 @@ async function put(file: string, data: string | Buffer) { const tmp = `${file}.$
 const pretty = (v: unknown) => JSON.stringify(v, null, 2)
 const folders = async (dir: string) => (await readdir(dir, { withFileTypes: true }).catch(() => [])).filter(d => d.isDirectory() && ID.test(d.name)).map(d => d.name)
 
-/** Styles: each is a folder with tokens.json, audio.json, PLAYBOOK.md and a few reference pictures, so it can be shared or edited by hand. */
+/** Styles: each is a folder with tokens.json, audio.json, PLAYBOOK.md, RECIPE.md and a few reference pictures, so it can be shared or edited by hand. */
 export class Styles {
   list: SavedStyle[] = STYLES
   async load() {
@@ -23,7 +23,7 @@ export class Styles {
       const dir = path.join(STYLE_DIR, id)
       try {
         const { name, about, ...tokens } = await json(path.join(dir, 'tokens.json'))
-        return { id, name: String(name ?? id).slice(0, 80), about: String(about ?? '').slice(0, 300), tokens: tokensSchema.parse(tokens), audio: styleSoundSchema.parse(await json(path.join(dir, 'audio.json')).catch(() => ({}))), playbook: (await readFile(path.join(dir, 'PLAYBOOK.md'), 'utf8').catch(() => '')).slice(0, 40000),
+        return { id, name: String(name ?? id).slice(0, 80), about: String(about ?? '').slice(0, 300), tokens: tokensSchema.parse(tokens), audio: styleSoundSchema.parse(await json(path.join(dir, 'audio.json')).catch(() => ({}))), playbook: (await readFile(path.join(dir, 'PLAYBOOK.md'), 'utf8').catch(() => '')).slice(0, 40000), recipe: (await readFile(path.join(dir, 'RECIPE.md'), 'utf8').catch(() => '')).slice(0, 40000),
           references: (await readdir(path.join(dir, 'references')).catch(() => [])).filter(f => /\.(jpe?g|png|webp)$/i.test(f)).sort().slice(0, 6), mine: true }
       } catch (e) { console.warn(`The style in ${id} could not be read: ${(e as Error).message}`); return null }
     }))
@@ -32,10 +32,10 @@ export class Styles {
   }
   async find(id: unknown) { const s = (await this.load()).find(s => s.id === id || s.name.toLowerCase() === String(id).toLowerCase()); if (!s) throw new EditError(`There is no style "${String(id)}". list_styles shows them.`); return s }
   picture(id: string, file: string) { return ID.test(id) && path.basename(file) === file ? { dir: path.join(STYLE_DIR, id, 'references'), name: file } : null }
-  async save(s: { id?: string; name: string; about: string; tokens: Tokens; audio: StyleSound; playbook: string }, pictures?: Buffer[]) {
+  async save(s: { id?: string; name: string; about: string; tokens: Tokens; audio: StyleSound; playbook: string; recipe?: string }, pictures?: Buffer[]) {
     const id = s.id && ID.test(s.id) && !STYLES.some(x => x.id === s.id) ? s.id : slug(s.name), dir = path.join(STYLE_DIR, id)
     await mkdir(path.join(dir, 'references'), { recursive: true })
-    await Promise.all([put(path.join(dir, 'tokens.json'), pretty({ name: s.name, about: s.about, ...tokensSchema.parse(s.tokens) })), put(path.join(dir, 'audio.json'), pretty(styleSoundSchema.parse(s.audio))), put(path.join(dir, 'PLAYBOOK.md'), s.playbook)])
+    await Promise.all([put(path.join(dir, 'tokens.json'), pretty({ name: s.name, about: s.about, ...tokensSchema.parse(s.tokens) })), put(path.join(dir, 'audio.json'), pretty(styleSoundSchema.parse(s.audio))), put(path.join(dir, 'PLAYBOOK.md'), s.playbook), ...(s.recipe === undefined ? [] : [put(path.join(dir, 'RECIPE.md'), s.recipe)])])
     if (pictures) await Promise.all(pictures.map((b, i) => put(path.join(dir, 'references', `frame-${i + 1}.jpg`), b)))
     return this.find(id)
   }

@@ -54,6 +54,8 @@ Open the **Transcript** panel and press **Listen to the video**. Select words an
 
 A style holds colors, letters, captions, motion, sounds and written rules for the assistant. Choose one with nothing selected, under **Style**, or press **Styles** to see them all. Colors named after the style, such as Style accent, change with it. Save the look of a finished video as a style of your own and use it again.
 
+A saved style also explains how to make another video like it. Cuelight measures every scene: what is where, sizes, timing, camera moves, text, colors and sounds. Claude or ChatGPT then studies the video and writes a full breakdown, from the hook to a step-by-step recipe. That uses some of your plan, and you can turn it off when you save. You can also ask for a style based on a reference video.
+
 ## Characters
 
 Press **Character** to add one at the playhead, then change its hair, clothes, props and body in the **Characters** panel. Save it, or save another outfit of it, for other videos. In **Properties** you choose poses and faces from the playhead, where it looks and what it reaches for, and which voice recording moves its mouth.

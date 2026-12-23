@@ -9,6 +9,7 @@ import { pipeline } from 'node:stream/promises'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { EditError } from '../shared/edits.ts'
 import { moments, pacing, type ReferenceState } from '../shared/reference.ts'
+import { recipeFrom } from '../shared/recipe.ts'
 import { groups, type Word } from '../shared/words.ts'
 import type { Speech } from './captions.ts'
 import { FFMPEG, probe, run } from './ffmpeg.ts'
@@ -196,15 +197,27 @@ export class References {
     // Evenly spaced, because how something moves shows best at a steady beat.
     return { about: { from: r2(from), to: r2(to), cutsAt: a.cuts.filter(t => t >= from && t <= to), ...(words ? { said: this.#lines(words, from, to).slice(0, 150) } : {}) }, ...await this.#sheet(a, Array.from({ length: 12 }, (_, i) => r2(from + (to - from) * (i + 0.5) / 12)), a.width >= a.height ? 3 : 4) }
   }
-  async #sheet(a: About, times: number[], across: number) {
-    const file = path.join(HOME, a.id, a.file), gap = 6, w = Math.floor((1536 - gap * (across - 1)) / across), h = Math.round(w * a.height / a.width), small = Math.min(w, 1280), pics: (Buffer | null)[] = []
-    let next = 0; await Promise.all(Array.from({ length: 5 }, async () => { while (next < times.length) { const i = next++, r = await run(['-v', 'error', '-ss', String(Math.max(0, Math.min(times[i], a.seconds - 0.08))), '-i', file, '-frames:v', '1', '-vf', `scale=${small}:-2`, '-c:v', 'mjpeg', '-q:v', '4', '-f', 'image2pipe', '-'], 30000); pics[i] = r.code === 0 && r.stdout.length ? r.stdout : null } }))
-    const rows = Math.ceil(times.length / across), c = createCanvas(w * across + gap * (across - 1), h * rows + gap * (rows - 1)), x = c.getContext('2d')
-    x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height)
-    for (const [i, p] of pics.entries()) {
-      const l = (i % across) * (w + gap), t = Math.floor(i / across) * (h + gap), s = `${times[i]}s`; if (p) x.drawImage(await loadImage(p), l, t, w, h)
-      x.font = '18px "CL Sans Semibold", sans-serif'; const wide = x.measureText(s).width + 12; x.fillStyle = 'rgba(0,0,0,.75)'; x.fillRect(l, t, wide, 26); x.fillStyle = '#fff'; x.fillText(s, l + 6, t + 19)
-    }
-    return { times, picture: (await c.encode('jpeg', 80)).toString('base64') }
+  /** What a style keeps of a reference: how it was made, and six moments of it. */
+  async study(id: string) {
+    const a = await this.#read(id); if (!a) throw new EditError('That reference is no longer kept. Call watch_reference with its link again.')
+    return { recipe: recipeFrom(a, pacing(a.cuts, a.seconds), Object.values(a.said)[0] ?? null), pictures: (await this.#grab(a, moments(a.cuts, 0, a.seconds, 6), 960)).filter(p => p !== null) }
   }
+  async #grab(a: About, times: number[], width: number) {
+    const file = path.join(HOME, a.id, a.file), pics: (Buffer | null)[] = []; let next = 0
+    await Promise.all(Array.from({ length: 5 }, async () => { while (next < times.length) { const i = next++, r = await run(['-v', 'error', '-ss', String(Math.max(0, Math.min(times[i], a.seconds - 0.08))), '-i', file, '-frames:v', '1', '-vf', `scale=${width}:-2`, '-c:v', 'mjpeg', '-q:v', '4', '-f', 'image2pipe', '-'], 30000); pics[i] = r.code === 0 && r.stdout.length ? r.stdout : null } }))
+    return pics
+  }
+  async #sheet(a: About, times: number[], across: number) {
+    return { times, picture: await contactSheet(await this.#grab(a, times, Math.min(1280, Math.floor(1536 / across))), times, across, a.height / a.width) }
+  }
+}
+/** One picture showing many moments, each labeled with its time. */
+export async function contactSheet(pics: (Buffer | null)[], times: number[], across: number, ratio: number) {
+  const gap = 6, w = Math.floor((1536 - gap * (across - 1)) / across), h = Math.round(w * ratio), rows = Math.ceil(times.length / across), c = createCanvas(w * across + gap * (across - 1), h * rows + gap * (rows - 1)), x = c.getContext('2d')
+  x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height)
+  for (const [i, p] of pics.entries()) {
+    const l = (i % across) * (w + gap), t = Math.floor(i / across) * (h + gap), s = `${times[i]}s`; if (p) x.drawImage(await loadImage(p), l, t, w, h)
+    x.font = '18px "CL Sans Semibold", sans-serif'; const wide = x.measureText(s).width + 12; x.fillStyle = 'rgba(0,0,0,.75)'; x.fillRect(l, t, wide, 26); x.fillStyle = '#fff'; x.fillText(s, l + 6, t + 19)
+  }
+  return (await c.encode('jpeg', 80)).toString('base64')
 }

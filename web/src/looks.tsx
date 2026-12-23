@@ -1,11 +1,11 @@
 /** Parts of the Properties panel for color, mixing, depth, speed, following, sound and 3D scenes. */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Activity, Box, Crosshair, Gauge, LoaderCircle, Orbit, Palette, Plus, Rabbit, RotateCcw, ScanFace, Snail, Snowflake, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Activity, Box, Crosshair, Gauge, LoaderCircle, Orbit, Palette, Plus, Rabbit, RotateCcw, ScanFace, Snail, Snowflake, Sparkles, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { BLENDS, EASES, gradeSchema, type AudioClip, type Grade, type Item3, type Layer, type LayerOf, type Project } from '../../shared/schema.ts'
 import type { Edit } from '../../shared/edits.ts'
 import { contentAt, fileAt } from '../../shared/ramp.ts'
 import { SFX_SLOTS, type SavedStyle } from '../../shared/presets.ts'
-import { current, edit, notify, post, setTool, sounds, subscribe } from './client.ts'
+import { chat, current, edit, notify, post, setTool, sounds, subscribe } from './client.ts'
 import { c, check, Control, Fields, List, n, nice, pick, slide, t, type Row } from './fields.tsx'
 import { player } from './player.ts'
 
@@ -107,15 +107,18 @@ export function StyleGroup({ p }: { p: Project }) {
 /** Everything about styles: choosing one, its colors, its rules for the assistant, and saving the look of this video as a new one. */
 export function StylesDialog({ close }: { close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null), v = useSyncExternalStore(subscribe, current)!, [list, load] = useStyles(), [at, setAt] = useState(v.project.settings.style?.id ?? ''), [name, setName] = useState(''), job = useJob(), s = list.find(x => x.id === at) ?? list[0], using = v.project.settings.style?.id === s?.id, library = useSyncExternalStore(subscribe, sounds)?.library ?? []
-  const [rules, setRules] = useState(''), [sure, setSure] = useState(false)
+  const [rules, setRules] = useState(''), [sure, setSure] = useState(false), [deep, setDeep] = useState(true), talk = useSyncExternalStore(subscribe, chat), able = !!talk && talk.account === 'plan' && (talk.provider === 'claude' || talk.provider === 'chatgpt'), who = talk?.provider === 'chatgpt' ? 'ChatGPT' : 'Claude'
+  // The assistant may have rewritten a style.
+  useEffect(() => { if (talk && !talk.busy) load() }, [talk?.busy])
+  const explain = (x: SavedStyle) => post('/api/assistant/send', { text: `Write a deep breakdown of my style "${x.name}", so another video like it can be made from the description alone. Read it with get_style_playbook (style_id ${x.id}), study how its video was made and look closely at the frames. Then save the breakdown and a better description with save_style_from_project, giving style_id ${x.id}. Don't change the video.`, selected: null, playhead: player.time }).then(() => notify(`${who} is studying the video. The description is updated when it's done.`)).catch(e => notify(e.message, true))
   useEffect(() => { ref.current!.showModal() }, [])
   useEffect(() => { setRules(s?.playbook ?? ''); setSure(false) }, [s?.id, s?.playbook])
-  const save = () => void job.run('Saving the look of this video', async () => { const got = await post<SavedStyle>('/api/styles/save', { name: name.trim() }); setName(''); load(); setAt(got.id); notify(`Saved the ${got.name} style.`) })
+  const save = () => void job.run('Saving the look of this video', async () => { const got = await post<SavedStyle>('/api/styles/save', { name: name.trim() }); setName(''); load(); setAt(got.id); if (able && deep && !talk!.busy) await explain(got); else notify(`Saved the ${got.name} style.`) })
   const change = (patch: object) => void job.run('', async () => { await post('/api/styles/update', { id: s.id, ...patch }); load() })
   return <dialog ref={ref} className="browser styles" onClose={close} onClick={e => { if (e.target === ref.current) ref.current!.close() }}><div>
     <header><h2>Styles</h2><button className="icon" aria-label="Close" onClick={() => ref.current!.close()}><X /></button></header>
     <div className="styling"><div className="pickstyle" role="listbox" aria-label="Styles">{list.map(x => <button key={x.id} role="option" aria-selected={x.id === s?.id} onClick={() => setAt(x.id)}><span className="dots">{Object.values(x.tokens.colors).map((q, i) => <i key={i} style={{ background: q }} />)}</span><span>{x.name}{x.id === v.project.settings.style?.id && <small>in use</small>}</span></button>)}
-      <form onSubmit={e => { e.preventDefault(); if (name.trim()) save() }}><label className="field"><span>Save this video's look as a style</span><input placeholder="Name" maxLength={80} value={name} onChange={e => setName(e.target.value)} /></label><button disabled={!name.trim() || !!job.busy}><Plus />Save</button></form><Working what={job.busy} /></div>
+      <form onSubmit={e => { e.preventDefault(); if (name.trim()) save() }}><label className="field"><span>Save this video's look as a style</span><input placeholder="Name" maxLength={80} value={name} onChange={e => setName(e.target.value)} /></label>{able && <label className="check"><input type="checkbox" checked={deep} onChange={e => setDeep(e.target.checked)} />Have {who} describe in depth how to recreate it</label>}<button disabled={!name.trim() || !!job.busy}><Plus />Save</button></form><Working what={job.busy} /></div>
       {s && <section><h3>{s.name}</h3><p>{s.about || 'Your own style.'}</p>
         <div className="refs">{s.references.map(f => <img key={f} alt="" src={`/style/${s.id}/${encodeURIComponent(f)}`} />)}</div>
         <div className="actions"><button className="primary" disabled={using} onClick={() => void applyStyle(s.id).then(() => notify(`Using the ${s.name} style.`))}>{using ? 'In use' : 'Use this style'}</button><button onClick={() => void applyStyle(s.id, true).then(() => notify('Everything on the timeline now follows the style.'))}>Use it and restyle my text</button>{using && <button onClick={() => void applyStyle(null)}>Stop using it</button>}
@@ -124,7 +127,8 @@ export function StylesDialog({ close }: { close: () => void }) {
           <h4>Letters and motion</h4><Fields key={`m${s.id}`} row={{ ...s.tokens, ...s.tokens.motion, loudness: s.audio.loudness, duck: s.audio.duck }} set={x => { const [k, val] = Object.entries(x)[0]; change(k in s.tokens ? { tokens: { ...s.tokens, [k]: val } } : k in s.tokens.motion ? { tokens: { ...s.tokens, motion: { ...s.tokens.motion, [k]: val } } } : { audio: { ...s.audio, [k]: val } }) }}
             list={[pick('headingFont', 'Headings', ['sans', 'serif', 'poster', 'mono']), pick('bodyFont', 'Body text', ['sans', 'serif', 'poster', 'mono']), slide('stiffness', 'Snappiness', 40, 500, 5, 10, 1000), slide('damping', 'Calmness', 4, 40, 1, 1, 100), n('maxZoom', 'Closest zoom (0 is any)', 0.1, 0, 20), n('duck', 'Music under speech (dB)', 1, 0, 40), n('loudness', 'Loudness (LUFS)', 1, -40, 0)]} />
           <h4>Sounds</h4>{library.length ? <div className="fields">{Object.entries(SFX_SLOTS).map(([k, label]) => <label className="field" key={k}><span>{label}</span><select value={s.audio.sounds[k as keyof typeof SFX_SLOTS]?.id ?? ''} onChange={e => { const x = library.find(l => l.id === e.target.value), next: Record<string, unknown> = { ...s.audio.sounds }; if (x) next[k] = { id: x.id, name: x.name.slice(0, 120) }; else delete next[k]; change({ audio: { ...s.audio, sounds: next } }) }}><option value="">Any that fits</option>{library.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>)}</div> : <p className="hint">Sounds you make are kept in your library, and can then be given a job in the style.</p>}
-          <h4>Rules for the assistant</h4><textarea rows={12} aria-label="Rules for the assistant" value={rules} onChange={e => setRules(e.target.value)} onBlur={() => { if (rules !== s.playbook) change({ playbook: rules }) }} /></>
+          <h4>How to recreate it</h4>{able && <button disabled={talk!.busy} onClick={() => void explain(s)}><Sparkles />{talk!.busy ? `${who} is working` : `Have ${who} describe it in depth`}</button>}<p className="hint">The assistant follows this when it edits in the style. You can change it.</p><textarea rows={16} aria-label="Rules for the assistant" value={rules} onChange={e => setRules(e.target.value)} onBlur={() => { if (rules !== s.playbook) change({ playbook: rules }) }} />
+          {s.recipe && <details><summary>Measured from the video</summary><pre>{s.recipe}</pre></details>}</>
           : <><h4>Rules for the assistant</h4><pre>{s.playbook}</pre><p className="hint">This style comes with the app. Use it, change the video as you like, and save that as a style of your own.</p></>}
       </section>}</div></div></dialog>
 }

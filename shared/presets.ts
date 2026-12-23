@@ -8,9 +8,9 @@ export const styleSoundSchema = z.strictObject({
   sounds: z.partialRecord(z.enum(Object.keys(SFX_SLOTS) as [keyof typeof SFX_SLOTS]), z.strictObject({ id: z.string().max(80), name: z.string().max(120) })).default({}).describe('sounds of the library, by what they are for'),
 })
 export type StyleSound = z.infer<typeof styleSoundSchema>
-export type SavedStyle = { id: string; name: string; about: string; tokens: Tokens; audio: StyleSound; playbook: string; references: string[]; mine: boolean }
+export type SavedStyle = { id: string; name: string; about: string; tokens: Tokens; audio: StyleSound; playbook: string; /** How the video it came from was made, as measured. */ recipe: string; references: string[]; mine: boolean }
 type Parts = { colors: Tokens['colors']; headingFont?: string; bodyFont?: string; captions?: object; callout?: object; motion?: object; look?: object | null; shading?: string }
-const make = (id: string, name: string, about: string, t: Parts, playbook: string, audio: object = {}): SavedStyle => ({ id, name, about, tokens: tokensSchema.parse({ captions: {}, callout: {}, motion: {}, ...t }), audio: styleSoundSchema.parse(audio), playbook, references: [], mine: false })
+const make = (id: string, name: string, about: string, t: Parts, playbook: string, audio: object = {}): SavedStyle => ({ id, name, about, tokens: tokensSchema.parse({ captions: {}, callout: {}, motion: {}, ...t }), audio: styleSoundSchema.parse(audio), playbook, recipe: '', references: [], mine: false })
 
 export const STYLES: SavedStyle[] = [
   make('clean-demo', 'Clean demo', 'Calm and clear, for showing how something works', { colors: { primary: '#2f6df6', accent: '#ffb020', bg: '#101725', text: '#ffffff' }, captions: { look: 'color' }, motion: { transition: 'fade', stiffness: 150, damping: 20, maxZoom: 2.2 } },

@@ -95,7 +95,8 @@ COLOR, CROPPING AND MIXING
 
 STYLES
 - A style sets the look of a video in one place. When the project has one (settings.style), read get_style_playbook first and follow its rules, then use its tokens: colors $primary, $accent, $bg and $text anywhere a color goes, role heading, body, callout or label on text, font heading or body, styled:true on captions, and "style" as enter, exit or ease. If the style changes later, all of that changes with it.
-- apply_style only when the user asks or agrees. Its sounds list library sounds for transitions, pop-ins, big moments and clicks: use those before others. save_style_from_project makes a new style, only when asked.
+- apply_style only when the user asks or agrees. Its sounds list library sounds for transitions, pop-ins, big moments and clicks: use those before others. save_style_from_project makes a new style, only when asked: study the video first with analyze_video, look at the frames, and write a deep breakdown that explains how to make another one like it.
+- get_style_playbook also returns howItWasMade: the measured scenes, sizes, timings and sounds of the video the style came from. To recreate that video with new content, keep its scenes, rhythm and sizes, and change the words and pictures.
 
 CHARACTERS
 - spawn_character adds one, and list_characters shows who there is and every piece of clothing. Clothes with $primary and $accent match the style. equip_character changes them.
