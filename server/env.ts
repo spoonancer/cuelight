@@ -7,7 +7,7 @@ import type { Env, Picture } from '../shared/render.ts'
 import { renderAt } from '../shared/render.ts'
 import { isLive } from '../shared/motion.ts'
 import { FFMPEG, FROM_HDR, guess, probe, run, stop } from './ffmpeg.ts'
-import { FONTS, PROJECTS } from './paths.ts'
+import { FONTS, projectDir } from './paths.ts'
 
 /** Same files the editor loads, so text wraps identically in the preview and the export. */
 export const FONT_FILES: Record<string, string> = {
@@ -23,7 +23,7 @@ for (const [family, file] of Object.entries(FONT_FILES))
   if (!GlobalFonts.registerFromPath(path.join(FONTS, file), family)) throw new Error(`Could not load the font ${file}. Run npm install again.`)
 
 const images = new Map<string, Picture>()
-export const assetPath = (p: Project, file: string) => path.join(PROJECTS, p.id, 'assets', path.basename(file))
+export const assetPath = (p: Project, file: string) => path.join(projectDir(p.id), 'assets', path.basename(file))
 
 /** A drawing made as code, drawn again at a larger size. Null when there is no code or no need. */
 async function redrawn(p: Project, id: string, file: string, im: { width: number; height: number }, scale: number) {

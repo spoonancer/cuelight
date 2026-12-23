@@ -64,7 +64,7 @@ test('a 4K clip keeps every pixel in a 4K video, and a 1080p one reads the small
   // Borrowing the clip for another project brings the original with it, and deleting it removes both.
   const from = (await state()).project.id; await post('/api/projects/create', { name: 'Five' })
   const r = await post('/api/assets/from-project', { id: from, assets: [a.id] }); assert.equal(r.status, 200, r.data.error)
-  const id = (await state()).project.id, files = async () => readdir(path.join(dir, 'projects', id, 'assets')), b = (await state()).project.assets[0]
+  const files = async () => readdir(path.join(dir, 'projects', 'Five', 'assets')), b = (await state()).project.assets[0]
   assert.ok((await files()).includes(b.original.file)); await edits({ op: 'remove_asset', id: b.id }); await post('/api/projects/open', { id: from }); assert.deepEqual(await files(), [])
 })
 test('2K works for upright videos too, and text is drawn sharp instead of stretched', async () => {

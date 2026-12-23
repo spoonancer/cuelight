@@ -162,7 +162,7 @@ export class WebEnv implements Env {
   }
   scratch(slot: string, w: number, h: number) {
     let c = this.#scratch.get(slot)
-    if (!c || c.canvas.width !== w || c.canvas.height !== h) { const el = document.createElement('canvas'); el.width = w; el.height = h; this.#scratch.set(slot, c = el.getContext('2d')!) }
+    if (!c || c.isContextLost() || c.canvas.width !== w || c.canvas.height !== h) { const el = document.createElement('canvas'); el.width = w; el.height = h; this.#scratch.set(slot, c = el.getContext('2d')!) }
     c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, w, h)
     return c
   }

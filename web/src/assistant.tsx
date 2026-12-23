@@ -127,7 +127,7 @@ export function AssistantPanel() {
   const { tips } = useApp(), s = useSyncExternalStore(subscribe, chat), { project: p, selected, picks, log: history } = useView()!, att = useChips(p.id), [over, setOver] = useState(false), pick = useRef<HTMLInputElement>(null), [text, write] = useState(draft), setText = (t: string) => { draft = t; write(t) }, log = useRef<HTMLDivElement>(null), time = useRef<HTMLSpanElement>(null)
   const asked = useRef(''), stick = useRef(true), [fresh, setFresh] = useState(false)
   useEffect(() => { if (s && asked.current !== s.provider) { asked.current = s.provider; if (s.account === 'checking' && s.provider !== 'other') void run('check') } }, [s])
-  useEffect(() => { if (stick.current && log.current) log.current.scrollTop = log.current.scrollHeight }, [s])
+  useEffect(() => { if (stick.current && log.current) log.current.scrollTop = log.current.scrollHeight }, [s, text, att.chips.length])
   useEffect(() => { const f = () => { if (time.current) time.current.textContent = clock(player.time) }; f(); return player.on(f) })
   if (!s) return <aside className="assistant" aria-label="Assistant" />
   if (s.provider === 'other') return <aside className="assistant" aria-label="Assistant"><header aria-label="Assistant"><ProviderSwitch /></header><div className="log"><OtherApps /></div></aside>
@@ -149,7 +149,7 @@ export function AssistantPanel() {
       {!ready && !s.busy && <Account s={s} />}
       {ready && s.provider === 'local' && !s.messages.length && <p className="weak"><CircleAlert />The local model only manages simple single edits. Switch to Claude or ChatGPT for anything more.</p>}
       {ready && tips && !s.messages.length && <div className="gate"><h3>What should happen on screen?</h3><p>{s.provider === 'local' ? 'Ask for one small change at a time.' : 'Ask for a scene, a change or an opinion.'} You'll see each edit as it's made, and you can undo it.</p>{(s.provider === 'local' ? SIMPLE : IDEAS).map(i => <button key={i} className="idea" onClick={() => void send(i)}>{i}</button>)}</div>}
-      {s.messages.map(m => <div key={m.id} className={`msg ${m.role}`}>{m.parts.map((x, i) => <PartView key={i} part={x} />)}</div>)}
+      {s.messages.map(m => <div key={m.id} className={m.role === 'you' ? 'msg you' : 'msg reply'}>{m.parts.map((x, i) => <PartView key={i} part={x} />)}</div>)}
       {s.busy && !s.question && !s.messages.at(-1)?.parts.length && <p className="hint" role="status">Starting {called(s.provider)}</p>}
       {s.question && <Ask key={s.question.id} q={s.question} />}
       {!s.busy && !!s.group && history.at(-1)?.group === s.group && <button className="takeback" title="Takes back everything the assistant changed in its last reply" onClick={undo}><Undo2 />Undo this reply's changes</button>}

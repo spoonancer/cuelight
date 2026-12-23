@@ -47,7 +47,7 @@ export class Attachments {
     const a = this.#store.project.assets.find(a => a.id === assetId)
     if (!a) throw new EditError('That file is no longer in the project.')
     await mkdir(this.#dir, { recursive: true })
-    const id = `att-${randomUUID().slice(0, 8)}`, item = { ...await this.#look(id, a.name, path.join(this.#store.dir(), 'assets', a.file)), assetId: a.id }
+    const id = `att-${randomUUID().slice(0, 8)}`, item = { ...await this.#store.using(() => this.#look(id, a.name, path.join(this.#store.dir(), 'assets', a.file))), assetId: a.id }
     this.#items.set(id, item); return show(item)
   }
   async #jpeg(data: Buffer | string, to: string) {

@@ -21,7 +21,8 @@ export class Speech {
   constructor(store: Store, local: Local, library: () => { id: string; kind: string }[]) { this.#store = store; this.#local = local; this.#library = library }
 
   /** The words in one file. They are kept beside it, so a file is only ever listened to once for each language. */
-  async words(assetId: string, language = '', signal?: AbortSignal): Promise<Word[]> {
+  words(assetId: string, language = '', signal?: AbortSignal): Promise<Word[]> { return this.#store.using(() => this.#words(assetId, language, signal)) }
+  async #words(assetId: string, language: string, signal?: AbortSignal): Promise<Word[]> {
     if (language && !/^[a-z]{2,3}$/.test(language)) throw new EditError('Give the language as a short code, such as "en" or "es".')
     const p = this.#store.project, a = p.assets.find(a => a.id === assetId), dir = path.join(this.#store.dir(), 'assets')
     if (!a) throw new EditError('That file is no longer in the project.')

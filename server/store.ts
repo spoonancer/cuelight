@@ -1,17 +1,18 @@
-import { randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { constants, mkdirSync, renameSync } from 'node:fs'
 import { copyFile, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { applyEdits, EditError, formatOf, newProject, parseProject } from '../shared/edits.ts'
 import { FORMAT, type Asset, type Project } from '../shared/schema.ts'
 import { FROM_HDR, guess, probe, run } from './ffmpeg.ts'
-import { PROJECTS, safeName } from './paths.ts'
+import { folderOf, freeName, projectDir, PROJECTS, safeName, setFolder, setProjectFolders } from './paths.ts'
 
 export type Source = 'you' | 'claude'
 export type LogEntry = { id: number; label: string; source: Source; group?: string }
 type Step = { project: Project; entry: LogEntry }
 
+const ID = /^[\w-]{1,64}$/
 const IMAGES = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.svg'])
 const AUDIO = new Set(['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg', '.oga', '.opus', '.aif', '.aiff', '.wma', '.caf'])
 const VIDEO = new Set(['.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'])
@@ -43,27 +44,73 @@ export class Store {
   get importing() { return this.#importing > 0 }
   onChange: () => void = () => {}
 
-  dir(id = this.project.id) { return path.join(PROJECTS, id) }
+  dir(id = this.project.id) { return projectDir(id) }
+  #using = 0
+  /** Set by whoever else needs the files to stay where they are, such as an export. */
+  held: () => boolean = () => false
+  /** Keeps project folders where they are while something reads or writes in them. */
+  async using<T>(job: () => Promise<T>): Promise<T> {
+    this.#using++
+    try { return await job() } finally { if (!--this.#using && this.#late.size) this.tidy() }
+  }
+  /** Projects whose folder still has to get its new name. */
+  #late = new Set<string>()
+  #retry: NodeJS.Timeout | undefined
+  /** Gives folders the name of their project. It waits its turn after saving, and for anything that is using the files. */
+  tidy(...ids: string[]) {
+    for (const id of ids) this.#late.add(id)
+    this.#saving = this.#saving.then(async () => {
+      if (!this.#late.size) return
+      const all = await this.list()
+      for (const id of [...this.#late]) {
+        if (this.#using || this.locked || this.held()) return
+        const p = all.find(p => p.id === id)
+        this.#late.delete(id)
+        if (!p || p.newer) continue
+        const from = folderOf(id), to = freeName(PROJECTS, id === this.project?.id ? this.project.settings.name : p.name, from)
+        if (from === to) continue
+        // In one go, so nothing can ask for the folder between the two.
+        try { renameSync(path.join(PROJECTS, from), path.join(PROJECTS, to)); setFolder(id, to); this.#moves++; this.#sounds.clear() }
+        catch { this.#late.add(id) } // Windows refuses while a file in it is open
+      }
+      clearTimeout(this.#retry)
+      if (this.#late.size) { this.#retry = setTimeout(() => this.tidy(), 2000); this.#retry.unref() }
+    }).catch(e => { console.warn(`Project folders were not renamed: ${e.message}`) })
+  }
+  async tidyAll() { this.tidy(...(await this.list()).map(p => p.id)); await this.#saving }
+  /** Counts renamed folders, so a list made meanwhile is made again. */
+  #moves = 0
   state() {
     return { project: this.project, revision: this.revision, canUndo: this.#past.length > 0, canRedo: this.#future.length > 0, log: this.#past.slice(-40).map(s => s.entry), saveError: this.saveError }
   }
 
-  async list() {
+  async list(): Promise<{ folder: string; id: string; newer: boolean; name: string; duration: number; width: number; height: number; modified: number }[]> {
+    const moves = this.#moves, root = PROJECTS
     await mkdir(PROJECTS, { recursive: true })
     const found = await Promise.all((await readdir(PROJECTS, { withFileTypes: true })).filter(d => d.isDirectory()).map(async d => {
       const file = path.join(PROJECTS, d.name, 'project.json')
       try {
         const [text, info] = await Promise.all([readFile(file, 'utf8'), stat(file)])
-        const s = JSON.parse(text).settings
-        return { id: d.name, name: String(s.name), duration: Number(s.duration), width: Number(s.width), height: Number(s.height), modified: info.mtimeMs }
+        const p = JSON.parse(text), s = p.settings
+        return { folder: d.name, id: String(p.id), newer: formatOf(p) > FORMAT, name: String(s.name), duration: Number(s.duration), width: Number(s.width), height: Number(s.height), modified: info.mtimeMs }
       } catch { return null }
     }))
-    return found.filter(x => x !== null).sort((a, b) => b.modified - a.modified)
+    if (moves !== this.#moves || root !== PROJECTS) return this.list()
+    // A folder copied by hand holds the same id twice. The one already known keeps it, and the other gets its own.
+    const all = found.filter(x => x !== null), known = (p: { id: string; folder: string }) => folderOf(p.id) === p.folder ? 0 : 1, ids = new Map<string, string>()
+    for (const p of all.sort((a, b) => known(a) - known(b) || (a.folder < b.folder ? -1 : 1))) {
+      if (!ID.test(p.id) || ids.has(p.id)) p.id = `${p.id.replace(/[^\w-]/g, '').slice(0, 50) || 'project'}-${createHash('sha256').update(p.folder).digest('hex').slice(0, 6)}`
+      ids.set(p.id, p.folder)
+    }
+    setProjectFolders(ids)
+    return all.sort((a, b) => b.modified - a.modified)
   }
   async read(id: string): Promise<Project> {
-    if (!/^[\w-]{1,64}$/.test(id)) throw new EditError('That is not a project id.')
+    if (!ID.test(id)) throw new EditError('That is not a project id.')
     let text: string
-    try { text = await readFile(path.join(PROJECTS, id, 'project.json'), 'utf8') } catch { throw new EditError(`There is no project "${id}".`) }
+    const get = () => readFile(path.join(this.dir(id), 'project.json'), 'utf8')
+    // It may have been moved or renamed by hand since the last look.
+    try { text = await get().catch(async () => { await this.list(); return get() }) } catch { throw new EditError(`There is no project "${id}".`) }
     return { ...parseProject(JSON.parse(text)), id }
   }
   /** Before an older project is saved in the current format, the file is kept as it was. */
@@ -76,15 +123,21 @@ export class Store {
     const p = await this.read(id)
     await this.#keep(id)
     await writeSafely(path.join(this.dir(id), 'project.json'), JSON.stringify(applyEdits(p, [{ op: 'set_project', patch: { name } }]), null, 1))
+    this.tidy(id); await this.#saving
   }
-  async duplicate(id: string) {
+  duplicate(id: string) { return this.using(() => this.#duplicate(id)) }
+  async #duplicate(id: string) {
     await this.#saving
     const p = id === this.project.id ? this.project : await this.read(id), copy = `${id.replace(/-[0-9a-f]{6}$/, '').slice(0, 50)}-${randomUUID().slice(0, 6)}`
+    this.#claim(copy, `${p.settings.name} copy`)
     await cp(path.join(this.dir(id), 'assets'), path.join(this.dir(copy), 'assets'), { recursive: true }).catch(async e => { if (e.code !== 'ENOENT') { await rm(this.dir(copy), { recursive: true, force: true }); throw new EditError(`The project could not be copied: ${e.message}`) } await mkdir(path.join(this.dir(copy), 'assets'), { recursive: true }) })
     await writeSafely(path.join(this.dir(copy), 'project.json'), JSON.stringify({ ...p, id: copy, settings: { ...p.settings, name: `${p.settings.name} copy`.slice(0, 120) } }, null, 1))
     return copy
   }
-  async open(id: string) {
+  /** Makes a new project's folder, so nothing else can take the name. */
+  #claim(id: string, name: string) { mkdirSync(PROJECTS, { recursive: true }); const f = freeName(PROJECTS, name); mkdirSync(path.join(PROJECTS, f)); setFolder(id, f) }
+  open(id: string) { return this.using(() => this.#open(id)) }
+  async #open(id: string) {
     // The project may be the one that is open, with its last edit still on the way to the disk.
     await this.#saving
     const project = await this.read(id)
@@ -95,6 +148,7 @@ export class Store {
   async create(name: string, settings: object = {}) {
     const slug = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'project'
     const blank = newProject(`${slug}-${randomUUID().slice(0, 6)}`, name), p = parseProject({ ...blank, settings: { ...blank.settings, ...settings } })
+    this.#claim(p.id, name)
     await mkdir(path.join(this.dir(p.id), 'assets'), { recursive: true })
     await this.close()
     this.#reset(p); this.#save(); await this.#saving
@@ -106,14 +160,17 @@ export class Store {
     await this.create('My first video')
   }
   #reset(p: Project) { this.project = p; this.#past = []; this.#future = []; this.revision++; this.onChange() }
+  #misnamed(p: Project) { const f = folderOf(p.id); return freeName(PROJECTS, p.settings.name, f) !== f }
   #save() {
     const p = this.project
     this.#saving = this.#saving.then(() => writeSafely(path.join(this.dir(p.id), 'project.json'), JSON.stringify(p, null, 1)))
       .then(() => { this.saveError = '' }, e => { this.saveError = `Could not save: ${e.message}`; this.onChange() })
+    if (this.#misnamed(p)) this.tidy(p.id)
   }
   saved() { return this.#saving }
   /** Finishes saving, then removes the copies of deleted files. Until now undo could still bring them back. */
-  async close() {
+  close() { return this.using(() => this.#close()) }
+  async #close() {
     await this.#saving
     if (!this.project || this.saveError) return
     const kept = new Set(this.project.assets.map(a => a.id)), dir = path.join(this.dir(), 'assets')
@@ -158,7 +215,7 @@ export class Store {
   /** Copies a file into the project, converting it to something both the browser and the exporter read well. */
   async importFile(file: string, name: string, library?: string): Promise<Asset> {
     this.#free(); this.#importing++
-    try { return await this.#take(file, name, library) } finally { this.#importing-- }
+    try { return await this.using(() => this.#take(file, name, library)) } finally { this.#importing-- }
   }
   async #take(file: string, name: string, library?: string): Promise<Asset> {
     const ext = path.extname(name).toLowerCase(), project = this.project, dir = path.join(this.dir(), 'assets')
@@ -224,12 +281,12 @@ export class Store {
     const dir = path.join(this.dir(), 'assets'), file = path.join(dir, `${id}.sound.flac`)
     let job = this.#sounds.get(file)
     if (!job) {
-      job = (async () => {
+      job = this.using(async () => {
         if (await stat(file).then(() => true, () => false)) return file
         const tmp = path.join(dir, `${id}.sound.part`), r = await run(['-v', 'error', '-y', '-i', path.join(dir, a.file), '-vn', '-ac', '2', '-ar', '48000', '-c:a', 'flac', '-sample_fmt', 's16', '-f', 'flac', tmp])
         if (r.code !== 0) { await rm(tmp, { force: true }); throw new EditError('The sound of that video could not be read.') }
         await rename(tmp, file); return file
-      })()
+      })
       this.#sounds.set(file, job); job.catch(() => this.#sounds.delete(file))
     }
     return job
@@ -237,7 +294,7 @@ export class Store {
   /** Copies files over from another project. The two stay separate, so deleting one later never affects the other. */
   async importFrom(id: string, ids: string[]): Promise<Asset[]> {
     this.#free(); this.#importing++
-    try {
+    try { return await this.using(async () => {
       const here = this.project.id, to = path.join(this.dir(), 'assets'), from = path.join(this.dir(id), 'assets')
       if (id === here) throw new EditError('Those files are already in this project.')
       const wanted = (await this.read(id)).assets.filter(a => ids.includes(a.id))
@@ -254,7 +311,7 @@ export class Store {
         this.#add(here, made)
       } catch (e) { for (const f of copied) await rm(f, { force: true }).catch(() => {}); throw e }
       return made
-    } finally { this.#importing-- }
+    }) } finally { this.#importing-- }
   }
   /** Notes which sound in the library a file is a copy of, in every step of the history. */
   link(assetId: string, library: string) {

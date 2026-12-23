@@ -2,9 +2,17 @@
 export type Change = { version: string; date: string; added?: string[]; fixed?: string[]; notes?: string[] }
 
 export const CHANGES: Change[] = [
-  { version: '0.3.0-beta.7', date: '2026-12-23',
-    added: ['Move every part of the window. Drag a panel by its name to another place, stack panels as tabs, and drag the edges between them to resize', 'Open the player, the assistant, the timeline or any other panel in its own window, for example on a second screen. Close it and it goes back where it was', 'Float a panel over the others, and make it see-through', 'Layouts, at the top: four ready-made ones, and you can save your own', 'The assistant shows and hides with ⌘J, or Ctrl J on Windows'],
-    fixed: ['The top of the assistant panel fits again, with the button for a new conversation back in view'] },
+  { version: '0.3.2', date: '2026-12-23',
+    added: ["A project's folder has the project's name, and is renamed as soon as you rename the project. Folders you already have are renamed the first time you open this version"],
+    fixed: ['No more large gaps between the lines of a reply in the chat'],
+    notes: ["Versions before this one can't open a project whose folder name has spaces or accents. It opens again once you update"] },
+  { version: '0.3.1', date: '2026-12-23',
+    fixed: ['The chat box grows as you type, so you can see your whole message. Very long messages scroll'] },
+  { version: '0.3.0', date: '2026-12-23',
+    added: ['Move every part of the window. Drag a panel by its name to another place, stack panels as tabs, and drag the edges between them to resize', 'Open the player, the assistant, the timeline or any other panel in its own window, for example on a second screen. Close it and it goes back where it was', 'Float a panel over the others, and make it see-through', 'Layouts, at the top: four ready-made ones, and you can save your own', 'The assistant shows and hides with ⌘J, or Ctrl J on Windows',
+      'Coming from 0.2.2: 2K and 4K videos, exports drawn by your graphics card, real tracks, captions made on your computer, a sound library, free sounds made with code, attachments in the chat, and one undo for everything the assistant did in a reply. The beta entries below have the details'],
+    fixed: ['The top of the assistant panel fits again, with the button for a new conversation back in view'],
+    notes: ['Projects opened in this version no longer open in 0.2.2. The old project file is kept beside the new one', 'The local models are downloaded only when you ask: 574 MB for captions and 2.5 GB for text jobs'] },
   { version: '0.3.0-beta.6', date: '2026-12-23',
     added: ['Captions: press Captions and Cuelight listens to your video and adds them, timed to each word. Correct any line in the right panel. It runs on your computer, for free', 'The assistants can read what is said in your video, so they can cut talking footage by its words', 'The assistants make clicks, pops, whooshes, chimes and simple tunes with code, without ElevenLabs credits or a key', 'Choose Claude, ChatGPT or the local model under Made by when you generate an effect or music, instead of spending ElevenLabs credits', 'Local AI, in Settings: Claude and ChatGPT can hand small text jobs to a model on your computer. It leaves memory after 5 quiet minutes, or when an export starts', 'The local model can also be the whole assistant, but it is much weaker than Claude or ChatGPT and only manages simple edits',
       'Choose your default sound effects, music and voiceover models and your voice in Settings > ElevenLabs, and listen to each voice first', 'Hide the suggestions in an empty chat, in Settings > Assistant'],
