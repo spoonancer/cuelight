@@ -127,7 +127,7 @@ export function AssistantPanel() {
   const { tips } = useApp(), s = useSyncExternalStore(subscribe, chat), { project: p, selected, picks, log: history } = useView()!, att = useChips(p.id), [over, setOver] = useState(false), pick = useRef<HTMLInputElement>(null), [text, write] = useState(draft), setText = (t: string) => { draft = t; write(t) }, log = useRef<HTMLDivElement>(null), time = useRef<HTMLSpanElement>(null)
   const asked = useRef(''), stick = useRef(true), [fresh, setFresh] = useState(false)
   useEffect(() => { if (s && asked.current !== s.provider) { asked.current = s.provider; if (s.account === 'checking' && s.provider !== 'other') void run('check') } }, [s])
-  useEffect(() => { if (stick.current && log.current) log.current.scrollTop = log.current.scrollHeight }, [s])
+  useEffect(() => { if (stick.current && log.current) log.current.scrollTop = log.current.scrollHeight }, [s, text, att.chips.length])
   useEffect(() => { const f = () => { if (time.current) time.current.textContent = clock(player.time) }; f(); return player.on(f) })
   if (!s) return <aside className="assistant" aria-label="Assistant" />
   if (s.provider === 'other') return <aside className="assistant" aria-label="Assistant"><header aria-label="Assistant"><ProviderSwitch /></header><div className="log"><OtherApps /></div></aside>
