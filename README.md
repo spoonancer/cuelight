@@ -10,7 +10,7 @@ Works on Macs with Apple silicon and on Windows 10 and 11 (64-bit).
 
 ## Install
 
-Download the newest installer from [Releases](https://github.com/spoonancer/cuelight/releases/latest).
+Get it from the [Cuelight website](https://cuelight.mrgray.online), which also has guides, or download the newest installer from [Releases](https://github.com/spoonancer/cuelight/releases/latest).
 
 **Mac:** open the `.dmg` and drag Cuelight into Applications. The first time you open it, macOS says it can't check the app. Go to System Settings > Privacy & Security, scroll down and choose Open Anyway.
 
