@@ -10,7 +10,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import WebSocket from 'ws'
 import { ROOT } from '../server/paths.ts'
 import { run } from '../server/ffmpeg.ts'
-import { estimate, type SoundState } from '../shared/sound.ts'
+import { closeSounds, estimate, type SavedSound, type SoundState } from '../shared/sound.ts'
 import { fakeElevenLabs, GOOD_KEY } from './fake-elevenlabs.ts'
 
 const PORT = 5000 + Math.floor(Math.random() * 90), BASE = `http://127.0.0.1:${PORT}`
@@ -170,6 +170,19 @@ test('generated sounds are kept for every project, and using one again is free',
   assert.equal((await post('/api/sound/unsave', { id: kept.id })).status, 200); assert.equal((await sound()).library.length, size - 1); assert.equal((await fetch(`${BASE}/media/${p.assets[0].file}`)).status, 200)
   assert.ok((await use('use_saved_sounds', { label: 'x', sounds: [{ id: kept.id, at: [{ start: 1 }] }] })).error)
   const back = (await post('/api/sound/save', { assetId: p.assets[0].id })).data; assert.equal((await post('/api/sound/save', { assetId: p.assets[0].id })).data.id, back.id); assert.equal((await sound()).library.length, size)
+})
+test('the library finds sounds described in other words, closest first', () => {
+  const list = [['Whoosh', 'Fast airy whoosh'], ['Click', 'Single crisp button click, dry'], ['Mouse', 'Soft mouse click on a laptop'], ['Keys', 'Someone types on a keyboard']].map(([name, text]) => ({ id: name, name, text }) as SavedSound), ids = (q: string) => closeSounds(list, q).map(x => x.id)
+  assert.deepEqual(ids('mouse clicks'), ['Mouse', 'Click']); assert.deepEqual(ids('the sound of typing'), ['Keys']); assert.deepEqual(ids('thunder'), []); assert.equal(ids('').length, 4)
+})
+test('a saved sound that does not fit is replaced by a better one, and both stay in the library', async () => {
+  await post('/api/projects/create', { name: 'Swap' }); const n = made().length, at = [{ start: 1, volume: 0.4 }, { start: 2, volume: 0.4 }], size = (await sound()).library.length
+  const old = await use('create_sound_effects', { label: 'Click', effects: [{ name: 'Heavy switch', prompt: 'Heavy metal switch', seconds: 0.5, at }] }), clips = (await get('/api/state')).project.audio.map((c: { id: string }) => c.id)
+  const better = await use('create_sound_effects', { label: 'Softer click', effects: [{ name: 'Soft laptop click', prompt: 'Soft laptop click, light plastic, not metallic', seconds: 0.5, at }] })
+  const r = await use('edit_project', { label: 'Take the old clicks out', edits: clips.map((id: string) => ({ op: 'remove_audio', id })) }); assert.ok(!r.error, r.text)
+  const p = (await get('/api/state')).project; assert.deepEqual(p.audio.map((c: { assetId: string; start: number; volume: number }) => [c.assetId, c.start, c.volume]), at.map(x => [better.data.sounds[0].assetId, x.start, x.volume]))
+  assert.notEqual(old.data.sounds[0].assetId, better.data.sounds[0].assetId); assert.equal(made().length, n + 2); assert.equal((await sound()).library.length, size + 2)
+  assert.deepEqual((await use('sound_library', { search: 'laptop clicks' })).data.sounds[0].name, 'Soft laptop click')
 })
 test('projects move to a new folder without overwriting, exports follow, and a missing folder is survived', async () => {
   const now = (await get('/api/state')).project, spot = path.join(dir, 'new é'), n = (await get('/api/projects')).length

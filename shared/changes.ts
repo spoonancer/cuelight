@@ -2,6 +2,8 @@
 export type Change = { version: string; date: string; added?: string[]; fixed?: string[]; notes?: string[] }
 
 export const CHANGES: Change[] = [
+  { version: '0.3.0-beta.5', date: '2026-12-23',
+    added: ['The assistant finds more of the sounds you already have, so it spends fewer ElevenLabs credits', "When a saved sound doesn't suit the moment, the assistant makes a better one, swaps it in and saves it to your library"] },
   { version: '0.3.0-beta.4', date: '2026-12-23',
     added: ['Attach pictures, videos, sounds and text to a message: drop them on the assistant, paste them, or use the paper clip. Choose whether each is only to look at, or to use in the video', 'Attach the frame at the playhead, and draw arrows and boxes on it to show what you mean', "One undo takes back everything the assistant changed in a reply. There's also a button for it in the chat", 'J, K and L play backward, stop and play forward. Press again to go faster, up to 8 times. Hold K and tap J or L to move one frame', 'Music gets quieter by itself while someone speaks. New music and voiceovers are set up for it. For other sounds, select them and use the settings on the right'],
     notes: ['Projects opened in this version no longer open in earlier ones. The old project file is kept beside the new one'] },

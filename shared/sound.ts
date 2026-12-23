@@ -36,6 +36,13 @@ export const soundKey = (s: SoundState, r: SoundRequest) => JSON.stringify([r.ki
 export const savedMatch = (s: SoundState, r: SoundRequest) => { const key = soundKey(s, r); return s.library.find(x => x.key === key) }
 /** Every word has to appear in the name or the description. */
 export const searchSounds = (list: SavedSound[], find: string) => { const words = find.toLowerCase().split(/\s+/).filter(Boolean); return list.filter(s => { const t = `${s.name} ${s.text}`.toLowerCase(); return words.every(w => t.includes(w)) }) }
+const FILLER = new Set(['a', 'an', 'the', 'of', 'and', 'or', 'with', 'for', 'in', 'on', 'to', 'sound', 'sounds', 'effect', 'effects'])
+/** Every sound that shares a word with what is wanted, closest first. A saved "button click" is found by "mouse clicks". */
+export const closeSounds = (list: SavedSound[], find: string) => {
+  const all = find.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean), some = all.filter(w => !FILLER.has(w)), words = (some.length ? some : all).map(w => w.length > 4 ? w.replace(/(ing|es|ed|s|e)$/, '') : w)
+  if (!words.length) return list
+  return list.map(s => { const name = s.name.toLowerCase(), t = `${name} ${s.text.toLowerCase()}`; return { s, n: words.reduce((n, w) => n + (t.includes(w) ? 1 : 0) + (name.includes(w) ? 0.1 : 0), 0) } }).filter(x => x.n > 0).sort((a, b) => b.n - a.n).map(x => x.s)
+}
 /** Credits are counted per character, so an emoji counts once. */
 export const letters = (t: string) => [...t].length
 

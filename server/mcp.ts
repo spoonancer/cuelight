@@ -6,7 +6,7 @@ import { editSchema } from '../shared/edits.ts'
 import { guide } from '../shared/guide.ts'
 import type { Project } from '../shared/schema.ts'
 import { stepLabel } from '../shared/steps.ts'
-import { searchSounds, remaining, type SoundState } from '../shared/sound.ts'
+import { closeSounds, remaining, type SoundState } from '../shared/sound.ts'
 import { VERSION } from '../shared/version.ts'
 
 // Claude starts its own copy of this file. It holds no project data: every call goes to the running
@@ -100,20 +100,20 @@ server.registerTool('sound_info', { title: 'Check sound', description: 'Whether 
   return say(text({ connected: s.account === 'ready', creditsLeft: remaining(s), chosen: s.prefs, limitPerRequest: s.prefs.cap, speechModels: s.models.map(({ id, name }) => ({ id, name })), voices: s.voices.slice(0, 120).map(({ id, name, detail }) => ({ id, name, detail })) }))
 })
 server.registerTool('sound_library', {
-  title: 'Look in the sound library', description: 'Sounds the user already has from earlier videos: effects, music, voiceovers and their own. Free. Look here before create_sound_effects or create_music, and use what fits.',
-  inputSchema: { search: z.string().max(100).default('').describe('words that must all appear in the name or description, such as "click". Leave empty for everything'), kind: z.enum(['effect', 'music', 'speech', 'other']).optional() }, annotations: read,
+  title: 'Look in the sound library', description: 'Sounds the user already has from earlier videos: effects, music, voiceovers and their own. Free. Look here before create_sound_effects or create_music. Use one only if its description and length fit the moment on screen; if nothing does, make a better one, which is then saved here too.',
+  inputSchema: { search: z.string().max(100).default('').describe('what you need, in a few words, such as "mouse click". Anything sharing a word comes back, closest first, so read the descriptions before choosing. Leave empty for everything'), kind: z.enum(['effect', 'music', 'speech', 'other']).optional() }, annotations: read,
 }, async ({ search, kind }) => {
-  const s = await call<SoundState>('/api/sound'), found = searchSounds(s.library, search).filter(x => !kind || x.kind === kind)
-  return say(text({ total: s.library.length, found: found.length, sounds: found.slice(0, 100).map(x => ({ id: x.id, name: x.name, kind: x.kind, description: x.text.slice(0, 160), seconds: Math.round(x.seconds * 100) / 100 })) }))
+  const s = await call<SoundState>('/api/sound'), found = closeSounds(s.library, search).filter(x => !kind || x.kind === kind)
+  return say(text({ total: s.library.length, found: found.length, sounds: found.slice(0, 100).map(x => ({ id: x.id, name: x.name, kind: x.kind, description: x.text.slice(0, 300), seconds: Math.round(x.seconds * 100) / 100 })) }))
 })
 server.registerTool('use_saved_sounds', {
   title: 'Use sounds from the library', description: 'Places sounds from sound_library on the timeline as one undo step. Costs no credits and needs no ElevenLabs key. Returns asset ids to reuse with add_audio.',
   inputSchema: { label: short, sounds: z.array(z.object({ id: z.string().describe('id from sound_library'), at: z.array(z.object({ start: z.number().min(0).describe('timeline seconds'), volume: level.default(0.5), duration: z.number().min(0.05).optional().describe('shorter than the sound, to cut it off'), ...fades })).min(1).max(200) })).min(1).max(50) }, annotations: write,
 }, async ({ label, sounds }) => say(text(await call('/api/sound/place', { label, source: 'claude', items: sounds }))))
 server.registerTool('create_sound_effects', {
-  title: 'Make sound effects', description: 'Generates sound effects with ElevenLabs and places them on the timeline as one undo step. Check sound_library first. Costs the user about 40 credits per second of each different effect, so list one effect once and give it every start time where it repeats. Silence at the beginning is trimmed, so "start" is when the sound is heard. Returns asset ids to reuse with add_audio.',
+  title: 'Make sound effects', description: 'Generates sound effects with ElevenLabs and places them on the timeline as one undo step. Check sound_library first, and make one only if nothing there fits. Each is saved to the library for later videos. Costs the user about 40 credits per second of each different effect, so list one effect once and give it every start time where it repeats. Silence at the beginning is trimmed, so "start" is when the sound is heard. Returns asset ids to reuse with add_audio.',
   inputSchema: { label: short, effects: z.array(z.object({
-    name: z.string().max(60).describe('such as "Mouse click"'), prompt: z.string().min(1).max(450).describe('what is heard, concretely: source, character, length. "Single crisp mouse click, close, dry"'),
+    name: z.string().max(60).describe('says what sets it apart, so it is easy to find and choose later: "Soft laptop click", not "Click 2"'), prompt: z.string().min(1).max(450).describe('what is heard, concretely: source, character, length. "Single crisp mouse click, close, dry"'),
     seconds: z.number().min(0.5).max(30).describe('0.5 to 2 suits most effects'), loop: z.boolean().default(false).describe('for room tone and other backgrounds'),
     at: z.array(z.object({ start: z.number().min(0).describe('timeline seconds'), volume: level.default(0.5), duration: z.number().min(0.05).optional().describe('shorter than the sound, to cut it off'), ...fades })).min(1).max(200),
   })).min(1).max(20) }, annotations: spends,
