@@ -4,7 +4,8 @@ import http from 'node:http'
 import { z } from 'zod'
 import { editSchema } from '../shared/edits.ts'
 import { guide } from '../shared/guide.ts'
-import { CAPTION_LOOKS, color, FONTS, type Layer, type Project } from '../shared/schema.ts'
+import { CAPTION_LOOKS, color, FACES, FONTS, POSES, SLOTS, type Layer, type Project } from '../shared/schema.ts'
+import { WARDROBE } from '../shared/wardrobe.ts'
 import { groups } from '../shared/words.ts'
 import { recipeSchema } from '../shared/synth.ts'
 import { stepLabel } from '../shared/steps.ts'
@@ -34,12 +35,17 @@ const say = (...content: Content[]) => ({ content })
 const text = (v: unknown): Content => ({ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v) })
 const EMPTY = new Set(['trim', 'rotation', 'hidden', 'space', 'name', 'letterSpacing', 'padding'])
 
+/** What a layer has unless someone changed it. */
+const PLAIN_VALUES: Record<string, unknown> = { blend: 'normal', blur: 0, z: 0, rotateX: 0, rotateY: 0, role: '', low: 0, mid: 0, high: 0, clean: 0, orbit: 0, tilt: 0, roll: 0 }
 /** Leaves out values that are off or empty, to keep long projects readable. */
 const brief = (o: object) => Object.fromEntries(Object.entries(o).filter(([k, v]) =>
-  !(Array.isArray(v) && !v.length) && !(EMPTY.has(k) && (!v || v === 'world')) && !((k === 'scale' || k === 'opacity') && v === 1) && !((k === 'enter' || k === 'exit') && v.preset === 'none')))
+  v !== null && v !== false && !(PLAIN_VALUES[k] === v) && !(Array.isArray(v) && !v.length) && !(EMPTY.has(k) && (!v || v === 'world')) && !((k === 'scale' || k === 'opacity') && v === 1) && !((k === 'enter' || k === 'exit') && v.preset === 'none')))
 
 /** Captions as lines instead of thousands of single words. */
 const readable = (l: Layer, whole: boolean) => {
+  // Long lists of measurements say nothing to a reader.
+  if (l.pin) l = { ...l, pin: { id: l.pin.id, at: l.pin.at, size: l.pin.size, points: `${l.pin.points.length} places, made by track_and_pin` } } as unknown as Layer
+  if (l.type === 'character' && l.voice) l = { ...l, voice: { clip: l.voice.clip } } as unknown as Layer
   if (l.type !== 'captions') return l
   const { words, heard: _, ...rest } = l, lines = groups(words, l.perCaption)
   return { ...rest, captions: whole ? lines.map(g => ({ at: Math.round((g[0].start + l.start - l.trim) * 100) / 100, text: g.map(w => w.text).join(' ') })) : `${lines.length} captions. Read this layer by its id to see them` }
@@ -67,7 +73,7 @@ server.registerTool('get_project', {
 }, async ({ layerIds }) => {
   const s = await call<State>('/api/state'), p = s.project
   if (layerIds) return say(text(p.layers.filter(l => layerIds.includes(l.id)).map(l => readable(l, true))))
-  return say(text({ settings: p.settings, layers: p.layers.map(l => brief(readable(l, false))), camera: p.camera, audio: p.audio.map(brief), tracks: p.tracks.map(brief), markers: p.markers, assets: p.assets.map(({ file: _, original: o, ...a }) => o ? { ...a, original: { width: o.width, height: o.height } } : a), recentChanges: s.log.slice(-10).map(l => `${l.source}: ${l.label}`) }))
+  return say(text({ settings: p.settings, layers: p.layers.map(l => brief(readable(l, false))), camera: p.camera, audio: p.audio.map(brief), tracks: p.tracks.map(brief), markers: p.markers, assets: p.assets.map(({ file: _, original: o, beats, ...rest }) => ({ ...rest, ...(beats ? { beats: beats.length } : {}), o })).map(({ o, ...a }) => o ? { ...a, original: { width: o.width, height: o.height } } : a), recentChanges: s.log.slice(-10).map(l => `${l.source}: ${l.label}`) }))
 })
 
 server.registerTool('edit_project', {
@@ -113,6 +119,111 @@ server.registerTool('local_help', {
   title: 'Hand off a small job', description: 'Gives a small, dull text job to a model on the user\'s computer, which uses none of their plan. Good for long text with simple rules: fixing spelling, tidying a transcript, pulling out names, sorting or shortening lines, first drafts of chapters. It is much weaker than you, sees only what you send, and can\'t edit the video. Give exact instructions with a short example, and check the answer.',
   inputSchema: { instructions: z.string().min(1).max(6000), text: z.string().max(400000).default('').describe('the text to work on'), transcript: z.boolean().default(false).describe('work on what is said in the video instead of text. Each line starts with its time, as [m:ss]'), list: z.boolean().default(false).describe('true to get a list back instead of text') }, annotations: read,
 }, async a => say(text(await call('/api/local/help', a))))
+
+const short0 = () => z.string().max(80).describe('short description the user sees, such as "Cut the pauses"'), point = z.object({ x: z.number(), y: z.number() }).nullable().optional().describe('stage point; null lets go')
+const at = z.number().min(0).describe('timeline seconds'), stagePoint = { t: at, x: z.number(), y: z.number() }, edits = (label: string, list: unknown[]) => call('/api/edit', { edits: list, label, source: 'claude' }), named = z.string().regex(/^[\w-]{1,64}$/)
+const layerOf = async (id: string, type: string) => { const p = (await call<State>('/api/state')).project, l = p.layers.find(l => l.id === id); if (l?.type !== type) throw new Error(`"${id}" is not a ${type} layer.`); return { p, l: l as any } }
+server.registerTool('transcribe_and_index_clip', {
+  title: 'Listen to one file', description: 'Every word in one sound or video file with its times, the pauses and filler words, and the loudest moments, in seconds of the file. Use get_transcript for what is said on the timeline. Free, on the user\'s computer.',
+  inputSchema: { asset_id: z.string(), language }, annotations: read,
+}, async a => say(text(await call('/api/index-clip', { asset: a.asset_id, language: a.language }))))
+server.registerTool('find_pauses', {
+  title: 'Find pauses and filler words', description: 'Lists silent parts and words such as "um" in the speech on the timeline, as parts that could be cut. Changes nothing. Read them with the transcript and leave the ones that matter, such as the beat before a punchline, then pass the rest to cut_by_transcript as remove.',
+  inputSchema: { longer_than: z.number().min(0.1).max(10).default(0.35).describe('seconds'), keep: z.number().min(0).max(2).default(0.08).describe('seconds of breath left on each side'), fillers: z.boolean().default(true), language }, annotations: read,
+}, async a => { const r = await call<{ pauses: unknown[]; heard: boolean }>('/api/words', { least: a.longer_than, keep: a.keep, fillers: a.fillers, language: a.language }); return say(text({ parts: r.pauses, ...(r.heard ? {} : { note: 'Judged by loudness only, because the model for listening is not downloaded.' }) })) })
+server.registerTool('cut_by_transcript', {
+  title: 'Cut by what is said', description: 'Cuts parts of the whole timeline out and closes the gaps, as one undo step. Give either the ranges to keep, or the ranges to remove, in timeline seconds from get_transcript or find_pauses. Footage, sound, captions, camera moves and sections all stay in time, and music plays on. Send all ranges at once: every time is from before the cuts.',
+  inputSchema: { label: short0(), ranges_to_keep: z.array(z.object({ from: at, to: at })).max(1000).optional(), ranges_to_remove: z.array(z.object({ from: at, to: at })).max(1000).optional() }, annotations: write,
+}, async a => say(text(await call('/api/cut', { label: a.label, keep: a.ranges_to_keep, remove: a.ranges_to_remove, source: 'claude' }))))
+server.registerTool('apply_caption_style', {
+  title: 'Style the captions', description: 'Changes how the captions look, keeping their words. "style" makes them follow the project\'s style. Without a layer id it changes every captions layer.',
+  inputSchema: { layer_id: z.string().optional(), preset: z.enum(['style', ...CAPTION_LOOKS]), emphasis: z.array(z.string().max(60)).max(200).optional().describe('words always shown larger, such as names and numbers') }, annotations: write,
+}, async a => { const p = (await call<State>('/api/state')).project, on = p.layers.filter(l => l.type === 'captions' && (!a.layer_id || l.id === a.layer_id)); if (!on.length) throw new Error('There are no captions yet. Use add_captions.'); await edits('Style the captions', on.map(l => ({ op: 'update_layer', id: l.id, patch: { ...(a.preset === 'style' ? { styled: true } : { styled: false, look: a.preset }), ...(a.emphasis ? { emphasis: a.emphasis } : {}) } }))); return say(text({ changed: on.map(l => l.id) })) })
+server.registerTool('track_and_pin', {
+  title: 'Follow something in a video', description: 'Makes a layer (a label, arrow, window, or an adjust layer that blurs or pixelates) follow something that moves in a video. First place the layer where it should sit at one moment, then give that moment and the stage point of the thing to follow, which must have a clear shape. Look at render_frames to find the point, and again afterwards to check. Says when it lost the subject.',
+  inputSchema: { layer_id: z.string().describe('the layer that follows'), ...stagePoint, size: z.number().min(8).max(4000).optional().describe('width of the thing on the stage, in pixels'), grow: z.boolean().default(false).describe('also grow and shrink with it'), video_id: z.string().optional().describe('leave out for the top video at that point') }, annotations: write,
+}, async a => say(text(await call('/api/track', { layer: a.layer_id, video: a.video_id, t: a.t, x: a.x, y: a.y, size: a.size, grow: a.grow, source: 'claude' }))))
+server.registerTool('reframe_video', {
+  title: 'Keep someone in view', description: 'Makes a video fill the stage and moves the visible part so that a subject stays in it, for turning wide footage into a tall or square video. Set the project\'s width and height first. Give a moment and the stage point of the subject, such as a face.',
+  inputSchema: { ...stagePoint, size: z.number().min(8).max(4000).optional(), video_id: z.string().optional(), fill: z.boolean().default(true).describe('false keeps the video\'s own box') }, annotations: write,
+}, async a => say(text(await call('/api/reframe', { video: a.video_id, t: a.t, x: a.x, y: a.y, size: a.size, fill: a.fill, source: 'claude' }))))
+server.registerTool('find_beats', {
+  title: 'Find the beat', description: 'Works out the tempo of a sound and when each beat falls, in seconds of the file. A clip that starts at s and skips o plays beat b at s - o + b. Cut and move things on beats. The user\'s timeline then snaps to them too. Free.',
+  inputSchema: { asset_id: z.string() }, annotations: write,
+}, async a => say(text(await call('/api/beats', { asset: a.asset_id }))))
+server.registerTool('check_video', { title: 'Check before exporting', description: 'Looks for missing files, text off the picture or under the buttons of phone apps, clips longer than their footage, empty ends and sound that is too loud.', annotations: read }, async () => say(text(await call('/api/check', {}))))
+
+type StyleInfo = { id: string; name: string; about: string; mine: boolean; playbook: string; references: string[]; tokens: unknown; audio: unknown }
+server.registerTool('list_styles', { title: 'List styles', description: 'The saved styles: a look (colors, letters, captions, motion), sound choices and written rules for editing. Also says which one the project uses.', annotations: read }, async () => { const [list, s] = await Promise.all([call<StyleInfo[]>('/api/styles'), call<State>('/api/state')]); return say(text({ using: s.project.settings.style?.id ?? null, styles: list.map(({ id, name, about, mine }) => ({ id, name, about, mine })) })) })
+server.registerTool('apply_style', {
+  title: 'Apply a style', description: 'Gives the project a style. Colors written as $primary, $accent, $bg and $text, text with a role, captions with styled:true and motion called "style" change at once. Read its rules with get_style_playbook before editing in it.',
+  inputSchema: { style_id: z.string().describe('empty removes the style'), restyle_existing: z.boolean().default(false).describe('also makes text and captions that are already there follow it') }, annotations: write,
+}, async a => { const s = await call<StyleInfo>('/api/styles/apply', { id: a.style_id, restyle: a.restyle_existing, source: 'claude' }); return say(text(s.id ? { applied: s.id, tokens: s.tokens } : 'The style was removed.')) })
+server.registerTool('get_style_playbook', { title: 'Read a style\'s rules', description: 'The written editing rules of a style, its sounds and up to three reference frames. Follow them while you edit in that style.', inputSchema: { style_id: z.string() }, annotations: read }, async a => {
+  const s = (await call<StyleInfo[]>('/api/styles')).find(s => s.id === a.style_id || s.name.toLowerCase() === a.style_id.toLowerCase())
+  if (!s) throw new Error('There is no such style. list_styles shows them.')
+  const pics = await Promise.all(s.references.slice(0, 3).map(async (f): Promise<Content | null> => { const r = await fetch(`${BASE}/style/${s.id}/${encodeURIComponent(f)}`).catch(() => null); return r?.ok ? { type: 'image', data: Buffer.from(await r.arrayBuffer()).toString('base64'), mimeType: /png$/i.test(f) ? 'image/png' : 'image/jpeg' } : null }))
+  return say(text({ name: s.name, about: s.about, playbook: s.playbook, sounds: s.audio, tokens: s.tokens }), ...pics.filter(p => p !== null))
+})
+server.registerTool('save_style_from_project', {
+  title: 'Save this look as a style', description: 'Makes a reusable style from the project: its colors, letters, captions, color correction, motion and pace, with three frames as reference. Only when the user asks. Write the playbook yourself: pacing, structure and things never to do, as short Markdown lists.',
+  inputSchema: { name: z.string().min(1).max(80), description: z.string().max(300).default(''), playbook: z.string().max(20000).default('') }, annotations: write,
+}, async a => { const s = await call<StyleInfo>('/api/styles/save', { name: a.name, about: a.description, playbook: a.playbook, source: 'claude' }); return say(text({ saved: s.id, tokens: s.tokens })) })
+
+server.registerTool('list_characters', { title: 'List characters and clothes', description: 'Saved 2D characters to put in the video, the poses and faces they know, and the hats, hair, clothes and props for each place on the body.', inputSchema: { slot: z.enum(SLOTS).optional().describe('only the clothes for this place') }, annotations: read }, async a => {
+  const list = await call<{ id: string; name: string; mine: boolean; base: string }[]>('/api/characters')
+  return say(text({ characters: list.map(({ id, name, mine, base }) => ({ id, name, mine, ...(base ? { outfitOf: base } : {}) })), wardrobe: Object.fromEntries((a.slot ? [a.slot] : SLOTS).map((s: string) => [s, WARDROBE.filter(i => i.slot === s).map(i => i.id)])), poses: POSES, faces: FACES }))
+})
+server.registerTool('spawn_character', {
+  title: 'Add a character', description: 'Puts a saved character on the timeline and returns its layer id. x and y are its centre. At scale 1 it is about 560 pixels tall.',
+  inputSchema: { character_id: z.string(), start: at, duration: z.number().min(0.1).max(7200).default(8), x: z.number().optional(), y: z.number().optional(), scale: z.number().min(0.05).max(20).optional(), flip: z.boolean().default(false).describe('faces the other way') }, annotations: write,
+}, async ({ character_id, start, ...l }) => say(text(await call('/api/characters/spawn', { id: character_id, at: start, layer: Object.fromEntries(Object.entries(l).filter(([, v]) => v !== undefined)), source: 'claude' }))))
+server.registerTool('equip_character', {
+  title: 'Dress a character', description: 'Changes what a character on the timeline wears or holds. Name only the places to change; null takes the thing off. Colors can be $primary and $accent to follow the style. asset_id wears a picture of the project, such as a logo drawn with create_visual.',
+  inputSchema: { layer_id: z.string(), wear: z.partialRecord(z.enum(SLOTS), z.object({ item: z.string().default(''), asset_id: z.string().default(''), color: color.optional(), color2: color.optional(), x: z.number().optional(), y: z.number().optional(), scale: z.number().optional(), rotation: z.number().optional() }).nullable()) }, annotations: write,
+}, async a => {
+  await layerOf(a.layer_id, 'character')
+  for (const [slot, w] of Object.entries(a.wear as Record<string, any>)) if (w?.item && !WARDROBE.some(i => i.slot === slot && i.id === w.item)) throw new Error(`There is no "${w.item}" for ${slot}. It has: ${WARDROBE.filter(i => i.slot === slot).map(i => i.id).join(', ')}`)
+  await edits('Change the outfit', [{ op: 'update_layer', id: a.layer_id, patch: { cast: { wear: Object.fromEntries(Object.entries(a.wear as Record<string, any>).map(([k, w]) => [k, w && Object.fromEntries(Object.entries({ ...w, asset_id: undefined, assetId: w.asset_id }).filter(([, v]) => v !== undefined))])) } } }]); return say(text('Done.'))
+})
+server.registerTool('animate_character', {
+  title: 'Act with a character', description: 'Adds poses, faces, looks and reaching hands to a character. Each step changes only what it names and holds the rest. hand_left and hand_right reach for a stage point and the elbow follows, for pointing at a window or touching it. Change something on every sentence.',
+  inputSchema: { layer_id: z.string(), steps: z.array(z.object({ t: at, duration: z.number().min(0).max(30).default(0.45), pose: z.enum(POSES).optional(), expression: z.enum(FACES).optional(), look_at: point, hand_left: point, hand_right: point })).min(1).max(200), replace: z.boolean().default(false).describe('true drops the poses it had') }, annotations: write,
+}, async a => {
+  const { l } = await layerOf(a.layer_id, 'character'), base = l.start - l.trim, steps = a.steps.map((s: any) => Object.fromEntries(Object.entries({ at: Math.max(0, Math.round((s.t - base) * 1000) / 1000), duration: s.duration, pose: s.pose, face: s.expression, look: s.look_at, handL: s.hand_left, handR: s.hand_right }).filter(([, v]) => v !== undefined)))
+  await edits('Animate the character', [{ op: 'update_layer', id: a.layer_id, patch: { poses: [...(a.replace ? [] : l.poses), ...steps].sort((x: any, y: any) => x.at - y.at) } }]); return say(text('Done.'))
+})
+server.registerTool('bind_character_lipsync', {
+  title: 'Make a character speak', description: 'Moves a character\'s mouth with one audio clip, and no other. Characters never move their mouth unless this was called. For the sound of a video, use detach_audio first. An empty clip id stops it.',
+  inputSchema: { layer_id: z.string(), audio_clip_id: z.string() }, annotations: write,
+}, async a => say(text(await call('/api/lipsync', { layer: a.layer_id, clip: a.audio_clip_id, source: 'claude' }))))
+
+server.registerTool('create_3d_stage', {
+  title: 'Add a 3D scene', description: 'Adds a layer with a 3D scene. Only when flat layers with is3D can\'t do it: tilting windows and parallax don\'t need one. Add things with spawn_3d_asset and place_2d_in_3d.',
+  inputSchema: { id: named.optional(), start: at, duration: z.number().min(0.1).max(7200).default(8), lighting: z.enum(['studio', 'sunset', 'night', 'neon', 'flat']).default('studio'), shading: z.enum(['style', 'real', 'toon', 'retro']).default('style'), background: color.default('transparent').describe('transparent shows what is behind'), floor: z.boolean().default(true) }, annotations: write,
+}, async a => { const id = a.id ?? `scene-${Math.random().toString(36).slice(2, 7)}`, s = (await call<State>('/api/state')).project.settings; await edits('Add a 3D scene', [{ op: 'add_layer', layer: { id, type: 'stage', name: '3D scene', start: a.start, duration: a.duration, light: a.lighting, shading: a.shading, background: a.background, floor: a.floor, w: s.width, h: s.height, x: s.width / 2, y: s.height / 2 } }]); return say(text({ id })) })
+const xyz = { x: z.number().default(0), y: z.number().default(0).describe('height above the floor'), z: z.number().default(0).describe('toward the camera') }
+const addItem = async (id: string, item: Record<string, unknown>, label: string) => { const { l } = await layerOf(id, 'stage'), name = String(item.id ?? `item-${Math.random().toString(36).slice(2, 7)}`); await edits(label, [{ op: 'update_layer', id, patch: { items: [...l.items.filter((i: any) => i.id !== name), { ...item, id: name }] } }]); return say(text({ item: name })) }
+server.registerTool('spawn_3d_asset', {
+  title: 'Put something in a 3D scene', description: 'Adds an imported .glb model, or a simple shape, to a 3D scene. Positions are about meters, and the default camera is 8 away looking at height 1.',
+  inputSchema: { stage_id: z.string(), item_id: named.optional(), asset_id: z.string().default('').describe('a model, or for a box or plane a picture on it'), kind: z.enum(['model', 'box', 'sphere', 'cylinder', 'cone', 'torus', 'plane']).default('model'), ...xyz, size: z.number().min(0.01).max(1000).default(1.5).describe('height'), width: z.number().min(0).max(1000).default(0), ry: z.number().default(0).describe('degrees turned'), color: color.optional(), metal: z.number().min(0).max(1).optional(), rough: z.number().min(0).max(1).optional(), glow: z.number().min(0).max(5).optional(), spin: z.number().optional().describe('degrees a second'), float: z.number().min(0).max(5).optional() }, annotations: write,
+}, async ({ stage_id, item_id, asset_id, ...i }) => addItem(stage_id, { ...Object.fromEntries(Object.entries(i).filter(([, v]) => v !== undefined)), id: item_id, assetId: asset_id }, 'Add to the 3D scene'))
+server.registerTool('place_2d_in_3d', {
+  title: 'Put a layer in a 3D scene', description: 'Shows a window, character, picture or text layer inside a 3D scene, where it casts a shadow. The layer leaves the flat picture while the scene shows it, and keeps its own animations.',
+  inputSchema: { stage_id: z.string(), layer_id: z.string(), ...xyz, size: z.number().min(0.01).max(1000).default(2).describe('height'), ry: z.number().default(0).describe('degrees turned'), billboard: z.boolean().default(false).describe('always faces the camera; suits characters') }, annotations: write,
+}, async ({ stage_id, layer_id, ...i }) => addItem(stage_id, { ...i, kind: 'layer', layer: layer_id, id: `on-${layer_id}`.slice(0, 64) }, 'Place in the 3D scene'))
+server.registerTool('animate_3d_camera', {
+  title: 'Move the 3D camera', description: 'Moves the camera of a 3D scene: orbit (circles), push_in, pull_out, rise, or your own keyframes. target looks at an item of the scene.',
+  inputSchema: { stage_id: z.string(), preset: z.enum(['orbit', 'push_in', 'pull_out', 'rise']).optional(), start: at.optional(), duration: z.number().min(0.1).max(600).default(4), target: z.string().optional().describe('item id'), keyframes: z.array(z.object({ t: at, duration: z.number().min(0).max(600).default(1.5), orbit: z.number().optional(), tilt: z.number().min(-89).max(89).optional(), distance: z.number().min(0.1).max(500).optional(), look_x: z.number().optional(), look_y: z.number().optional(), look_z: z.number().optional(), fov: z.number().min(5).max(120).optional() })).max(200).default([]) }, annotations: write,
+}, async a => {
+  const { l } = await layerOf(a.stage_id, 'stage'), base = l.start - l.trim, on = l.items.find((i: any) => i.id === a.target), rel = (t: number) => Math.max(0, Math.round((t - base) * 1000) / 1000), had = (k: string) => l.moves.filter((m: any) => m[k] !== undefined).at(-1)?.[k] ?? l[k]
+  if (a.target && !on) throw new Error(`There is no "${a.target}" in that scene.`)
+  const to = a.preset === 'orbit' ? { orbit: had('orbit') + 60 } : a.preset === 'push_in' ? { distance: Math.max(0.5, had('distance') * 0.55) } : a.preset === 'pull_out' ? { distance: had('distance') * 1.8 } : a.preset === 'rise' ? { tilt: Math.min(80, had('tilt') + 30) } : null
+  const look = on ? { lookX: on.x, lookY: on.y + on.size / 2, lookZ: on.z } : {}
+  const moves = [...(to || on ? [{ at: rel(a.start ?? l.start), duration: a.duration, ...to, ...look }] : []), ...a.keyframes.map(({ t, look_x, look_y, look_z, ...k }: any) => Object.fromEntries(Object.entries({ at: rel(t), ...k, lookX: look_x, lookY: look_y, lookZ: look_z }).filter(([, v]) => v !== undefined)))]
+  if (!moves.length) throw new Error('Give a preset, a target or keyframes.')
+  await edits('Move the 3D camera', [{ op: 'update_layer', id: a.stage_id, patch: { moves: [...l.moves, ...moves].sort((x: any, y: any) => x.at - y.at) } }]); return say(text('Done.'))
+})
 
 const spends = { readOnlyHint: false, destructiveHint: false, openWorldHint: true }
 const level = z.number().min(0).max(4), fades = { fadeIn: z.number().min(0).max(60).optional(), fadeOut: z.number().min(0).max(60).optional() }

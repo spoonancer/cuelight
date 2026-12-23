@@ -1,13 +1,19 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { createCanvas, GlobalFonts, ImageData, loadImage, type Canvas } from '@napi-rs/canvas'
+import { readFile } from 'node:fs/promises'
+import { createCanvas, GlobalFonts, ImageData, loadImage, Path2D, type Canvas } from '@napi-rs/canvas'
 import type { LayerOf, Project } from '../shared/schema.ts'
 import type { Env, Picture } from '../shared/render.ts'
 import { renderAt } from '../shared/render.ts'
+import { parseCube, work, type Fx, type Lut } from '../shared/fx.ts'
 import { isLive } from '../shared/motion.ts'
+import { fileAt, stretches } from '../shared/ramp.ts'
 import { FFMPEG, FROM_HDR, guess, probe, run, stop } from './ffmpeg.ts'
 import { FONTS, projectDir } from './paths.ts'
+
+// The shared drawing code expects what a browser has.
+;(globalThis as Record<string, unknown>).Path2D ??= Path2D
 
 /** Same files the editor loads, so text wraps identically in the preview and the export. */
 export const FONT_FILES: Record<string, string> = {
@@ -22,7 +28,7 @@ export const FONT_FILES: Record<string, string> = {
 for (const [family, file] of Object.entries(FONT_FILES))
   if (!GlobalFonts.registerFromPath(path.join(FONTS, file), family)) throw new Error(`Could not load the font ${file}. Run npm install again.`)
 
-const images = new Map<string, Picture>()
+const images = new Map<string, Picture>(), luts = new Map<string, Lut>()
 export const assetPath = (p: Project, file: string) => path.join(projectDir(p.id), 'assets', path.basename(file))
 
 /** A drawing made as code, drawn again at a larger size. Null when there is no code or no need. */
@@ -59,10 +65,21 @@ export class NodeEnv implements Env {
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, w, h)
     return ctx as unknown as CanvasRenderingContext2D
   }
+  lut(id: string) { const a = this.project.assets.find(a => a.id === id && a.kind === 'lut'); return a ? luts.get(assetPath(this.project, a.file)) ?? null : null }
+  #worked: Canvas | null = null
+  fx(src: CanvasRenderingContext2D, fx: Fx) {
+    const from = src.canvas, done = work(src.getImageData(0, 0, from.width, from.height), fx)
+    if (this.#worked?.width !== fx.w || this.#worked.height !== fx.h) this.#worked = createCanvas(fx.w, fx.h)
+    this.#worked.getContext('2d').putImageData(new ImageData(done, fx.w, fx.h), 0, 0)
+    return { source: this.#worked as unknown as CanvasImageSource, x: 0, y: 0 }
+  }
+  /** 3D needs a graphics card. A window of the app draws every picture that has some. */
+  stage() { return null }
   /** Drawings made as code are redrawn larger for a 2K or 4K export instead of being stretched. */
   async loadImages(scale = 1) {
-    await Promise.all(this.project.assets.filter(a => a.kind === 'image').map(async a => {
+    await Promise.all(this.project.assets.filter(a => a.kind === 'image' || a.kind === 'lut').map(async a => {
       const file = assetPath(this.project, a.file)
+      if (a.kind === 'lut') { if (!luts.has(file)) try { luts.set(file, parseCube(await readFile(file, 'utf8'))) } catch { /* drawn without it */ } return }
       if (images.has(file)) return
       try {
         const im = await loadImage(file), c = await redrawn(this.project, a.id, a.file, im, scale)
@@ -140,24 +157,38 @@ export async function still(p: Project, t: number, width: number): Promise<{ can
     if (l.type !== 'video' || !isLive(p, l, t)) return
     const a = footage(p, l, scale)
     if (!a) return
-    env.setFrame(l.id, await grab(a, (t - l.start + l.trim) * l.speed))
+    env.setFrame(l.id, await grab(a, startOf(l, t)))
   }))
   const canvas = createCanvas(Math.round(width), Math.round(p.settings.height * scale))
   renderAt(canvas.getContext('2d') as unknown as CanvasRenderingContext2D, env, p, t, scale)
   return { canvas, env }
 }
 
-const startOf = (l: LayerOf<'video'>, t: number) => Math.max(0, (t - l.start + l.trim) * l.speed)
-function decode(p: Project, l: LayerOf<'video'>, a: Footage, from: number, as: typeof RGBA) {
+const startOf = (l: LayerOf<'video'>, t: number) => Math.max(0, fileAt(l, t - l.start + l.trim))
+/** When each moment of the file is shown, as a formula for FFmpeg. Halving it each time keeps long ones quick to work out. */
+function pace(l: LayerOf<'video'>, t: number) {
+  if (!l.ramp.length) return `PTS/${l.speed}`
+  const begin = t - l.start + l.trim, from = startOf(l, t), list = stretches(l, begin, Math.max(begin, l.ramp.at(-1)!.at) + 1, 0.05), f = (n: number) => n.toFixed(5)
+  const part = (lo: number, hi: number): string => {
+    if (hi > lo) { const mid = (lo + hi + 1) >> 1; return `if(lt(T,${f(list[mid].file - from)}),${part(lo, mid - 1)},${part(mid, hi)})` }
+    const s = list[lo]; return `(${f(s.from - begin)}+(T-(${f(s.file - from)}))/${f(s.speed)})`
+  }
+  return `'(${part(0, list.length - 1)})/TB'`
+}
+function decode(p: Project, l: LayerOf<'video'>, a: Footage, t: number, as: typeof RGBA) {
+  const from = startOf(l, t)
   return spawn(FFMPEG, ['-v', 'error', '-nostdin', '-ss', from.toFixed(4), '-i', a.file, '-an',
     // Phones film at an uneven rate, so a gap before the first frame is filled instead of shifting everything after it.
-    '-vf', [`setpts=PTS/${l.speed}`, `fps=${p.settings.fps}:start_time=0`, ...a.filter, ...converted(a, as), `format=${as.format}`].join(','), '-f', 'rawvideo', '-'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
+    '-vf', [`setpts=${pace(l, t)}`, `fps=${p.settings.fps}:start_time=0`, ...a.filter, ...converted(a, as), `format=${as.format}`].join(','), '-f', 'rawvideo', '-'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
 }
 /** Sends one layer's frames, in step with the export, to the window that draws them. Always at least one, if the file can be read. */
 export async function sendFrames(p: Project, l: LayerOf<'video'>, t: number, scale: number, out: NodeJS.WritableStream) {
   const a = footage(p, l, scale)
   if (!a) return void out.end()
-  const from = startOf(l, t), child = decode(p, l, a, from, NV12)
+  const from = startOf(l, t)
+  // The window keeps showing the last frame it was given.
+  if (l.freeze !== null) { const one = await grabRaw(a, from, NV12); if (one) out.end(one); else out.end(); return }
+  const child = decode(p, l, a, t, NV12)
   let sent = 0, gone = false
   out.on('close', () => { gone = true; stop(child) }); out.on('error', () => {})
   child.stdout!.on('data', (d: Buffer) => { sent += d.length })
@@ -170,7 +201,7 @@ export async function sendFrames(p: Project, l: LayerOf<'video'>, t: number, sca
 
 /** Decodes one video layer in step with the export. */
 export class VideoReader {
-  #child: ChildProcess
+  #child: ChildProcess | null = null
   #chunks: Buffer[] = []
   #have = 0
   #ended = false
@@ -187,7 +218,8 @@ export class VideoReader {
     this.#canvas = createCanvas(a.width, a.height)
     const from = startOf(l, firstFrameAt)
     this.#still = () => grab(a, from)
-    this.#child = decode(p, l, a, from, RGBA)
+    if (l.freeze !== null) { this.#ended = true; return }
+    this.#child = decode(p, l, a, firstFrameAt, RGBA)
     const out = this.#child.stdout!
     out.on('data', (d: Buffer) => { this.#chunks.push(d); this.#have += d.length; if (this.#have > this.#size * 4) out.pause(); this.#wake?.() })
     const end = () => { this.#ended = true; this.#wake?.() }
@@ -201,9 +233,9 @@ export class VideoReader {
     const all = this.#chunks.length === 1 ? this.#chunks[0] : Buffer.concat(this.#chunks)
     const rest = all.subarray(this.#size)
     this.#chunks = rest.length ? [rest] : []; this.#have = rest.length
-    this.#child.stdout!.resume()
+    this.#child?.stdout!.resume()
     return this.#last = pixels(all.subarray(0, this.#size), this.width, this.height, this.#canvas)
   }
-  close() { stop(this.#child) }
+  close() { if (this.#child) stop(this.#child) }
 }
 export const canRead = (p: Project, l: LayerOf<'video'>) => videoAsset(p, l) !== null

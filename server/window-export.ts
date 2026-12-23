@@ -36,14 +36,18 @@ export class WindowExport {
   /** The graphics card it is drawn with, once known. Empty when there isn't a real one. */
   card = ''
 
-  constructor(job: Job, progress: (done: number) => void) {
-    this.job = job; this.scale = outputSize(job.project, job.quality).scale; this.#progress = progress
+  /** For single pictures: when they are, and the pixels of each. */
+  readonly times?: number[]
+  readonly pictures: Buffer[] = []
+
+  constructor(job: Job, progress: (done: number) => void, times?: number[]) {
+    this.job = job; this.times = times; this.scale = outputSize(job.project, job.quality).scale; this.#progress = progress
     this.done = new Promise((ok, no) => { this.#ok = ok; this.#no = no })
     this.done.catch(() => {})
-    this.#listen(20_000)
+    this.#listen(times ? 12_000 : 20_000)
   }
   /** Gives up when nothing has happened for a while, so an export can never hang forever. */
-  #listen(ms = 90_000) { clearTimeout(this.#quiet); this.#quiet = setTimeout(() => this.#finish(new WindowFailed('The export window stopped answering.')), ms) }
+  #listen(ms = this.times ? 20_000 : 90_000) { clearTimeout(this.#quiet); this.#quiet = setTimeout(() => this.#finish(new WindowFailed('The export window stopped answering.')), ms) }
   #finish(e?: Error) {
     if (this.#over) return
     this.#over = true; clearTimeout(this.#quiet)
@@ -66,17 +70,18 @@ export class WindowExport {
       if (binary) return this.#frame(d)
       const m = JSON.parse(String(d)) as FromWindow
       if ('error' in m) this.#finish(new WindowFailed(m.error))
-      else if ('end' in m) { this.#ended = true; this.#ff?.stdin?.end() }
+      else if ('end' in m) { this.#ended = true; if (this.times) this.#finish(); else this.#ff?.stdin?.end() }
       else { this.card = String(m.card).slice(0, 80); void this.#begin(m.begin).catch(e => this.#finish(e as Error)) }
     })
     const { project, from, transparent, encoder, format } = this.job, { scale, W, H } = outputSize(project, this.job.quality)
     await readColors(project)
     const videos: Shoot['videos'] = {}
     for (const l of project.layers) if (l.type === 'video' && canRead(project, l)) { const f = footage(project, l, scale)!; videos[l.id] = { width: f.width, height: f.height } }
-    this.#send({ shoot: { project, from, total: countFrames(this.job), scale, W, H, transparent, encode: format === 'mp4' && encoder.id !== 'libx264', videos } })
+    this.#send({ shoot: { project, from, total: this.times?.length ?? countFrames(this.job), times: this.times, scale, W, H, transparent, encode: !this.times && format === 'mp4' && encoder.id !== 'libx264', videos } })
   }
   #send(m: ToWindow) { if (this.#ws?.readyState === 1) this.#ws.send(JSON.stringify(m)) }
   async #begin(kind: 'h264' | 'rgba') {
+    if (this.times) return this.#send({ taken: 0 })
     if (this.#ff) return
     const { W, H } = outputSize(this.job.project, this.job.quality), fps = String(this.job.project.settings.fps)
     this.#tmp = await mkdtemp(path.join(os.tmpdir(), 'cuelight-'))
@@ -93,6 +98,7 @@ export class WindowExport {
     this.#send({ taken: 0 })
   }
   #frame(d: Buffer) {
+    if (this.times) { this.pictures.push(d); return this.#send({ taken: this.pictures.length }) }
     this.#ff?.stdin?.write(d, () => { this.#taken++; this.#send({ taken: this.#taken }); if (this.#taken % 10 === 0) this.#progress(this.#taken) })
   }
 }

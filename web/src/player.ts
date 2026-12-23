@@ -1,9 +1,13 @@
 import { useSyncExternalStore } from 'react'
 import type { LayerOf, Project } from '../../shared/schema.ts'
-import type { Env, Picture } from '../../shared/render.ts'
-import { endOf, isLive } from '../../shared/motion.ts'
+import type { Env, Flat, Picture } from '../../shared/render.ts'
+import { endOf, isLive, type Pose } from '../../shared/motion.ts'
 import { duckAt, duckPoints, speech, spokenFiles, type Span } from '../../shared/duck.ts'
+import { parseCube, type Fx, type Lut } from '../../shared/fx.ts'
+import { fileAt, speedAt } from '../../shared/ramp.ts'
 import { silent, trackOf } from '../../shared/tracks.ts'
+import { fxDraw } from './fx.ts'
+import type { Scenes } from './scenes.ts'
 import { current, notify, subscribe } from './client.ts'
 
 export const mediaUrl = (file: string) => `/media/${encodeURIComponent(file)}`
@@ -51,19 +55,21 @@ class Player {
       this.#project = p
       if (this.time > p.settings.duration) this.seek(p.settings.duration)
       this.#listen(p)
-      if (sound) { for (const c of p.audio) void this.load(p, c.assetId); if (this.playing) this.#restart() }
+      if (sound) { for (const c of p.audio) { void this.load(p, c.assetId); if (c.clean) void this.load(p, c.assetId, c.clean) } if (this.playing) this.#restart() }
       this.emit()
     })
   }
   buffer(assetId: string) { return this.#buffers.get(assetId) ?? null }
-  load(p: Project, assetId: string) {
+  /** `clean` asks for a copy with the background noise taken out, which the server makes once. */
+  load(p: Project, assetId: string, clean = 0) {
+    const key = assetId + (clean ? ` ${clean}` : '')
     const a = p.assets.find(a => a.id === assetId)
     if (!a) return Promise.resolve(null)
-    let job = this.#loading.get(assetId)
+    let job = this.#loading.get(key)
     if (!job) {
-      job = fetch(a.kind === 'video' ? `/sound/${encodeURIComponent(a.id)}` : mediaUrl(a.file)).then(r => r.arrayBuffer()).then(b => new OfflineAudioContext(2, 1, 48000).decodeAudioData(b))
-        .then(b => { this.#buffers.set(assetId, b); if (this.playing) this.#restart(); this.emit(); return b }).catch(() => { this.#loading.delete(assetId); return null })
-      this.#loading.set(assetId, job)
+      job = fetch(clean || a.kind === 'video' ? `/sound/${encodeURIComponent(a.id)}${clean ? `?clean=${clean}` : ''}` : mediaUrl(a.file)).then(r => r.arrayBuffer()).then(b => new OfflineAudioContext(2, 1, 48000).decodeAudioData(b))
+        .then(b => { this.#buffers.set(key, b); if (this.playing) this.#restart(); this.emit(); return b }).catch(() => { this.#loading.delete(key); return null })
+      this.#loading.set(key, job)
     }
     return job
   }
@@ -85,7 +91,7 @@ class Player {
     const rate = this.speed, spans = p.audio.some(c => c.duck) ? speech(p, id => this.#voices.get(id)) : []
     for (const c of p.audio) {
       if (silent(p, c)) continue
-      const b = this.#buffers.get(c.assetId), into = Math.max(0, this.time - c.start), left = c.duration - into
+      const b = (c.clean ? this.#buffers.get(`${c.assetId} ${c.clean}`) : null) ?? this.#buffers.get(c.assetId), into = Math.max(0, this.time - c.start), left = c.duration - into
       if (!b || left <= 0 || c.offset + into >= b.duration) continue
       const src = ctx.createBufferSource(), gain = ctx.createGain(), begin = now + Math.max(0, c.start - this.time) / rate
       const level = (x: number) => c.volume * Math.min(1, c.fadeIn ? x / c.fadeIn : 1, c.fadeOut ? (c.duration - x) / c.fadeOut : 1)
@@ -94,7 +100,10 @@ class Player {
       const low = duckPoints(c, spans), duck = ctx.createGain()
       duck.gain.setValueAtTime(duckAt(low, into), begin)
       for (const x of low) if (x.t > into && x.t < c.duration + 1) duck.gain.linearRampToValueAtTime(x.g, begin + (x.t - into) / rate)
-      src.buffer = b; src.playbackRate.value = rate; src.connect(gain).connect(duck).connect(this.#speaker); src.start(begin, c.offset + into, left); this.#sources.push(src)
+      src.buffer = b; src.playbackRate.value = rate; 
+      let out: AudioNode = src
+      for (const [type, frequency, by] of [['lowshelf', 120, c.low], ['peaking', 1000, c.mid], ['highshelf', 6000, c.high]] as const) if (by) { const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = frequency; f.Q.value = 1; f.gain.value = by; out.connect(f); out = f }
+      out.connect(gain).connect(duck).connect(this.#speaker); src.start(begin, c.offset + into, left); this.#sources.push(src)
     }
   }
   /** L plays forward and J backward. Pressing the same one again doubles the speed. */
@@ -166,6 +175,20 @@ export class WebEnv implements Env {
     c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, w, h)
     return c
   }
+  #luts = new Map<string, Lut | null>()
+  lut(id: string) {
+    const a = this.project.assets.find(a => a.id === id && a.kind === 'lut')
+    if (!a) return null
+    if (!this.#luts.has(id)) { this.#luts.set(id, null); void fetch(mediaUrl(a.file)).then(r => r.text()).then(t => { this.#luts.set(id, parseCube(t)); this.#redraw() }).catch(() => {}) }
+    return this.#luts.get(id) ?? null
+  }
+  fx(src: CanvasRenderingContext2D, fx: Fx) { return fxDraw(src, fx) }
+  #scenes: Scenes | null | undefined
+  /** The 3D engine is large, so it is only fetched once a video has a 3D scene in it. */
+  stage(l: LayerOf<'stage'>, o: Pose, turn: { orbit: number; tilt: number }, w: number, h: number, flat: (id: string) => Flat | null) {
+    if (this.#scenes === undefined) { this.#scenes = null; void import('./scenes.ts').then(m => { this.#scenes = new m.Scenes(id => mediaUrl(this.project.assets.find(a => a.id === id)?.file ?? ''), this.#redraw); this.#redraw() }, () => { this.#scenes = undefined }) }
+    return this.#scenes?.draw(l, o, turn, w, h, flat, id => this.picture(id)) ?? null
+  }
   /** Keeps each video element near the playhead: free-running while playing, exact when paused. */
   sync(t: number, playing: boolean, muted: boolean, volume = 1, speed = 1) {
     const p = this.project, live = new Set<string>()
@@ -179,12 +202,12 @@ export class WebEnv implements Env {
         v?.pause(); v = document.createElement('video'); v.dataset.file = a.file; v.preload = 'auto'; v.playsInline = true; v.src = mediaUrl(a.file)
         v.onseeked = v.onloadeddata = this.#redraw; this.#videos.set(l.id, v)
       }
-      const want = Math.min(Math.max(0, (Math.max(t, l.start) - l.start + l.trim) * l.speed), (a.duration ?? 1e9) - 0.03), on = isLive(p, l, t)
-      const rate = l.speed * Math.max(0.1, speed)
+      const want = Math.min(Math.max(0, fileAt(l, Math.max(t, l.start) - l.start + l.trim)), (a.duration ?? 1e9) - 0.03), on = isLive(p, l, t)
+      const own = speedAt(l, Math.max(t, l.start) - l.start + l.trim), rate = own * Math.max(0.1, speed)
       v.playbackRate = Math.min(16, Math.max(0.1, rate)); v.preservesPitch = speed === 1; v.volume = Math.min(1, l.volume * volume); v.muted = muted || silent(p, l) || speed > 2
       const atEnd = want >= (a.duration ?? 1e9) - 0.05
       // A video can't run backward, so it is moved there picture by picture.
-      if (playing && speed > 0 && on && !atEnd) {
+      if (playing && speed > 0 && on && !atEnd && own > 0) {
         if (Math.abs(v.currentTime - want) > 0.18 * Math.max(1, rate)) v.currentTime = want
         if (v.paused) v.play().catch(() => {})
       } else { if (!v.paused) v.pause(); if (!v.seeking && Math.abs(v.currentTime - want) > 0.008) v.currentTime = want }

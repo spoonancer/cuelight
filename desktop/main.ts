@@ -64,7 +64,7 @@ async function answer(what: string, target: string): Promise<unknown> {
   if (what === 'recorded') { pops.forEach(w => w.showInactive()); return recorder.stop(win) }
   if (what === 'menu') { if (win) Menu.getApplicationMenu()?.popup({ window: win, x: 8, y: 46 }); return true }
   if (what === 'film') return openFilm(target)
-  if (what === 'film-over') { if (filmId === target) closeFilm(); return true }
+  if (what === 'film-over') { closeFilm(target); return true }
   if (what === 'theme') { theme = target; wear(); return true }
   if (what === 'update') { if (target === 'install') { if (update.ready()) { leaving = update.install; app.quit() } } else if (target === 'back') void update.goBack(); else void update.check(target === 'betas' ? true : target === 'finished' ? false : undefined); return true }
   if (what === 'trash') return shell.trashItem(target).then(() => true, () => false)
@@ -100,18 +100,17 @@ async function startServer() {
 }
 const origin = () => `http://localhost:${port}`
 
-/** The hidden window that draws an export. It never sleeps, even with every other window closed or covered. */
-let filmWindow: BrowserWindow | null = null, filmId = ''
+/** The hidden windows that draw exports, and pictures with 3D in them. They never sleep, even with every other window closed or covered. */
+const films = new Map<string, BrowserWindow>()
 async function openFilm(id: string) {
-  closeFilm()
-  const w = filmWindow = new BrowserWindow({ show: false, width: 320, height: 200, skipTaskbar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
-  filmId = id
+  const w = new BrowserWindow({ show: false, width: 320, height: 200, skipTaskbar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
+  films.set(id, w)
   w.webContents.on('will-navigate', e => e.preventDefault())
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  w.webContents.on('render-process-gone', () => { if (filmWindow === w) closeFilm() })
+  w.webContents.on('render-process-gone', () => closeFilm(id))
   return w.loadURL(`${origin()}/#film=${encodeURIComponent(id)}`).then(() => true, () => false)
 }
-function closeFilm() { const w = filmWindow; filmWindow = null; filmId = ''; if (w && !w.isDestroyed()) w.destroy() }
+function closeFilm(id: string) { const w = films.get(id); films.delete(id); if (w && !w.isDestroyed()) w.destroy() }
 
 /** Windows that hold panels the person popped out of the main one. They share its page, and close with it. */
 const pops = new Set<BrowserWindow>()
@@ -127,7 +126,7 @@ function adopt(w: BrowserWindow) {
 function openWindow() {
   win = new BrowserWindow({ width: 1480, height: 920, minWidth: 940, minHeight: 620, show: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#212123' : '#dfe2ea', title: 'Cuelight', ...(windows ? { titleBarStyle: 'hidden' as const, titleBarOverlay: buttons(nativeTheme.shouldUseDarkColors ? 'graphite' : 'light') } : {}), webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   win.once('ready-to-show', () => win?.show())
-  win.on('closed', () => { win = null; for (const w of pops) w.destroy(); if (recorder.recording()) recorder.stop(null); if (filmWindow) app.quit() })
+  win.on('closed', () => { win = null; for (const w of pops) w.destroy(); if (recorder.recording()) recorder.stop(null); if (films.size) app.quit() })
   win.webContents.on('will-navigate', (e, url) => { if (new URL(url).origin !== origin()) e.preventDefault() })
   win.webContents.on('did-create-window', adopt)
   win.webContents.setWindowOpenHandler(({ url }) => {

@@ -4,6 +4,7 @@ import { boundsAt, renderAt, type Bounds } from '../../shared/render.ts'
 import { cameraAt, isLive, poseAt } from '../../shared/motion.ts'
 import type { Edit } from '../../shared/edits.ts'
 import type { CameraMove, Layer, LayerOf, Project } from '../../shared/schema.ts'
+import { safeZone } from '../../shared/check.ts'
 import { performed, setAt, within, type Sample } from '../../shared/record.ts'
 import { addLayer, edit, importFiles, notify, placeAsset, preview, select, setTool, useView } from './client.ts'
 import { player, usePlaying, WebEnv } from './player.ts'
@@ -37,7 +38,7 @@ export function Stage() {
   const view = useView()!, playing = usePlaying(), { project: p, selected, tool } = view, cam = !playing && !tool ? p.camera.find(m => m.id === selected) : undefined, shot = cam ? flat(p) : p, { width: W, height: H } = p.settings
   const holder = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), outline = useRef<HTMLDivElement>(null)
   const latest = useRef({ p: shot, selected }); latest.current = { p: shot, selected }
-  const [live, setLive] = useState(false)
+  const [live, setLive] = useState(false), hud = useRef<HTMLPreElement>(null), meter = useRef<[number, number][]>([]), z = safeZone(W, H)
   const env = useRef<WebEnv>(null), draw = useRef(() => {})
   const [box, setBox] = useState({ w: 0, h: 0 }), here = useWindow(), alive = useCanvasKey(canvas)
 
@@ -54,7 +55,7 @@ export function Stage() {
     const paint = () => {
       queued = 0
       const { p, selected } = latest.current, c = canvas.current!, ctx = c.getContext('2d')!, e = env.current!
-      e.project = p
+      const began = performance.now(); e.project = p
       e.sync(player.time, player.playing, player.muted, player.volume, player.speed)
       const t = shownAt(p), k = c.width / p.settings.width
       renderAt(ctx, e, p, t, k)
@@ -64,6 +65,7 @@ export function Stage() {
         el.style.display = 'block'; el.style.width = `${b.w * s}px`; el.style.height = `${b.h * s}px`
         el.style.transform = `translate(${(b.x - b.w / 2) * s}px,${(b.y - b.h / 2) * s}px) rotate(${b.rotation}deg)`
       } else el.style.display = 'none'
+      if (hud.current) { const now = performance.now(), m = meter.current; m.push([now, now - began]); while (m.length > 1 && now - m[0][0] > 1000) m.shift(); hud.current.textContent = `${player.playing ? `${m.length} of ${p.settings.fps} frames a second` : 'Paused'}\n${(m.reduce((n, x) => n + x[1], 0) / m.length).toFixed(1)} ms to draw\n${c.width} × ${c.height}` }
     }
     draw.current = () => { if (!queued) queued = requestAnimationFrame(paint) }
     env.current ??= new WebEnv(latest.current.p, () => draw.current())
@@ -72,7 +74,7 @@ export function Stage() {
     draw.current()
     return () => { off(); cancelAnimationFrame(queued) }
   }, [])
-  useEffect(() => { draw.current() }, [shot, selected, box, alive])
+  useEffect(() => { draw.current() }, [shot, selected, box, alive, view.hud])
   // Opening a camera move shows the moment it is about.
   useEffect(() => { if (cam && (player.time < cam.at - 0.01 || player.time > (p.camera.find(c => c.at > cam.at)?.at ?? Infinity))) player.seek(cam.at + cam.duration) }, [cam?.id])
 
@@ -178,7 +180,7 @@ export function Stage() {
         return [{ op: 'update_layer', id: l.id, patch: { w: r(w), h: r(h), ...moved(l, mx * cos - my * sin, mx * sin + my * cos) } }]
       }
       const f = Math.max(0.05, Math.hypot(from.x + dx - b.x, from.y + dy - b.y) / start)
-      return [{ op: 'update_layer', id: l.id, patch: { size: r(Math.max(8, l.size * f)), ...(l.type === 'text' ? { maxWidth: r(l.maxWidth * f) } : {}) } }]
+      return [{ op: 'update_layer', id: l.id, patch: { ...('size' in l ? { size: r(Math.max(8, l.size * f)) } : { scale: r(Math.max(0.02, l.scale * f)) }), ...(l.type === 'text' ? { maxWidth: r(l.maxWidth * f) } : {}) } }]
     }, `Resize ${l.name || l.id}`)
   }
   const empty = !p.layers.length && !p.audio.length
@@ -193,6 +195,8 @@ export function Stage() {
       <canvas key={alive} ref={canvas} width={Math.max(2, Math.round(W * k))} height={Math.max(2, Math.round(H * k))} aria-label="Video preview" />
       <div className="outline" ref={outline} hidden={!!cam || live}><i title="Drag to resize. Hold Shift to keep its shape." onPointerDown={resize} /></div>
       {cam && <div className="frame" style={{ width: box.w / cam.zoom, height: box.h / cam.zoom, left: (cam.x - W / 2 / cam.zoom) * s, top: (cam.y - H / 2 / cam.zoom) * s }}>{['nw', 'ne', 'sw', 'se'].map(c => <i key={c} className={c} onPointerDown={e => zoomFrame(e, cam)} />)}</div>}
+      {view.safe && !live && <div className="safe" aria-hidden="true" style={{ left: `${z.left * 100}%`, top: `${z.top * 100}%`, right: `${z.right * 100}%`, bottom: `${z.bottom * 100}%` }} />}
+      {view.hud && <pre className="hud" ref={hud} aria-hidden="true" />}
       {empty && <div className="empty" onPointerDown={e => e.stopPropagation()}>
         <h2>Put something on the desktop</h2>
         <p>Add a window, drop in a video or picture, record your screen, or ask your AI assistant to build the first scene.</p>
@@ -201,7 +205,7 @@ export function Stage() {
           <button onClick={() => addLayer(STARTERS.text, player.time)}><Type />Text</button>
           <button onClick={() => addLayer(STARTERS.cursor, player.time)}><MousePointer2 />Mouse</button>
           <button onClick={openRecorder}><MonitorDot />Record screen</button>
-          <label className="button"><Upload />Import files<input type="file" multiple hidden accept="image/*,audio/*,video/*,.mkv" onChange={async e => { for (const a of await importFiles([...e.target.files ?? []])) await placeAsset(a, player.time) }} /></label>
+          <label className="button"><Upload />Import files<input type="file" multiple hidden accept="image/*,audio/*,video/*,.mkv,.glb,.cube" onChange={async e => { for (const a of await importFiles([...e.target.files ?? []])) await placeAsset(a, player.time) }} /></label>
         </div>
       </div>}
     </div>
@@ -216,5 +220,7 @@ export const STARTERS: Record<string, Record<string, unknown>> = {
   code: { type: 'code', duration: 6, enter: { preset: 'pop' }, typingSpeed: 40, code: 'export function greet(name: string) {\n  return `Hello, ${name}`\n}' },
   notification: { type: 'notification', duration: 3.5, x: 1600, y: 130, enter: { preset: 'slide-left' }, exit: { preset: 'slide-right' }, body: 'Something just happened.' },
   shape: { type: 'shape', duration: 3, w: 460, h: 200, exit: { preset: 'fade', duration: 0.3 } },
+  adjust: { type: 'adjust', name: 'Adjustment', duration: 5, w: 600, h: 400, blur: 24, feather: 20 },
+  stage: { type: 'stage', name: '3D scene', duration: 8, w: 0, h: 0, items: [{ id: 'box', kind: 'box', size: 1.4, color: '$primary', spin: 30 }] },
   cursor: { type: 'cursor', name: 'Mouse', duration: 8, x: 1500, y: 860, moves: [{ at: 0.5, x: 960, y: 540, action: 'click' }] },
 }

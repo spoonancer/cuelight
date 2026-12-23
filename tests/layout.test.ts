@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { build, PANEL_IDS, PANEL_INFO, PRESETS, sound, type Preset } from '../shared/layout.ts'
+import { build, MAIN_PANELS, PANEL_INFO, PRESETS, sound, type Preset } from '../shared/layout.ts'
 import { appSettingsSchema } from '../shared/settings.ts'
 
 type Node = { type: string; size: number; data: Node[] | { views: string[] } }
@@ -14,7 +14,7 @@ test('every ready-made layout shows each panel once and fills the window exactly
       for (const k of kids) walk(k, row ? k.size : wide, row ? high : k.size, !row)
     }
     walk(j.grid.root as unknown as Node, w, h, true)
-    assert.deepEqual(seen.sort(), [...PANEL_IDS].sort()); assert.ok(sound(JSON.stringify(j)))
+    assert.equal(new Set(seen).size, seen.length); for (const id of MAIN_PANELS) assert.ok(seen.includes(id), `${name} shows ${id}`); assert.ok(sound(JSON.stringify(j)))
   }
 })
 test('a layout that is damaged or from another version is refused', () => {

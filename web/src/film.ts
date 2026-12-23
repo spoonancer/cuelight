@@ -1,8 +1,12 @@
 import type { LayerOf, Project } from '../../shared/schema.ts'
 import type { FromWindow, Shoot, ToWindow } from '../../shared/film.ts'
 import { isLive } from '../../shared/motion.ts'
-import { renderAt, type Env, type Picture } from '../../shared/render.ts'
+import type { Pose } from '../../shared/motion.ts'
+import { renderAt, type Env, type Flat, type Picture } from '../../shared/render.ts'
+import { parseCube, type Fx, type Lut } from '../../shared/fx.ts'
+import { fxDraw } from './fx.ts'
 import { graphics } from './gpu.ts'
+import type { Scenes } from './scenes.ts'
 import { loadFonts } from './player.ts'
 
 /** Reads one layer's frames, in order, as the server decodes them. */
@@ -50,7 +54,17 @@ class FilmEnv implements Env {
     s.x.setTransform(1, 0, 0, 1, 0, 0); s.x.clearRect(0, 0, w, h)
     return s.x
   }
-  async load(p: Project, url: (id: string) => string) {
+  #luts = new Map<string, Lut>()
+  #scenes: Scenes | null = null
+  lut(id: string) { return this.#luts.get(id) ?? null }
+  fx(src: CanvasRenderingContext2D, fx: Fx) { return fxDraw(src, fx) }
+  stage(l: LayerOf<'stage'>, o: Pose, turn: { orbit: number; tilt: number }, w: number, h: number, flat: (id: string) => Flat | null) { return this.#scenes?.draw(l, o, turn, w, h, flat, id => this.picture(id)) ?? null }
+  async load(p: Project, url: (id: string) => string, file: (id: string) => string) {
+    if (p.layers.some(l => l.type === 'stage' && !l.hidden)) {
+      const { Scenes } = await import('./scenes.ts')
+      this.#scenes = new Scenes(a => file(a), () => {}); await this.#scenes.ready(p)
+    }
+    await Promise.all(p.assets.filter(a => a.kind === 'lut').map(async a => { try { this.#luts.set(a.id, parseCube(await (await fetch(file(a.id))).text())) } catch { /* drawn without it */ } }))
     await Promise.all(p.assets.filter(a => a.kind === 'image').map(async a => {
       try { const im = await createImageBitmap(await (await fetch(url(a.id))).blob()); this.images.set(a.id, { source: im, width: im.width, height: im.height }) } catch { /* the layer shows "Image not found" */ }
     }))
@@ -81,7 +95,7 @@ export async function film(id: string) {
   const reels = new Map<string, Reel>()
   try {
     const { project: p, W, H, scale, from, total, transparent } = shoot, { fps } = p.settings, env = new FilmEnv(), url = (kind: string, q: string) => `/film/${kind}?id=${id}&${q}`
-    await Promise.all([loadFonts(), env.load(p, a => url('image', `asset=${encodeURIComponent(a)}`))])
+    await Promise.all([loadFonts(), env.load(p, a => url('image', `asset=${encodeURIComponent(a)}`), a => url('file', `asset=${encodeURIComponent(a)}`))])
     const config = shoot.encode ? await encoderFor(shoot) : null, { c, x } = canvas(W, H)
     let made = 0
     const encoder = config && new VideoEncoder({ output: chunk => { const d = new Uint8Array(chunk.byteLength); chunk.copyTo(d); ws.send(d); made++; stir() }, error: e => { broken ??= e; stir() } })
@@ -91,9 +105,10 @@ export async function film(id: string) {
     while (taken < 0 && !broken) await change()
     const videos = p.layers.filter((l): l is LayerOf<'video'> => l.type === 'video' && l.id in shoot.videos)
     for (let i = 0; i < total && !broken; i++) {
-      const t = from + i / fps
+      const t = shoot.times?.[i] ?? from + i / fps
       await Promise.all(videos.map(async l => {
         let r = reels.get(l.id)
+        if (r && shoot.times) { r.close(); reels.delete(l.id); env.frames.delete(l.id); r = undefined }
         if (isLive(p, l, t)) {
           if (!r) reels.set(l.id, r = new Reel(url('frames', `layer=${encodeURIComponent(l.id)}&t=${t}`), shoot.videos[l.id]))
           const f = await r.next()

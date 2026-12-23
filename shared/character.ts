@@ -110,7 +110,9 @@ function path(d: string) { let p = paths.get(d); if (!p) paths.set(d, p = new Pa
 
 /** The mouth for a sound clip at a moment of the video, when it is one this character speaks. */
 export function mouthAt(p: Project, l: LayerOf<'character'>, t: number): Mouth | null {
-  const v = l.voice, c = v && p.audio.find(a => a.id === v.clip)
+  const v = l.voice, own = v && p.audio.find(a => a.id === v.clip)
+  // A recording that has been cut goes on in its other pieces.
+  const c = own && (t >= own.start && t < own.start + own.duration ? own : p.audio.find(a => a.assetId === own.assetId && t >= a.start && t < a.start + a.duration))
   if (!v || !c || t < c.start || t >= c.start + c.duration || silent(p, c) || !v.cues.length) return null
   const at = t - c.start + c.offset
   let lo = 0, hi = v.cues.length

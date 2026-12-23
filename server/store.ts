@@ -6,6 +6,9 @@ import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { applyEdits, EditError, formatOf, newProject, parseProject } from '../shared/edits.ts'
 import { FORMAT, type Asset, type Project } from '../shared/schema.ts'
 import { FROM_HDR, guess, probe, run } from './ffmpeg.ts'
+import { parseCube } from '../shared/fx.ts'
+import { readModel } from './model.ts'
+import { tidied } from './tidy.ts'
 import { folderOf, freeName, projectDir, PROJECTS, safeName, setFolder, setProjectFolders } from './paths.ts'
 
 export type Source = 'you' | 'claude'
@@ -16,7 +19,9 @@ const ID = /^[\w-]{1,64}$/
 const IMAGES = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.svg'])
 const AUDIO = new Set(['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg', '.oga', '.opus', '.aif', '.aiff', '.wma', '.caf'])
 const VIDEO = new Set(['.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'])
-export const isMedia = (name: string) => { const e = path.extname(name).toLowerCase(); return IMAGES.has(e) || AUDIO.has(e) || VIDEO.has(e) }
+/** Color tables and 3D models. Only read as text or checked, never converted. */
+const OTHER = { '.cube': 'lut', '.glb': 'model' } as Record<string, 'lut' | 'model'>
+export const isMedia = (name: string) => { const e = path.extname(name).toLowerCase(); return IMAGES.has(e) || AUDIO.has(e) || VIDEO.has(e) || e in OTHER }
 
 /** Writes to a temporary file first, so a crash never leaves half a project. Windows can briefly lock files, so it retries. */
 async function writeSafely(file: string, data: string) {
@@ -219,8 +224,17 @@ export class Store {
   }
   async #take(file: string, name: string, library?: string): Promise<Asset> {
     const ext = path.extname(name).toLowerCase(), project = this.project, dir = path.join(this.dir(), 'assets')
-    if (!isMedia(name)) throw new EditError(`${ext || 'That file'} is not a supported image, sound or video format.`)
+    if (!isMedia(name)) throw new EditError(`${ext || 'That file'} is not a supported format. Use a picture, sound or video, a .glb 3D model, or a .cube color table.`)
     await mkdir(dir, { recursive: true })
+    if (OTHER[ext]) {
+      const kind = OTHER[ext], id = `${kind}-${randomUUID().slice(0, 8)}`
+      if ((await stat(file)).size > (kind === 'lut' ? 40e6 : 300e6)) throw new EditError(`"${name}" is too large.`)
+      const data = await readFile(file)
+      try { if (kind === 'lut') parseCube(data.toString('utf8')); else readModel(data) } catch (e) { throw new EditError(`"${name}": ${(e as Error).message}`) }
+      await writeFile(path.join(dir, id + ext), data)
+      const asset: Asset = { id, name, kind, file: id + ext }
+      this.#add(project.id, [asset]); return asset
+    }
     const id = `${IMAGES.has(ext) ? 'img' : AUDIO.has(ext) ? 'snd' : 'vid'}-${randomUUID().slice(0, 8)}`
     let asset: Asset
     if (IMAGES.has(ext)) {
@@ -275,15 +289,15 @@ export class Store {
   }
   #sounds = new Map<string, Promise<string>>()
   /** The sound of a video as a file of its own, made the first time it is needed. */
-  soundOf(id: string) {
-    const p = this.project, a = p.assets.find(a => a.id === id && a.kind === 'video' && a.hasAudio)
+  soundOf(id: string, clean = 0) {
+    const p = this.project, a = p.assets.find(a => a.id === id && (a.kind === 'video' && a.hasAudio || a.kind === 'audio' && clean > 0))
     if (!a) return Promise.resolve(null)
-    const dir = path.join(this.dir(), 'assets'), file = path.join(dir, `${id}.sound.flac`)
+    const dir = path.join(this.dir(), 'assets'), part = clean ? `clean-${Math.round(clean * 100)}` : 'sound', file = path.join(dir, `${id}.${part}.flac`)
     let job = this.#sounds.get(file)
     if (!job) {
       job = this.using(async () => {
         if (await stat(file).then(() => true, () => false)) return file
-        const tmp = path.join(dir, `${id}.sound.part`), r = await run(['-v', 'error', '-y', '-i', path.join(dir, a.file), '-vn', '-ac', '2', '-ar', '48000', '-c:a', 'flac', '-sample_fmt', 's16', '-f', 'flac', tmp])
+        const tmp = path.join(dir, `${id}.${part}.part`), r = await run(['-v', 'error', '-y', '-i', path.join(dir, a.file), '-vn', ...(clean ? ['-af', tidied(clean).join(',')] : []), '-ac', '2', '-ar', '48000', '-c:a', 'flac', '-sample_fmt', 's16', '-f', 'flac', tmp])
         if (r.code !== 0) { await rm(tmp, { force: true }); throw new EditError('The sound of that video could not be read.') }
         await rename(tmp, file); return file
       })
@@ -314,8 +328,10 @@ export class Store {
     }) } finally { this.#importing-- }
   }
   /** Notes which sound in the library a file is a copy of, in every step of the history. */
-  link(assetId: string, library: string) {
-    const mark = (p: Project): Project => ({ ...p, assets: p.assets.map(a => a.id === assetId ? { ...a, library } : a) })
+  link(assetId: string, library: string) { this.note(assetId, { library }) }
+  /** Adds something known about a file. Not a step of its own, so it joins every step of the history. */
+  note(assetId: string, patch: Partial<Asset>) {
+    const mark = (p: Project): Project => ({ ...p, assets: p.assets.map(a => a.id === assetId ? { ...a, ...patch } : a) })
     this.project = mark(this.project); this.#past = this.#past.map(s => ({ ...s, project: mark(s.project) })); this.#future = this.#future.map(s => ({ ...s, project: mark(s.project) }))
     this.revision++; this.#save(); this.onChange()
   }

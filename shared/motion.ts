@@ -174,14 +174,21 @@ export function onVideo(l: LayerOf<'video'>, o: Pose, asset: { width?: number; h
   const px = ((o.w - dw) * (l.fit === 'cover' ? o.focusX : 0.5) + x * dw - o.w / 2) * o.scaleX, py = ((h - dh) * (l.fit === 'cover' ? o.focusY : 0.5) + y * dh + bar - o.h / 2) * o.scaleY, a = o.rotation * Math.PI / 180
   return { x: o.x + px * Math.cos(a) - py * Math.sin(a), y: o.y + px * Math.sin(a) + py * Math.cos(a), k: k * o.scaleX }
 }
+/** The other way round: which point of the picture, 0 to 1, is at a place on the stage. */
+export function fromStage(l: LayerOf<'video'>, o: Pose, asset: { width?: number; height?: number } | undefined, X: number, Y: number) {
+  const c = onVideo(l, o, asset, 0, 0), i = onVideo(l, o, asset, 1, 0), j = onVideo(l, o, asset, 0, 1), a = i.x - c.x, b = j.x - c.x, d = i.y - c.y, e = j.y - c.y, det = a * e - b * d || 1e-9
+  return { x: ((X - c.x) * e - (Y - c.y) * b) / det, y: ((Y - c.y) * a - (X - c.x) * d) / det }
+}
 /** How far the thing a layer is pinned to has gone since the moment the layer was placed. */
 function pinnedBy(p: Project, l: Layer, t: number) {
   const pin = l.pin!, on = p.layers.find(x => x.id === pin.id)
   if (!on || on.type !== 'video' || on.id === l.id || on.pin) return null
-  const asset = p.assets.find(a => a.id === on.assetId), end = Math.max(on.start, Math.min(t, on.start + on.duration)), here = trackedAt(pin.points, fileAt(on, end - on.start + on.trim)), then = trackedAt(pin.points, pin.at)
+  // A video that has been cut goes on in its other pieces.
+  const now = t >= on.start && t < on.start + on.duration ? on : p.layers.find((x): x is LayerOf<'video'> => x.type === 'video' && x.assetId === on.assetId && !x.pin && t >= x.start && t < x.start + x.duration) ?? on
+  const asset = p.assets.find(a => a.id === on.assetId), end = Math.max(now.start, Math.min(t, now.start + now.duration)), here = trackedAt(pin.points, fileAt(now, end - now.start + now.trim)), then = trackedAt(pin.points, pin.at)
   if (!here || !then) return null
   // The moment it was placed is found on the timeline again, in case the video itself has moved or changed since.
-  const placed = clamp(on.start + contentAt(on, pin.at) - on.trim, on.start, on.start + on.duration), a = onVideo(on, poseAt(p, on, end), asset, here.x, here.y), b = onVideo(on, poseAt(p, on, placed), asset, then.x, then.y)
+  const placed = clamp(on.start + contentAt(on, pin.at) - on.trim, on.start, on.start + on.duration), a = onVideo(now, poseAt(p, now, end), asset, here.x, here.y), b = onVideo(on, poseAt(p, on, placed), asset, then.x, then.y)
   return { x: a.x - b.x, y: a.y - b.y, k: pin.size && then.size ? here.size * a.k / (then.size * b.k) : 1 }
 }
 

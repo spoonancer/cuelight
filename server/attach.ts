@@ -13,7 +13,7 @@ import { PORT } from './paths.ts'
 import { isMedia, type Store } from './store.ts'
 
 /** look: only shown to the assistant. use: also added to the project's files. */
-export type Attached = { id: string; name: string; kind: 'image' | 'video' | 'audio' | 'text'; width?: number; height?: number; seconds?: number; assetId?: string }
+export type Attached = { id: string; name: string; kind: 'image' | 'video' | 'audio' | 'text' | 'lut' | 'model'; width?: number; height?: number; seconds?: number; assetId?: string }
 type Item = Attached & { file: string; seen: string[]; words?: string }
 /** What goes with a message: words for the assistant, pictures for it to look at, and what the panel shows. */
 export type Enclosed = { note: string; images: string[]; shown: Attached[] }
@@ -34,7 +34,7 @@ export class Attachments {
 
   async add(from: Readable, name: string): Promise<Attached> {
     const ext = path.extname(name).toLowerCase(), id = `att-${randomUUID().slice(0, 8)}`, file = path.join(this.#dir, id + ext)
-    if (!isMedia(name) && !TEXT.has(ext)) throw new EditError(`"${name}" can't be attached. Use a picture, video, sound or text file.`)
+    if (!isMedia(name) && !TEXT.has(ext)) throw new EditError(`"${name}" can't be attached. Use a picture, video, sound or text file, a .cube color table or a .glb 3D model.`)
     await mkdir(this.#dir, { recursive: true })
     try {
       await pipeline(from, createWriteStream(file))
@@ -56,6 +56,8 @@ export class Attachments {
     await writeFile(to, await c.encode('jpeg', 86)); return { width: im.width, height: im.height }
   }
   async #look(id: string, name: string, file: string): Promise<Item> {
+    const other = ({ '.cube': 'lut', '.glb': 'model' } as const)[path.extname(name).toLowerCase() as '.cube']
+    if (other) return { id, name, kind: other, file, seen: [] }
     const picture = await loadImage(file).then(() => true, () => false)
     if (picture) { const to = path.join(this.#dir, `${id}.see.jpg`); return { id, name, kind: 'image', file, seen: [to], ...await this.#jpeg(file, to) } }
     const info = await probe(file)
@@ -81,7 +83,7 @@ export class Attachments {
       images.push(...i.seen)
       if (i.kind === 'text') lines.push(`- ${i.id} ${JSON.stringify(i.name)} (text${i.words!.length > LONG ? `, only the first ${LONG} characters` : ''}):\n${JSON.stringify(i.words!.slice(0, LONG))}`)
       // Nobody can look at a sound, so the only thing to do with one is use it.
-      else if (use || i.kind === 'audio' || i.assetId) { const a = await this.use(i.id); lines.push(`- ${i.id} ${JSON.stringify(i.name)} (${about}): USE IT IN THE VIDEO. It is in the project's files as asset ${JSON.stringify(a.id)}.${see}`) }
+      else if (use || i.kind === 'audio' || i.kind === 'lut' || i.kind === 'model' || i.assetId) { const a = await this.use(i.id); lines.push(`- ${i.id} ${JSON.stringify(i.name)} (${about}): USE IT IN THE VIDEO. It is in the project's files as asset ${JSON.stringify(a.id)}.${see}`) }
       else lines.push(`- ${i.id} ${JSON.stringify(i.name)} (${about}): ONLY LOOK AT IT.${see} It is not in the project.`)
       shown.push(show(i))
     }

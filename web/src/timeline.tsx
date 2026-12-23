@@ -1,19 +1,19 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react'
-import { AppWindow, AudioLines, Bell, Code, Eye, EyeOff, Flag, Globe, Image, Layers, Link2, LoaderCircle, Lock, LockOpen, Magnet, MessageCircle, Mic, MousePointer2, Music, Scissors, Shapes, Square, Terminal, Type, Video, Volume2, VolumeX, ZoomIn, ZoomOut, Captions } from 'lucide-react'
+import { AppWindow, AudioLines, Bell, Code, Eye, EyeOff, Flag, Globe, Image, Layers, Link2, LoaderCircle, Lock, LockOpen, Magnet, MessageCircle, Mic, MousePointer2, Music, Scissors, Shapes, Square, Terminal, Type, Video, Volume2, VolumeX, X, ZoomIn, ZoomOut, Captions, Box, PersonStanding, SlidersHorizontal } from 'lucide-react'
 import { applyEdits, type Edit } from '../../shared/edits.ts'
 import type { AudioClip, Layer, Track } from '../../shared/schema.ts'
 import { actionsOf, endOf } from '../../shared/motion.ts'
 import { trackOf } from '../../shared/tracks.ts'
-import { edit, current, importFiles, keyName, notify, placeAsset, preview, select, selectAll, setApp, togglePick, useApp, useView } from './client.ts'
+import { cutRange, setRange, edit, current, importFiles, keyName, notify, placeAsset, preview, select, selectAll, setApp, togglePick, useApp, useView } from './client.ts'
 import { player, startVoice, stopVoice } from './player.ts'
 import { openSound, useSound } from './sound.tsx'
 import { useCanvasKey, useWindow } from './workspace.tsx'
 
-export const ICONS = { text: Type, image: Image, video: Video, terminal: Terminal, browser: Globe, chat: MessageCircle, code: Code, notification: Bell, shape: Shapes, cursor: MousePointer2, captions: Captions }
-const KINDS = { text: 'Text', image: 'Pictures', video: 'Videos', terminal: 'Terminals', browser: 'Browsers', chat: 'Chats', code: 'Code', notification: 'Alerts', shape: 'Shapes', cursor: 'Mouse', captions: 'Captions' }
+export const ICONS = { text: Type, image: Image, video: Video, terminal: Terminal, browser: Globe, chat: MessageCircle, code: Code, notification: Bell, shape: Shapes, cursor: MousePointer2, captions: Captions, adjust: SlidersHorizontal, character: PersonStanding, stage: Box }
+const KINDS = { text: 'Text', image: 'Pictures', video: 'Videos', terminal: 'Terminals', browser: 'Browsers', chat: 'Chats', code: 'Code', notification: 'Alerts', shape: 'Shapes', cursor: 'Mouse', captions: 'Captions', adjust: 'Adjustments', character: 'Characters', stage: '3D scenes' }
 export const clock = (t: number) => { const s = Math.floor(t + 1e-6); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}.${String(Math.floor((t - s + 1e-6) * 100)).padStart(2, '0')}` }
 const r = (n: number) => Math.round(n * 1000) / 1000
-const label = (l: Layer) => l.name || (l.type === 'text' ? l.text.split('\n')[0] : l.type === 'terminal' ? l.title : l.type === 'browser' ? l.tab : l.type === 'chat' ? l.contact : l.type === 'code' ? l.filename : l.type === 'notification' ? l.title : l.type === 'cursor' ? 'Mouse' : l.type)
+const label = (l: Layer) => l.name || (l.type === 'text' ? l.text.split('\n')[0] : l.type === 'terminal' ? l.title : l.type === 'browser' ? l.tab : l.type === 'chat' ? l.contact : l.type === 'code' ? l.filename : l.type === 'notification' ? l.title : l.type === 'cursor' ? 'Mouse' : l.type === 'character' ? l.cast.name : l.type === 'stage' ? '3D scene' : l.type === 'adjust' ? 'Adjustment' : l.type)
 const NAME = 132, ROW = 36, SOUND = 40, RULER = 26, SECTIONS = 26
 
 export function split() {
@@ -83,7 +83,9 @@ export function Timeline() {
     if (c.right < v.left + NAME + 10) s.scrollLeft -= v.left + NAME - c.left + 40; else if (c.left > v.right - 10) s.scrollLeft += c.left - v.right + Math.min(c.width, 200) + 40
   }, [selected])
 
-  const snaps = (skip: string[]) => [0, length, player.time, ...p.markers.filter(m => !skip.includes(m.id)).map(m => m.at), ...[...p.layers, ...p.audio].filter(x => !skip.includes(x.id)).flatMap(x => [x.start, x.start + x.duration])]
+  /** The beats of a sound that were found, where they fall on the timeline. */
+  const beatsOf = (c: AudioClip) => p.assets.find(a => a.id === c.assetId)?.beats?.map(b => b - c.offset + c.start).filter(t => t >= c.start && t <= c.start + c.duration) ?? []
+  const snaps = (skip: string[]) => [0, length, player.time, ...p.markers.filter(m => !skip.includes(m.id)).map(m => m.at), ...[...p.layers, ...p.audio].filter(x => !skip.includes(x.id)).flatMap(x => [x.start, x.start + x.duration]), ...p.audio.filter(c => !skip.includes(c.id)).flatMap(beatsOf)]
   /** A clip that ends after the video makes the video longer. */
   const grow = (edits: Edit[], ids: string[]): Edit[] => {
     const q = applyEdits(p, edits), end = Math.max(0, ...[...q.layers, ...q.audio].filter(x => ids.includes(x.id)).map(x => x.start + x.duration), ...q.camera.filter(x => ids.includes(x.id)).map(x => x.at + x.duration))
@@ -212,12 +214,18 @@ export function Timeline() {
     </button>
   }
 
+  /** Where two pieces of footage or sound touch, and are both wide enough to grab. */
+  const seams = [...p.layers.filter(l => l.type === 'video' && l.freeze === null), ...p.audio].flatMap(a => {
+    const sound = 'assetId' in a && !('type' in a), end = a.start + a.duration, b = (sound ? p.audio : p.layers).find(x => x.track === a.track && x.id !== a.id && Math.abs(x.start - end) < 0.06)
+    return b && (sound || 'type' in b && b.type === 'video' && b.freeze === null) && !trackOf(p, a)?.locked && Math.min(a.duration, b.duration) * px > 40 ? [{ id: a.id, at: end, y: place(a.id), h: sound ? SOUND : ROW }] : []
+  })
   return <section className="timeline" aria-label="Timeline">
     <div className="tools">
-      <button onClick={split} title="Split at the playhead (S)" aria-label="Split"><Scissors /><span>Split</span></button>
+      <button onClick={split} title="Split at the playhead (S or C)" aria-label="Split"><Scissors /><span>Split</span></button>
       <button onClick={() => edit([{ op: 'add_marker', marker: { at: r(player.time), name: 'Section' } }], 'Add section')} title="Mark a new section at the playhead (M)" aria-label="Section"><Flag /><span>Section</span></button>
       <button className={recording ? 'live' : ''} onClick={voice} title="Record your voice from the playhead" aria-label={recording ? 'Stop recording' : 'Record voice'}>{recording ? <Square /> : <Mic />}<span>{recording ? 'Stop recording' : 'Record voice'}</span></button>
       <button onClick={() => openSound('effect')} title="Generate a sound effect, music or a voiceover" aria-label="Generate sound"><AudioLines /><span>Generate sound</span></button>
+      {view.range && <><button title="Cut the marked part out of the whole video and close the gap" aria-label="Cut out the marked part" onClick={() => cutRange(false)}><Scissors /><span>Cut out marked part</span></button><button className="icon" aria-label="Clear the marked part" title="Clear the marked part (X)" onClick={() => setRange(null)}><X /></button></>}
       <div className="making" role="status">{!!making?.length && <><LoaderCircle className="spin" />{making.length === 1 ? `Generating ${making[0].label}` : `Generating ${making.length} sounds`}</>}</div>
       <button className="icon" aria-label="Snap" aria-pressed={app.snap} title={app.snap ? 'Snapping is on' : 'Snapping is off'} onClick={() => setApp({ snap: !app.snap })}><Magnet /></button>
       <div className="zoom"><button className="icon" aria-label="Zoom out" title="Zoom out" disabled={!scale} onClick={() => zoomTo(px / 1.5)}><ZoomOut /></button>
@@ -251,7 +259,9 @@ export function Timeline() {
             {p.audio.map(c => { const a = p.assets.find(a => a.id === c.assetId); return clip({ id: c.id, kind: 'sound', name: c.name || 'Sound', linked: !!c.link, off: trackOf(p, c)?.muted, fixed: trackOf(p, c)?.locked, at: c.start, long: c.duration, y: soundTop(c.id), h: SOUND, move: dt => [{ op: 'update_audio', id: c.id, patch: { start: r(c.start + Math.max(dt, -room([c.id]))) } }],
               left: raw => { const dt = Math.min(c.duration - 0.05, Math.max(-c.start, -c.offset, raw)); return [{ op: 'update_audio', id: c.id, patch: { start: r(c.start + dt), offset: r(c.offset + dt), duration: r(c.duration - dt) } }] },
               right: dt => [{ op: 'update_audio', id: c.id, patch: { duration: r(Math.min((a?.duration ?? 1e9) - c.offset, Math.max(0.05, c.duration + dt))) } }],
-              children: <Wave clip={c} width={c.duration * px} /> }) })}
+              children: <><Wave clip={c} width={c.duration * px} />{px > 12 && beatsOf(c).map(t => <b key={t} className="beat" style={{ left: (t - c.start) * px }} />)}</> }) })}
+            {seams.map(s => <i key={s.id} className="seam" title="Drag to move this cut. Both clips stay in place." style={{ left: s.at * px, top: s.y + 3, height: s.h - 6 }} onPointerDown={e => drag(e, s.id, [s.at], dt => [{ op: 'roll_cut', id: s.id, by: r(dt) }], 'Move the cut', [s.id])} />)}
+            {view.range && <div className="part" style={{ left: view.range.from * px, width: (view.range.to - view.range.from) * px }} />}
             {lassoBox && <div className="lasso" style={lassoBox} />}
           </div>
         </div>

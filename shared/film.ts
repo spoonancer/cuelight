@@ -2,6 +2,8 @@
 import type { Project } from './schema.ts'
 
 export type Shoot = { project: Project; from: number; total: number; scale: number; W: number; H: number; transparent: boolean; /** Let the graphics card make the video, instead of sending back plain pictures. */ encode: boolean
+  /** Single pictures at these moments instead of a video, always as RGBA. */
+  times?: number[]
   /** The size the frames of each video layer arrive in. */
   videos: Record<string, { width: number; height: number }> }
 /** After `begin`, every binary message is one frame: a finished piece of H.264, or RGBA pixels. */

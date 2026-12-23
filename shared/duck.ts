@@ -1,6 +1,7 @@
 /** Lowering music while someone speaks. The preview and the export both use this, so they sound the same. */
 import type { AudioClip, Project } from './schema.ts'
 import { endOf } from './motion.ts'
+import { stretches } from './ramp.ts'
 import { silent } from './tracks.ts'
 
 export type Span = [from: number, to: number]
@@ -11,7 +12,7 @@ export const DUCK = 14
 
 const speaks = (p: Project) => [
   ...p.audio.filter(c => c.voice && c.volume > 0 && !silent(p, c)).map(c => ({ assetId: c.assetId, start: c.start, end: c.start + c.duration, from: c.offset, speed: 1 })),
-  ...p.layers.flatMap(l => l.type === 'video' && !l.hidden && l.volume > 0 && !silent(p, l) && p.assets.find(a => a.id === l.assetId)?.hasAudio ? [{ assetId: l.assetId, start: l.start, end: endOf(p, l), from: l.trim * l.speed, speed: l.speed }] : []),
+  ...p.layers.flatMap(l => l.type === 'video' && !l.hidden && l.volume > 0 && !silent(p, l) && p.assets.find(a => a.id === l.assetId)?.hasAudio ? stretches(l, l.trim, l.trim + endOf(p, l) - l.start).map(s => ({ assetId: l.assetId, start: l.start + s.from - l.trim, end: l.start + s.to - l.trim, from: s.file, speed: s.speed })) : []),
 ]
 /**
  * Everything someone may be talking in. An imported voiceover isn't marked as speech, so any sound counts

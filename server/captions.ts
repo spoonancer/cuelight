@@ -57,7 +57,7 @@ export class Speech {
     const said = words.map(w => ({ text: w.text.slice(0, 200), start: r(w.start), end: r(w.end) }))
     const layer = old ? old.id : 'captions'
     this.#store.edit(old ? [{ op: 'update_layer', id: old.id, patch: { ...look, words: said, heard, start: 0, trim: 0, duration } }]
-      : [{ op: 'add_layer', layer: { type: 'captions', id: layer, name: 'Captions', start: 0, duration, x: W / 2, y: Math.round(H * (tall ? 0.7 : 0.86)), size: Math.round(Math.min(W, H) * 0.062), maxWidth: Math.round(W * 0.82), perCaption: tall ? 18 : 32, ...look, words: said, heard } }], old ? 'Refresh captions' : 'Add captions', source)
+      : [{ op: 'add_layer', layer: { type: 'captions', id: layer, name: 'Captions', start: 0, duration, x: W / 2, y: Math.round(H * (tall ? 0.7 : 0.86)), size: Math.round(Math.min(W, H) * 0.062), maxWidth: Math.round(W * 0.82), perCaption: tall ? 18 : 32, styled: !!p.settings.style, ...look, words: said, heard } }], old ? 'Refresh captions' : 'Add captions', source)
     return { id: layer, words: said.length, from: [...new Set(spoken(p, this.#library()).map(s => p.assets.find(a => a.id === s.assetId)?.name ?? ''))].filter(Boolean) }
   }
 

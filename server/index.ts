@@ -8,12 +8,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Worker } from 'node:worker_threads'
+import { createCanvas, ImageData } from '@napi-rs/canvas'
 import { WebSocketServer } from 'ws'
 import { EditError } from '../shared/edits.ts'
+import type { Project } from '../shared/schema.ts'
 import { isLive } from '../shared/motion.ts'
 import { boundsAt } from '../shared/render.ts'
 import { encoders, fits } from './ffmpeg.ts'
-import { FONT_FILES, still, outputSize, sendFrames, sharpImage } from './env.ts'
+import { assetPath, FONT_FILES, still, outputSize, sendFrames, sharpImage } from './env.ts'
 import { checkFolder, folderState, loadFolders, moveFolder, useFolder, type Kind } from './folders.ts'
 import { EXPORTS, folderOf, FONTS, freeName, PORT, PROJECTS, ROOT, safeName, script } from './paths.ts'
 import { pathToFileURL } from 'node:url'
@@ -35,11 +37,15 @@ import { Sound, type Item, type Placement } from './sound.ts'
 import { isMedia, Store, type Source } from './store.ts'
 import { countFrames, type Job } from './mux.ts'
 import { WindowExport, WindowFailed } from './window-export.ts'
+import { Studio } from './studio.ts'
+import { inspect, safeZone, textMoments, type Finding } from '../shared/check.ts'
+import { styleSoundSchema } from '../shared/presets.ts'
+import { castSchema, tokensSchema } from '../shared/schema.ts'
 
 const store = new Store()
 const assistant = new Assistant(() => tell())
 const gpt = new ChatGPT(() => tell(), url => void askDesktop('open', url).then(ok => { if (ok !== true) openIt(url) }))
-const local = new Local(() => tellLocal()), speech = new Speech(store, local, () => sound.state.library), small = new LocalAssistant(() => tell(), local, speech, store)
+const local = new Local(() => tellLocal()), speech = new Speech(store, local, () => sound.state.library), small = new LocalAssistant(() => tell(), local, speech, store), studio = new Studio(store, speech, local, () => sound.state.library)
 const helper = () => app.provider === 'chatgpt' ? gpt : app.provider === 'local' ? small : assistant
 const work = new Work(() => tell())
 
@@ -92,7 +98,29 @@ const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.j
 type ExportState = { status: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'; done: number; total: number; file: string; error: string; encoder: string; seconds: number }
 let exporting: ExportState = { status: 'idle', done: 0, total: 0, file: '', error: '', encoder: '', seconds: 0 }
 type Running = { cancel(): Promise<void> }
-let running: Running | null = null, film: WindowExport | null = null
+let running: Running | null = null
+const films = new Map<string, WindowExport>()
+const hasScene = (p: Project, t?: number) => p.layers.some(l => l.type === 'stage' && !l.hidden && (t === undefined || isLive(p, l, t)))
+/** Hands a job to a hidden window of the desktop app. */
+function shoot(f: WindowExport) {
+  films.set(f.id, f)
+  void askDesktop('film', f.id).then(ok => { if (ok !== true) f.fail() })
+  void f.done.catch(() => {}).finally(() => { films.delete(f.id); void askDesktop('film-over', f.id) })
+}
+let shots: Promise<unknown> = Promise.resolve()
+/** Finished pictures of a project. The graphics card draws the ones with 3D in them, one window at a time. */
+async function pictures(p: Project, times: number[], width: number) {
+  const drawn = await Promise.all(times.map(t => still(p, t, width))), deep = times.flatMap((t, i) => hasScene(p, t) ? [i] : [])
+  if (!deep.length || !process.env.CUELIGHT_DESKTOP) return drawn
+  const job = shots.then(async () => {
+    const quality = Math.max(16, Math.round(Math.min(p.settings.width, p.settings.height) * width / p.settings.width / 2) * 2), { W, H } = outputSize(p, quality)
+    const f = new WindowExport({ project: p, from: 0, to: 1, quality, format: 'mp4', transparent: false, encoder: { id: 'none', label: '', args: [] }, output: '' }, () => {}, deep.map(i => times[i]))
+    shoot(f); await f.done
+    deep.forEach((i, k) => { const d = f.pictures[k], c = createCanvas(W, H); if (d?.length !== W * H * 4) return; c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(d.buffer, d.byteOffset, d.length), W, H), 0, 0); drawn[i].canvas.getContext('2d').drawImage(c, 0, 0, drawn[i].canvas.width, drawn[i].canvas.height) })
+  }).catch(e => { console.error(`The 3D pictures were not drawn: ${(e as Error).message}`) })
+  shots = job; await job
+  return drawn
+}
 
 async function startExport(o: Record<string, unknown>) {
   if (exporting.status === 'running') throw new EditError('An export is already running.')
@@ -131,15 +159,17 @@ async function startExport(o: Record<string, unknown>) {
     w.on('error', (e: Error) => finish(r, { status: 'failed', error: e.message }))
     w.on('exit', () => finish(r, { status: 'failed', error: 'The export stopped unexpectedly.' }))
   }
-  if (!process.env.CUELIGHT_DESKTOP || process.env.CUELIGHT_PLAIN_EXPORT) onProcessor()
+  const deep = hasScene(p), NEEDS = 'This video has a 3D scene, which only the Cuelight app can export, with a working graphics card. Update the graphics driver, or hide the 3D scene and try again.'
+  if (!process.env.CUELIGHT_DESKTOP || process.env.CUELIGHT_PLAIN_EXPORT) { if (deep) { exporting = { ...exporting, status: 'failed', error: NEEDS }; throw new EditError(NEEDS) } onProcessor() }
   else {
-    const f = film = new WindowExport(made, done => { if (f.card && running === r && !exporting.encoder.includes(f.card)) exporting = { ...exporting, encoder: made.format === 'mp4' && made.encoder.id !== 'libx264' ? f.card : `${f.card} and ${exporting.encoder}` }; step(r, done, countFrames(made)) }), r: Running = running = { cancel: async () => f.cancel() }
-    void askDesktop('film', f.id).then(ok => { if (ok !== true) f.fail() })
+    const f = new WindowExport(made, done => { if (f.card && running === r && !exporting.encoder.includes(f.card)) exporting = { ...exporting, encoder: made.format === 'mp4' && made.encoder.id !== 'libx264' ? f.card : `${f.card} and ${exporting.encoder}` }; step(r, done, countFrames(made)) }), r: Running = running = { cancel: async () => f.cancel() }
+    shoot(f)
     void f.done.then(() => finish(r, { status: 'done', done: exporting.total }), e => {
       if (running !== r) return
       // The window may be missing something that drawing on the processor doesn't need.
-      if (e instanceof WindowFailed) { console.error(`Exporting on the processor instead: ${e.message}`); exporting = { ...exporting, encoder: made.format === 'prores' ? 'ProRes' : made.encoder.label }; onProcessor() } else finish(r, { status: 'failed', error: e.message })
-    }).finally(() => { if (film === f) film = null; void askDesktop('film-over', f.id) })
+      if (e instanceof WindowFailed && deep) finish(r, { status: 'failed', error: NEEDS })
+      else if (e instanceof WindowFailed) { console.error(`Exporting on the processor instead: ${e.message}`); exporting = { ...exporting, encoder: made.format === 'prores' ? 'ProRes' : made.encoder.label }; onProcessor() } else finish(r, { status: 'failed', error: e.message })
+    })
   }
   broadcast()
 }
@@ -153,8 +183,9 @@ function cancelExport() {
 const frames = (times: number[], width: number) => store.using(() => drawFrames(times, width))
 async function drawFrames(times: number[], width: number) {
   const p = store.project
-  return Promise.all(times.slice(0, 8).map(async t => {
-    const at = Math.min(Math.max(0, t), p.settings.duration), { canvas, env } = await still(p, at, width)
+  const when = times.slice(0, 8).map(t => Math.min(Math.max(0, t), p.settings.duration)), drawn = await pictures(p, when, width)
+  return Promise.all(when.map(async (at, i) => {
+    const { canvas, env } = drawn[i]
     const ctx = canvas.getContext('2d') as unknown as CanvasRenderingContext2D, { width: W, height: H } = p.settings, r = Math.round
     const layers = p.layers.filter(l => isLive(p, l, at)).map(l => {
       const b = boundsAt(ctx, env, p, l, at), over = Math.max(b.w / 2 - b.x, b.x + b.w / 2 - W, b.h / 2 - b.y, b.y + b.h / 2 - H)
@@ -163,6 +194,27 @@ async function drawFrames(times: number[], width: number) {
     return { t: at, image: (await canvas.encode('jpeg', 86)).toString('base64'), layers }
   }))
 }
+
+/** Looks for what would spoil an export: missing files, text under the buttons of an app, a scene that can't be drawn. */
+const check = (from: number, to: number) => store.using(async (): Promise<Finding[]> => {
+  const p = store.project, out = inspect(p, from, to), { width: W, height: H } = p.settings, z = safeZone(W, H), known = new Set<string>()
+  for (const a of await studio.missing(p)) out.unshift({ level: 'stop', text: `The file of ${a.name} is missing from the project folder.` })
+  if (hasScene(p) && !process.env.CUELIGHT_DESKTOP) out.unshift({ level: 'stop', text: 'The 3D scene can only be exported from the Cuelight app.' })
+  for (const t of textMoments(p, from, to)) {
+    const { canvas, env } = await still({ ...p, layers: p.layers.filter(l => (l.type === 'text' || l.type === 'captions') && isLive(p, l, t)) }, t, 64), ctx = canvas.getContext('2d') as unknown as CanvasRenderingContext2D
+    for (const l of p.layers) {
+      if (l.type !== 'text' && l.type !== 'captions' || !isLive(p, l, t) || known.has(l.id)) continue
+      const b = boundsAt(ctx, env, p, l, t); if (b.w < 2 || b.h < 2 || b.w > W * 1.6) continue
+      const off = b.x - b.w / 2 < -4 || b.x + b.w / 2 > W + 4 || b.y - b.h / 2 < -4 || b.y + b.h / 2 > H + 4, near = b.x - b.w / 2 < W * z.left - 2 || b.x + b.w / 2 > W * (1 - z.right) + 2 || b.y - b.h / 2 < H * z.top - 2 || b.y + b.h / 2 > H * (1 - z.bottom) + 2
+      if (off || near && H > W) { known.add(l.id); out.push({ level: 'look', id: l.id, at: t, text: off ? `${l.name || l.id} runs off the picture.` : `${l.name || l.id} is where phone apps put their buttons and description.` }) }
+    }
+  }
+  return out.slice(0, 40)
+})
+const spans = (v: unknown): [number, number][] | undefined => Array.isArray(v) ? v.slice(0, 2000).flatMap((x): [number, number][] => { const [a, b] = Array.isArray(x) ? x.map(Number) : [Number(x?.from), Number(x?.to)]; return Number.isFinite(a) && Number.isFinite(b) && b > a ? [[a, b]] : [] }) : undefined
+const spot = (b: Record<string, unknown>) => ({ video: typeof b.video === 'string' && b.video ? b.video : undefined, t: Number(b.t) || 0, x: Number(b.x), y: Number(b.y), size: Number(b.size) > 0 ? Number(b.size) : undefined })
+/** A person's own text has to fit the shape it is for, and says so if it doesn't. */
+function shaped<T>(s: { safeParse(v: unknown): { success: boolean; data?: T; error?: { issues: { path: PropertyKey[]; message: string }[] } } }, v: unknown): T { const r = s.safeParse(v); if (!r.success) { const i = r.error!.issues[0]; throw new EditError(`${i.path.map(String).join('.') || 'That'}: ${i.message}`) } return r.data as T }
 
 async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
   const parts: Buffer[] = []
@@ -241,7 +293,7 @@ async function drawThumb(id: string) {
   const p = id === store.project.id ? store.project : await store.read(id), key = `${id} ${(await stat(path.join(store.dir(id), 'project.json'))).mtimeMs}`, hit = thumbs.get(key)
   if (hit) return hit
   const d = p.settings.duration, t = [d * 0.35, ...p.layers.map(l => l.start + l.duration / 2)].find(t => t <= d && p.layers.some(l => l.type !== 'cursor' && isLive(p, l, t))) ?? 0
-  const jpg = await (await still(p, t, p.settings.width >= p.settings.height ? 480 : 270)).canvas.encode('jpeg', 82)
+  const jpg = await (await pictures(p, [t], p.settings.width >= p.settings.height ? 480 : 270))[0].canvas.encode('jpeg', 82)
   if (thumbs.size > 200) thumbs.clear()
   thumbs.set(key, jpg); return jpg
 }
@@ -285,15 +337,17 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   if (req.method === 'GET' || req.method === 'HEAD') {
     if (url.pathname.startsWith('/media/')) return sendFile(req, res, path.join(store.dir(), 'assets'), decodeURIComponent(url.pathname.slice(7)), 'max-age=31536000')
     if (url.pathname.startsWith('/attached/')) { const f = attached.picture(decodeURIComponent(url.pathname.slice(10))); return f ? sendFile(req, res, f.dir, f.name, 'max-age=3600') : send(res, 404, { error: 'Not found' }) }
-    if (url.pathname.startsWith('/voice/')) { const a = store.project.assets.find(a => a.id === decodeURIComponent(url.pathname.slice(7)) && a.kind !== 'image'); return a ? send(res, 200, await store.using(() => voiceIn(path.join(store.dir(), 'assets', a.file))).catch(() => [])) : send(res, 404, { error: 'Not found' }) }
+    if (url.pathname.startsWith('/voice/')) { const a = store.project.assets.find(a => a.id === decodeURIComponent(url.pathname.slice(7)) && (a.kind === 'audio' || a.kind === 'video')); return a ? send(res, 200, await store.using(() => voiceIn(path.join(store.dir(), 'assets', a.file))).catch(() => [])) : send(res, 404, { error: 'Not found' }) }
+    if (url.pathname.startsWith('/style/')) { const [id, file] = url.pathname.slice(7).split('/').map(decodeURIComponent), f = studio.styles.picture(id, file ?? ''); return f ? sendFile(req, res, f.dir, f.name) : send(res, 404, { error: 'Not found' }) }
     if (url.pathname.startsWith('/library/')) { const f = sound.savedFile(decodeURIComponent(url.pathname.slice(9))); return f ? sendFile(req, res, SOUNDS, f, 'max-age=31536000') : send(res, 404, { error: 'Not found' }) }
-    if (url.pathname.startsWith('/sound/')) { const f = await store.soundOf(decodeURIComponent(url.pathname.slice(7))); return f ? sendFile(req, res, path.dirname(f), path.basename(f), 'max-age=31536000') : send(res, 404, { error: 'Not found' }) }
+    if (url.pathname.startsWith('/sound/')) { const f = await store.soundOf(decodeURIComponent(url.pathname.slice(7)), Math.min(1, Math.max(0, Number(url.searchParams.get('clean')) || 0))); return f ? sendFile(req, res, path.dirname(f), path.basename(f), 'max-age=31536000') : send(res, 404, { error: 'Not found' }) }
     if (url.pathname.startsWith('/exports/')) return sendFile(req, res, EXPORTS, decodeURIComponent(url.pathname.slice(9)))
     if (url.pathname.startsWith('/font/')) { const f = FONT_FILES[decodeURIComponent(url.pathname.slice(6))]; return f ? sendFile(req, res, FONTS, f, 'max-age=31536000') : send(res, 404, {}) }
     if (url.pathname.startsWith('/film/')) {
-      const f = film, q = url.searchParams, l = f?.layer(q.get('layer') ?? '')
-      if (!f || q.get('id') !== f.id) return send(res, 404, { error: 'Not found' })
+      const q = url.searchParams, f = films.get(q.get('id') ?? ''), l = f?.layer(q.get('layer') ?? '')
+      if (!f) return send(res, 404, { error: 'Not found' })
       if (url.pathname === '/film/frames' && l) { res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); return sendFrames(f.job.project, l, Number(q.get('t')) || 0, f.scale, res) }
+      if (url.pathname === '/film/file') { const a = f.job.project.assets.find(a => a.id === q.get('asset') && (a.kind === 'lut' || a.kind === 'model')); if (a) { const file = assetPath(f.job.project, a.file); return sendFile(req, res, path.dirname(file), path.basename(file)) } }
       const im = url.pathname === '/film/image' ? await sharpImage(f.job.project, q.get('asset') ?? '', f.scale) : null
       if (typeof im === 'string') return sendFile(req, res, path.dirname(im), path.basename(im))
       if (!im) return send(res, 404, { error: 'Not found' })
@@ -304,6 +358,8 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   switch (at) {
     case 'GET /api/state': return send(res, 200, { ...store.state(), exporting, working: working() })
     case 'GET /api/apps': return send(res, 200, { apps: await listApps(entry()), entry: entry() })
+    case 'GET /api/styles': return send(res, 200, await studio.styles.load())
+    case 'GET /api/characters': return send(res, 200, await studio.characters.load())
     case 'GET /api/sound': return send(res, 200, sound.state)
     case 'GET /api/projects': return send(res, 200, await store.list())
     case 'GET /api/projects/thumb': { const jpg = await thumb(url.searchParams.get('id') ?? ''); res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=31536000' }); return res.end(jpg) }
@@ -311,7 +367,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     case 'GET /api/projects/media': { const id = url.searchParams.get('id') ?? ''; await store.read(id); return sendFile(req, res, path.join(store.dir(id), 'assets'), url.searchParams.get('file') ?? '', 'max-age=3600') }
     case 'GET /api/encoders': return send(res, 200, (await encoders()).map(({ id, label }) => ({ id, label })))
     case 'GET /api/snapshot': {
-      const { canvas } = await still(store.project, Number(url.searchParams.get('t')) || 0, store.project.settings.width)
+      const [{ canvas }] = await pictures(store.project, [Number(url.searchParams.get('t')) || 0], store.project.settings.width)
       res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Disposition': 'attachment; filename="frame.png"' }); return res.end(await canvas.encode('png'))
     }
     case 'POST /api/assets': return send(res, 200, await upload(req, url.searchParams.get('name') ?? ''))
@@ -324,7 +380,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       if (!Array.isArray(b.edits)) throw new EditError('"edits" must be a list.')
       store.edit(b.edits, String(b.label ?? '').slice(0, 120), source(b.source)); return send(res, 200, { revision: store.revision })
     case 'POST /api/attach/asset': return send(res, 200, await attached.fromProject(b.id))
-    case 'POST /api/attach/frame': { const t = Math.min(store.project.settings.duration, Math.max(0, Number(b.t) || 0)), { canvas } = await still(store.project, t, Math.min(1920, store.project.settings.width)); return send(res, 200, await attached.add(Readable.from([await canvas.encode('png')]), `The video at ${t.toFixed(2)}s.png`)) }
+    case 'POST /api/attach/frame': { const t = Math.min(store.project.settings.duration, Math.max(0, Number(b.t) || 0)), [{ canvas }] = await pictures(store.project, [t], Math.min(1920, store.project.settings.width)); return send(res, 200, await attached.add(Readable.from([await canvas.encode('png')]), `The video at ${t.toFixed(2)}s.png`)) }
     case 'POST /api/attach/use': return send(res, 200, await attached.use(b.id))
     case 'POST /api/undo': return send(res, 200, { entry: store.undo(b.one === true) })
     case 'POST /api/redo': return send(res, 200, { entry: store.redo(b.one === true) })
@@ -359,6 +415,29 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       if (app.provider === 'local' && small.state.busy) throw new EditError('The local model is busy as the assistant.')
       return send(res, 200, await speech.help({ instructions: String(b.instructions ?? '').slice(0, 6000), text: String(b.text ?? '').slice(0, 400000), transcript: b.transcript === true, list: b.list === true }, gone(res)))
     }
+    case 'POST /api/check': return send(res, 200, await check(amount(b.from, 0, 7200) ?? 0, amount(b.to, 0, 7200) ?? store.project.settings.duration))
+    case 'POST /api/words': return send(res, 200, await studio.transcript(String(b.language ?? ''), { least: amount(b.least, 0.1, 10), keep: amount(b.keep, 0, 2), fillers: b.fillers !== false }, gone(res)))
+    case 'POST /api/index-clip': return send(res, 200, await studio.index(String(b.asset ?? ''), String(b.language ?? '')))
+    case 'POST /api/cut': return send(res, 200, studio.cut({ remove: spans(b.remove), keep: spans(b.keep) }, String(b.label || 'Cut').slice(0, 120), source(b.source)))
+    case 'POST /api/track': return send(res, 200, await studio.pin({ ...spot(b), layer: String(b.layer ?? ''), grow: b.grow === true }, source(b.source), gone(res)))
+    case 'POST /api/reframe': return send(res, 200, await studio.reframe({ ...spot(b), fill: b.fill !== false }, source(b.source), gone(res)))
+    case 'POST /api/beats': return send(res, 200, await studio.beats(String(b.asset ?? '')))
+    case 'POST /api/lipsync': return send(res, 200, await studio.lipsync(String(b.layer ?? ''), String(b.clip ?? ''), source(b.source)))
+    case 'POST /api/styles/apply': { const s = await studio.applyStyle(b.id ? String(b.id) : null, b.restyle === true, source(b.source)); return send(res, 200, s ?? {}) }
+    case 'POST /api/styles/save': {
+      const name = String(b.name ?? '').trim().slice(0, 80); if (!name) throw new EditError('Give the style a name.')
+      const shots = async (times: number[]) => Promise.all((await pictures(store.project, times, store.project.settings.width >= store.project.settings.height ? 960 : 540)).map(d => d.canvas.encode('jpeg', 84)))
+      return send(res, 200, await store.using(() => studio.saveStyle(name, String(b.about ?? '').slice(0, 300), String(b.playbook ?? '').slice(0, 40000), shots, source(b.source))))
+    }
+    case 'POST /api/styles/update': {
+      const was = await studio.styles.find(b.id), s = await studio.styles.save({ id: was.id, name: String(b.name ?? was.name).trim().slice(0, 80) || was.name, about: String(b.about ?? was.about).slice(0, 300), tokens: b.tokens ? shaped(tokensSchema, b.tokens) : was.tokens, audio: b.audio ? shaped(styleSoundSchema, b.audio) : was.audio, playbook: typeof b.playbook === 'string' ? b.playbook.slice(0, 40000) : was.playbook })
+      if (store.project.settings.style?.id === was.id) await studio.applyStyle(s.id, false, 'you')
+      return send(res, 200, s)
+    }
+    case 'POST /api/styles/delete': await studio.styles.remove(b.id); return send(res, 200, {})
+    case 'POST /api/characters/spawn': return send(res, 200, await studio.spawn({ id: typeof b.id === 'string' ? b.id : undefined, cast: b.cast ? shaped(castSchema, b.cast) : undefined, at: amount(b.at, 0, 7200) ?? 0, layer: b.layer && typeof b.layer === 'object' ? b.layer as Record<string, unknown> : {} }, source(b.source)))
+    case 'POST /api/characters/save': { const name = String(b.name ?? '').trim().slice(0, 80); if (!name) throw new EditError('Give the character a name.'); return send(res, 200, await studio.saveCharacter({ layer: String(b.layer ?? ''), name, id: typeof b.id === 'string' ? b.id : undefined, outfit: b.outfit === true })) }
+    case 'POST /api/characters/delete': await studio.characters.remove(b.id); return send(res, 200, {})
     case 'POST /api/transcript': return send(res, 200, { lines: await speech.lines(String(b.language ?? '')) })
     case 'POST /api/captions': return send(res, 200, await speech.caption(String(b.language ?? ''), looks(b.look), source(b.source)))
     case 'POST /api/sound/key': {
@@ -490,14 +569,14 @@ const server = http.createServer((req, res) => {
     if (!res.headersSent) send(res, e instanceof EditError ? 400 : 500, { error: e?.message ?? 'Something went wrong.' }); else res.destroy()
   })
 })
-const sockets = new WebSocketServer({ noServer: true }), films = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 * 1024, perMessageDeflate: false })
+const sockets = new WebSocketServer({ noServer: true }), filming = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 * 1024, perMessageDeflate: false })
 server.on('upgrade', (req, socket, head) => {
   if (!trusted(req)) return socket.destroy()
   const at = new URL(req.url ?? '/', 'http://x')
   if (at.pathname === '/film') {
-    const f = film
-    if (!f || at.searchParams.get('id') !== f.id) return socket.destroy()
-    return films.handleUpgrade(req, socket, head, ws => { ws.on('error', () => {}); void f.connect(ws).catch(() => f.fail()) })
+    const f = films.get(at.searchParams.get('id') ?? '')
+    if (!f) return socket.destroy()
+    return filming.handleUpgrade(req, socket, head, ws => { ws.on('error', () => {}); void f.connect(ws).catch(() => f.fail()) })
   }
   sockets.handleUpgrade(req, socket, head, ws => { ws.on('error', () => {}); ws.send(JSON.stringify({ settings: app })); if (update) ws.send(JSON.stringify({ update })); ws.send(JSON.stringify({ folders: folderState() })); ws.send(snapshot()); ws.send(talk()); ws.send(JSON.stringify({ sound: sound.state })); ws.send(JSON.stringify({ local: local.state })) })
 })

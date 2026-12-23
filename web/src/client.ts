@@ -14,7 +14,7 @@ import type { LocalState } from '../../shared/local.ts'
 
 export type Exporting = { status: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'; done: number; total: number; file: string; error: string; encoder: string; seconds: number }
 export type Server = { project: Project; revision: number; canUndo: boolean; canRedo: boolean; log: { id: number; label: string; source: 'you' | 'claude'; group?: string }[]; saveError: string; exporting: Exporting }
-export type View = Server & { connected: boolean; selected: string | null; picks: string[]; notice: { text: string; bad: boolean } | null; busy: string; tool: Tool | null; big: boolean }
+export type View = Server & { connected: boolean; selected: string | null; picks: string[]; notice: { text: string; bad: boolean } | null; busy: string; tool: Tool | null; big: boolean; range: { from: number; to: number } | null; safe: boolean; hud: boolean }
 /** Something the next press on the picture is for: performing a motion, or pointing at a place or a window. */
 export type Tool = { kind: 'perform'; id: string; how: Perform } | { kind: 'aim'; say: string; window: boolean; not?: string; done: (at: { x: number; y: number; layer: string; screen: { x: number; y: number } }) => void }
 
@@ -24,7 +24,7 @@ export const keyName = (k: string) => (isMac ? '⌘' : 'Ctrl+') + k
 let server: Server | null = null
 let view: View | null = null
 let draft: { edits: Edit[]; until: number } | null = null
-let local = { connected: false, selected: null as string | null, picks: [] as string[], notice: null as View['notice'], busy: '', tool: null as Tool | null, big: false }
+let local = { connected: false, selected: null as string | null, picks: [] as string[], notice: null as View['notice'], busy: '', tool: null as Tool | null, big: false, range: null as View['range'], safe: false, hud: false }
 const listeners = new Set<() => void>()
 
 function refresh() {
@@ -86,6 +86,20 @@ export const useView = () => useSyncExternalStore(subscribe, current)
 function patch(p: Partial<typeof local>) { local = { ...local, ...p }; refresh() }
 export const select = (id: string | null) => patch({ selected: id, picks: id ? [id] : [], tool: null })
 export const setTool = (tool: Tool | null) => patch({ tool })
+/** What is drawn over the picture to help, and never exported. */
+export const setView = (v: { safe?: boolean; hud?: boolean }) => patch(v)
+/** Marks one end of a part of the video, or nothing. The other end follows when it would be on the wrong side. */
+export function setRange(end: 'from' | 'to' | null, t = 0) {
+  const d = view?.project.settings.duration ?? 0, q = local.range ?? { from: 0, to: d }, at = Math.round(Math.min(d, Math.max(0, t)) * 1000) / 1000
+  if (!end) return patch({ range: null })
+  const range = end === 'from' ? { from: at, to: q.to > at + 0.05 ? q.to : d } : { from: q.from < at - 0.05 ? q.from : 0, to: at }
+  patch({ range: range.to - range.from < 0.05 ? null : range })
+}
+export function cutRange(keep: boolean) {
+  const q = local.range; if (!q) return
+  patch({ range: null })
+  void post('/api/cut', { [keep ? 'keep' : 'remove']: [[q.from, q.to]], label: keep ? 'Keep only one part' : 'Cut out a part', source: 'you' }).catch(e => notify(e.message, true))
+}
 export const enlarge = (big: boolean) => patch({ big })
 /** Several at once. The last one is the one shown on the stage. */
 export const selectAll = (ids: string[]) => patch({ selected: ids.at(-1) ?? null, picks: ids })
@@ -129,6 +143,7 @@ export function connect() {
     if (data.local) { onboard = data.local; listeners.forEach(f => f()); return }
     if (data.sound) { audio = data.sound; listeners.forEach(f => f()); return }
     if (!data.project) return
+    if (local.range && (server?.project.id !== data.project.id || local.range.to > data.project.settings.duration + 0.01)) local.range = null
     server = data; local.connected = true; refresh() }
   ws.onclose = () => { patch({ connected: false }); setTimeout(connect, 1000) }
 }
@@ -170,6 +185,16 @@ const fresh = () => Math.random().toString(36).slice(2, 7)
 export function placeAsset(a: Asset, at: number, more: Record<string, unknown> = {}) {
   const p = view!.project, id = `${a.kind}-${fresh()}`, name = a.name.replace(/\.\w+$/, '')
   if (a.kind === 'audio') return edit([{ op: 'add_audio', clip: { id, assetId: a.id, start: at, ...more } }], `Add ${name}`).then(() => select(id))
+  if (a.kind === 'lut') {
+    // A color look goes on what is selected, or on the whole video.
+    const l = p.layers.find(l => l.id === view!.selected && l.type !== 'cursor')
+    return edit([l ? { op: 'update_layer', id: l.id, patch: { grade: { ...l.grade, lut: a.id } } } : { op: 'set_project', patch: { look: { ...p.settings.look, lut: a.id } } }], `Use the color look ${name}`).then(() => notify(l ? `${l.name || 'The selected layer'} now has the ${name} colors.` : `The whole video now has the ${name} colors.`))
+  }
+  if (a.kind === 'model') {
+    const l = p.layers.find(l => l.id === view!.selected && l.type === 'stage'), item = { id: `item-${fresh()}`, kind: 'model' as const, assetId: a.id, size: 2 }
+    if (l?.type === 'stage') return edit([{ op: 'update_layer', id: l.id, patch: { items: [...l.items, item] } }], `Add ${name}`)
+    return addLayer({ type: 'stage', id: `scene-${fresh()}`, name, duration: 8, w: p.settings.width, h: p.settings.height, x: p.settings.width / 2, y: p.settings.height / 2, items: [item] }, at)
+  }
   const { width: W, height: H } = p.settings, k = Math.min(W * 0.62 / (a.width ?? 960), H * 0.68 / (a.height ?? 540), a.kind === 'image' ? 1 : 9)
   const w = Math.round((a.width ?? 960) * k), h = Math.round((a.height ?? 540) * k)
   const layer = a.kind === 'image' ? { type: 'image', w, h, duration: 5 } : { type: 'video', w, h: h + 48, duration: Math.max(0.1, a.duration ?? 5), title: name }
@@ -178,5 +203,7 @@ export function placeAsset(a: Asset, at: number, more: Record<string, unknown> =
 export function addLayer(layer: Record<string, unknown>, at: number) {
   const id = String(layer.id ?? `${layer.type}-${fresh()}`), p = view!.project
   const cursorTop = p.layers.at(-1)?.type === 'cursor' && layer.type !== 'cursor' ? p.layers.length - 1 : undefined
+  // A scene fills the picture, whatever its shape.
+  if (layer.type === 'stage' && !layer.w) layer = { ...layer, w: p.settings.width, h: p.settings.height, x: p.settings.width / 2, y: p.settings.height / 2 }
   return edit([{ op: 'add_layer', layer: { start: Math.round(at * 100) / 100, ...layer, id }, index: cursorTop }], `Add ${layer.name || layer.type}`).then(() => select(id))
 }

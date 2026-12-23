@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { DockviewReact, type DockviewApi, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps, type IDockviewPanelProps, type SerializedDockview } from 'dockview-react'
-import { Bot, Check, Clapperboard, Ellipsis, FolderOpen, GalleryVerticalEnd, LayoutPanelLeft, Maximize2, Minimize2, MonitorPlay, PanelLeftClose, PictureInPicture2, SlidersHorizontal, SquareArrowOutUpRight, SquareArrowDownLeft, Trash2, X } from 'lucide-react'
+import { Bot, Check, Clapperboard, Ellipsis, FolderOpen, GalleryVerticalEnd, LayoutPanelLeft, Maximize2, PersonStanding, TextSelect, Minimize2, MonitorPlay, PanelLeftClose, PictureInPicture2, SlidersHorizontal, SquareArrowOutUpRight, SquareArrowDownLeft, Trash2, X } from 'lucide-react'
 import { build, PANEL_INFO, PRESETS, sound, type PanelId, type Preset } from '../../shared/layout.ts'
 import { appSettings, enlarge as setBig, mirrorLook, notify, setApp, useApp } from './client.ts'
 import { loadFonts } from './player.ts'
@@ -12,6 +12,8 @@ export const PANELS: Record<PanelId, { title: string; Icon: typeof Bot; wide: nu
   inspector: { title: PANEL_INFO.inspector.title, Icon: SlidersHorizontal, wide: 288, tall: 360, window: [380, 760] },
   timeline: { title: PANEL_INFO.timeline.title, Icon: GalleryVerticalEnd, wide: 900, tall: 340, window: [1200, 460] },
   assistant: { title: PANEL_INFO.assistant.title, Icon: Bot, wide: 320, tall: 420, window: [420, 780] },
+  transcript: { title: PANEL_INFO.transcript.title, Icon: TextSelect, wide: 290, tall: 360, window: [460, 760] },
+  characters: { title: PANEL_INFO.characters.title, Icon: PersonStanding, wide: 290, tall: 460, window: [420, 860] },
 }
 const IDS = Object.keys(PANELS) as PanelId[]
 
@@ -57,7 +59,9 @@ function save() {
 }
 const sizes = (id: PanelId) => ({ id, component: id, title: PANELS[id].title, minimumWidth: PANEL_INFO[id].w, minimumHeight: PANEL_INFO[id].h })
 /** Where a panel goes when it's shown again, given what is there. */
-function home(id: PanelId) {
+function home(id: PanelId): { referencePanel: NonNullable<ReturnType<DockviewApi['getPanel']>>; direction: 'left' | 'right' | 'above' | 'below' | 'within' } | { direction: 'left' | 'right' | 'below' } {
+  // The ones that open when asked for share the place of a panel that is there already.
+  for (const to of id === 'transcript' ? ['media', 'inspector'] : id === 'characters' ? ['inspector', 'media'] : []) { const p = api!.getPanel(to); if (p?.api.location.type === 'grid') return { referencePanel: p, direction: 'within' } }
   const near = (list: [PanelId, 'left' | 'right' | 'above' | 'below'][]) => list.map(([to, direction]) => ({ p: api!.getPanel(to), direction })).find(x => x.p?.api.location.type === 'grid')
   const at = id === 'assistant' ? undefined : near(id === 'media' ? [['player', 'left'], ['inspector', 'left'], ['timeline', 'above']] : id === 'player' ? [['inspector', 'left'], ['media', 'right'], ['timeline', 'above']] : id === 'inspector' ? [['player', 'right'], ['media', 'right'], ['timeline', 'above']] : [['player', 'below'], ['media', 'below'], ['inspector', 'below']])
   return at ? { referencePanel: at.p!, direction: at.direction } : { direction: id === 'media' ? 'left' as const : id === 'timeline' ? 'below' as const : 'right' as const }
@@ -85,12 +89,13 @@ export function popOut(id: PanelId) {
   void api.addPopoutGroup(p, { position, popoutUrl: '/popout.html' }).then(ok => { if (ok && grew) roomy(true); if (!ok) notify('A new window could not be opened. Allow pop-ups for this page, then try again.', true) })
 }
 /** With the player in its own window, the timeline takes the height it leaves, and gives it back later. */
-let was = 0
+let was = 0, owed = 0
 function roomy(on: boolean) {
   const t = api?.getPanel('timeline')
-  if (!t || !api || t.api.location.type !== 'grid') { was = 0; return }
+  // A timeline that is away itself gets its height when it comes back.
+  if (!t || !api || t.api.location.type !== 'grid') { if (!on) owed = was; was = 0; return }
   if (on) { was = t.group.api.height; if (was < api.height * 0.66) t.group.api.setSize({ height: Math.round(api.height * 0.66) }); else was = 0 }
-  else if (was) { t.group.api.setSize({ height: was }); was = 0 }
+  else if (was || owed) { t.group.api.setSize({ height: was || owed }); was = owed = 0 }
 }
 export function float(id: PanelId) {
   const p = api?.getPanel(id)
@@ -109,9 +114,9 @@ export function dock(id: PanelId) {
   places.delete(id)
   if (before && !before.popoutGroups?.length && !before.floatingGroups?.length && others.every(x => x.api.location.type === 'grid') && Object.keys(before.panels).sort().join() === api.panels.map(x => x.id).sort().join()) return load(before)
   const at = home(id), ref = 'referencePanel' in at ? at.referencePanel : null
-  if (ref) p.api.moveTo({ group: ref.group, position: ({ left: 'left', right: 'right', above: 'top', below: 'bottom' } as const)[at.direction!] })
+  if (ref) p.api.moveTo({ group: ref.group, position: ({ left: 'left', right: 'right', above: 'top', below: 'bottom', within: 'center' } as const)[at.direction] })
   else p.api.moveTo({ group: api.addGroup({ direction: at.direction }), position: 'center' })
-  p.api.setSize({ width: PANELS[id].wide, height: PANELS[id].tall })
+  if (at.direction !== 'within') p.api.setSize({ width: PANELS[id].wide, height: PANELS[id].tall })
 }
 function load(j: SerializedDockview) { loading = true; try { api!.fromJSON(j, { reuseExistingPanels: true }) } finally { loading = false } say(); save() }
 
@@ -128,7 +133,7 @@ export const unfill = () => api?.exitMaximizedGroup()
 export function arrange(preset: Preset) {
   if (!api) return
   const plan = PRESETS[preset]
-  api.exitMaximizedGroup(); places.clear(); was = 0
+  api.exitMaximizedGroup(); places.clear(); was = owed = 0
   load(build(plan.plan, api.width, api.height) as unknown as SerializedDockview)
   if (plan.out) popOut(plan.out)
 }

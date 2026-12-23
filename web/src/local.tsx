@@ -83,7 +83,7 @@ export function CaptionsButton() {
   return <button onClick={go} disabled={!!s?.job} title="Listen to the video and add captions, timed to each word"><CaptionsIcon />Captions</button>
 }
 const LANGUAGES = [['', 'Recognize the language'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['pt', 'Portuguese'], ['it', 'Italian'], ['nl', 'Dutch'], ['pl', 'Polish'], ['tr', 'Turkish'], ['ru', 'Russian'], ['uk', 'Ukrainian'], ['ar', 'Arabic'], ['hi', 'Hindi'], ['ja', 'Japanese'], ['ko', 'Korean'], ['zh', 'Chinese']]
-export const CAPTION_STYLES = CAPTION_LOOKS.map(v => ({ v, label: { plain: 'No highlight', color: 'Color', pop: 'Color and size', box: 'Box' }[v] }))
+export const CAPTION_STYLES = CAPTION_LOOKS.map(v => ({ v, label: { plain: 'No highlight', color: 'Color', pop: 'Color and size', box: 'Box', spring: 'Springs in', shake: 'Shakes' }[v] }))
 const clock = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`
 
 function Line({ l, at, text }: { l: LayerOf<'captions'>; at: number; text: string }) {
