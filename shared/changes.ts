@@ -2,6 +2,8 @@
 export type Change = { version: string; date: string; added?: string[]; fixed?: string[]; notes?: string[] }
 
 export const CHANGES: Change[] = [
+  { version: '0.3.0-beta.7', date: '2026-12-23',
+    fixed: ['The top of the assistant panel fits again, with the button for a new conversation back in view'] },
   { version: '0.3.0-beta.6', date: '2026-12-23',
     added: ['Captions: press Captions and Cuelight listens to your video and adds them, timed to each word. Correct any line in the right panel. It runs on your computer, for free', 'The assistants can read what is said in your video, so they can cut talking footage by its words', 'The assistants make clicks, pops, whooshes, chimes and simple tunes with code, without ElevenLabs credits or a key', 'Choose Claude, ChatGPT or the local model under Made by when you generate an effect or music, instead of spending ElevenLabs credits', 'Local AI, in Settings: Claude and ChatGPT can hand small text jobs to a model on your computer. It leaves memory after 5 quiet minutes, or when an export starts', 'The local model can also be the whole assistant, but it is much weaker than Claude or ChatGPT and only manages simple edits',
       'Choose your default sound effects, music and voiceover models and your voice in Settings > ElevenLabs, and listen to each voice first', 'Hide the suggestions in an empty chat, in Settings > Assistant'],

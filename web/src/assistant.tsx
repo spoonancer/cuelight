@@ -117,7 +117,7 @@ export function Gauge({ s }: { s: AssistantState }) {
   }, [])
   if (!u) return <div className="gauge"><small>Reading your plan's usage</small></div>
   if (!u.fiveHour && !u.weekly) return <div className="gauge"><small>Your plan's usage can't be read right now.</small><button onClick={() => run('usage')}>Try again</button></div>
-  return <div className="gauge" title={`Plan usage as of ${new Date(u.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}>{u.fiveHour && <Meter name="5-hour limit" limit={u.fiveHour} />}{u.weekly && <Meter name="Weekly limit" limit={u.weekly} />}
+  return <div className="gauge" title={`${s.detail ? `Your ${s.detail} plan's` : 'Plan'} usage as of ${new Date(u.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}>{u.fiveHour && <Meter name="5-hour limit" limit={u.fiveHour} />}{u.weekly && <Meter name="Weekly limit" limit={u.weekly} />}
     {u.failed && <small className="stale">Couldn't update. Showing {new Date(u.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</small>}</div>
 }
 
@@ -139,7 +139,7 @@ export function AssistantPanel() {
   return <aside className={over ? 'assistant over' : 'assistant'} aria-label="Assistant" onDragOver={e => { if (!takes(e)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; setOver(true) }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false) }}
     onDrop={e => { if (!takes(e)) return; e.preventDefault(); e.stopPropagation(); setOver(false); const id = e.dataTransfer.getData('application/x-cuelight-file'), a = p.assets.find(a => a.id === id); if (a) att.asset(a.id, a.name); else att.files(e.dataTransfer.files) }}>
     {over && <div className="here">Drop to attach to your message</div>}
-    <header aria-label="Assistant"><ProviderSwitch />{ready && <small title={s.detail && `Your ${s.detail} plan`}>{s.detail && `${s.detail} plan`}</small>}
+    <header aria-label="Assistant"><ProviderSwitch />
       <button className="icon" title="New conversation" aria-label="New conversation" disabled={!s.messages.length} onClick={() => s.busy ? setFresh(true) : run('new')}><RotateCcw /></button></header>
     {fresh && <StopFirst who={called(s.provider)} act="Stop and start over" stay={() => setFresh(false)} go={() => { setFresh(false); void run('new') }}>A new conversation stops this request. What's been done so far stays in your video.</StopFirst>}
     {ready && s.provider !== 'local' && <Gauge s={s} />}
