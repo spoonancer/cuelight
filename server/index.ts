@@ -29,6 +29,8 @@ import { SOUNDS } from './library.ts'
 import { Attachments, NOTHING, type Enclosed } from './attach.ts'
 import { voiceIn } from './voice.ts'
 import { Local } from './local.ts'
+import { References } from './reference.ts'
+import { site, sitesIn } from '../shared/reference.ts'
 import { Speech } from './captions.ts'
 import { LocalAssistant } from './local-assistant.ts'
 import { MAKERS } from '../shared/sound.ts'
@@ -45,7 +47,9 @@ import { castSchema, tokensSchema } from '../shared/schema.ts'
 const store = new Store()
 const assistant = new Assistant(() => tell())
 const gpt = new ChatGPT(() => tell(), url => void askDesktop('open', url).then(ok => { if (ok !== true) openIt(url) }))
-const local = new Local(() => tellLocal()), speech = new Speech(store, local, () => sound.state.library), small = new LocalAssistant(() => tell(), local, speech, store), studio = new Studio(store, speech, local, () => sound.state.library)
+const local = new Local(() => tellLocal()), speech = new Speech(store, local, () => sound.state.library), small = new LocalAssistant(() => tell(), local, speech, store), studio = new Studio(store, speech, local, () => sound.state.library), references = new References(speech, () => tellReference())
+/** Sites the person named to the app's own assistant. It can't be talked into opening any other. */
+const named = new Set<string>()
 const helper = () => app.provider === 'chatgpt' ? gpt : app.provider === 'local' ? small : assistant
 const work = new Work(() => tell())
 
@@ -415,6 +419,15 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       if (app.provider === 'local' && small.state.busy) throw new EditError('The local model is busy as the assistant.')
       return send(res, 200, await speech.help({ instructions: String(b.instructions ?? '').slice(0, 6000), text: String(b.text ?? '').slice(0, 400000), transcript: b.transcript === true, list: b.list === true }, gone(res)))
     }
+    case 'POST /api/reference/get': await references.get(); return send(res, 200, {})
+    case 'POST /api/reference/remove': await references.remove(); return send(res, 200, {})
+    case 'POST /api/reference/watch': {
+      if (!app.references) throw new EditError('The user has turned off reference videos in Settings > Assistant.')
+      const link = String(b.url ?? '').slice(0, 2000), host = site(URL.canParse(link) ? new URL(link).hostname : '')
+      if (b.own === true && !named.has(host)) throw new EditError('The user has not given a link to that site in this conversation. Only open links the user gave you, exactly as they wrote them. Ask them to paste the link.')
+      return send(res, 200, await references.watch(link, String(b.language ?? ''), b.own === true ? 7200 : 40, gone(res)) ?? { working: references.state.job ?? true })
+    }
+    case 'POST /api/reference/view': if (!app.references) throw new EditError('The user has turned off reference videos in Settings > Assistant.'); return send(res, 200, await references.view(String(b.reference ?? ''), { times: Array.isArray(b.times) && b.times.length ? b.times.map(t => amount(t, 0, 7200) ?? 0) : undefined, from: amount(b.from, 0, 7200), to: amount(b.to, 0, 7200) }))
     case 'POST /api/check': return send(res, 200, await check(amount(b.from, 0, 7200) ?? 0, amount(b.to, 0, 7200) ?? store.project.settings.duration))
     case 'POST /api/words': return send(res, 200, await studio.transcript(String(b.language ?? ''), { least: amount(b.least, 0.1, 10), keep: amount(b.keep, 0, 2), fillers: b.fillers !== false }, gone(res)))
     case 'POST /api/index-clip': return send(res, 200, await studio.index(String(b.asset ?? ''), String(b.language ?? '')))
@@ -494,7 +507,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       try { return send(res, 200, await store.importFile(file, `${safeName(String(b.name || prompt.split(/\s+/).slice(0, 6).join(' ')).slice(0, 60), 'Image')}.png`)) } finally { await rm(file, { force: true }).catch(() => {}) }
     }
     case 'POST /api/assistant/stop': halt(); return send(res, 200, {})
-    case 'POST /api/assistant/new': halt(); helper().reset(); work.clear(); return send(res, 200, {})
+    case 'POST /api/assistant/new': halt(); helper().reset(); work.clear(); named.clear(); return send(res, 200, {})
     case 'POST /api/assistant/tasks': work.setTasks((Array.isArray(b.tasks) ? b.tasks.slice(0, 20) : []).map((t): Task => ({ text: String(t?.text ?? '').slice(0, 100), state: t?.state === 'done' || t?.state === 'doing' ? t.state : 'todo' }))); return send(res, 200, {})
     case 'POST /api/assistant/ask': {
       if (!working()) throw new EditError('There is no request to ask about.')
@@ -504,7 +517,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       res.on('close', () => { if (work.question?.id === id) work.drop() })
       return send(res, 200, { answer: await wait })
     }
-    case 'POST /api/assistant/answer': if (!work.answer(String(b.id), String(b.text ?? '').trim().slice(0, 2000) || 'Use your own judgment.')) throw new EditError('That question is no longer open.'); return send(res, 200, {})
+    case 'POST /api/assistant/answer': sitesIn(String(b.text ?? '')).forEach(s => named.add(s)); if (!work.answer(String(b.id), String(b.text ?? '').trim().slice(0, 2000) || 'Use your own judgment.')) throw new EditError('That question is no longer open.'); return send(res, 200, {})
     case 'POST /api/apps/seen': visit(String(b.app ?? 'Another app').slice(0, 60), String(b.step ?? '').slice(0, 120)); return send(res, 200, {})
     case 'POST /api/apps/connect': {
       const { done, failed } = await connectApp(String(b.id), b.remove === true ? null : entry()).catch(e => { throw new EditError(e.message) })
@@ -526,6 +539,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       const files = await attached.enclose((Array.isArray(b.files) ? b.files.slice(0, 10) : []).map(f => ({ id: f?.id, use: f?.use === true })))
       if (working()) throw new EditError('The assistant is still working. Wait for it to finish, or stop it first.')
       const text = String(b.text ?? '').slice(0, 20000), left = text.trim() ? work.begin(text) : []
+      sitesIn(text).forEach(s => named.add(s))
       await converse(text, () => ({ ...scene(b), before: left.length ? `An earlier request was cut off with these steps left: ${left.join('; ')}. If the message below is about that work, call set_tasks with what is left and finish it.` : '' }), '', files)
       return send(res, 200, {})
     }
@@ -578,7 +592,7 @@ server.on('upgrade', (req, socket, head) => {
     if (!f) return socket.destroy()
     return filming.handleUpgrade(req, socket, head, ws => { ws.on('error', () => {}); void f.connect(ws).catch(() => f.fail()) })
   }
-  sockets.handleUpgrade(req, socket, head, ws => { ws.on('error', () => {}); ws.send(JSON.stringify({ settings: app })); if (update) ws.send(JSON.stringify({ update })); ws.send(JSON.stringify({ folders: folderState() })); ws.send(snapshot()); ws.send(talk()); ws.send(JSON.stringify({ sound: sound.state })); ws.send(JSON.stringify({ local: local.state })) })
+  sockets.handleUpgrade(req, socket, head, ws => { ws.on('error', () => {}); ws.send(JSON.stringify({ settings: app })); if (update) ws.send(JSON.stringify({ update })); ws.send(JSON.stringify({ folders: folderState() })); ws.send(snapshot()); ws.send(talk()); ws.send(JSON.stringify({ sound: sound.state })); ws.send(JSON.stringify({ local: local.state })); ws.send(JSON.stringify({ reference: references.state })) })
 })
 const snapshot = () => JSON.stringify({ ...store.state(), exporting })
 const talk = () => JSON.stringify({ assistant: { ...helper().state, busy: working(), tasks: work.tasks, group: working() ? '' : reply, question: work.question, unfinished: !working() && !!work.request && work.left.length > 0, provider: app.provider, visitors: [...visitors.values()].filter(v => Date.now() - v.at < 75000).sort((a, b) => b.at - a.at) }, chatgpt: { ...gpt.state, messages: [] } })
@@ -596,6 +610,7 @@ function tellLocal() {
   locals = true
   setTimeout(() => { locals = false; const s = JSON.stringify({ local: local.state }); for (const c of sockets.clients) if (c.readyState === 1) c.send(s) }, 30)
 }
+function tellReference() { const s = JSON.stringify({ reference: references.state }); for (const c of sockets.clients) if (c.readyState === 1) c.send(s) }
 let sounding = false
 function tellSound() {
   if (sounding) return
@@ -611,12 +626,12 @@ function broadcast() {
 }
 store.onChange = () => {
   // A conversation is about one project, so opening another starts fresh.
-  if (conversationFor && conversationFor !== store.project.id) { halt(); work.clear(); assistant.reset(); gpt.reset(); small.reset(); reply = ''; void attached.clear() }
+  if (conversationFor && conversationFor !== store.project.id) { halt(); work.clear(); named.clear(); assistant.reset(); gpt.reset(); small.reset(); reply = ''; void attached.clear() }
   conversationFor = store.project.id
   broadcast()
 }
 
-await loadSettings(); await loadFolders(); sound.loadPrefs(); await sound.loadLibrary(); await attached.clear(); useModels(); void local.look()
+await loadSettings(); await loadFolders(); sound.loadPrefs(); await sound.loadLibrary(); await attached.clear(); useModels(); void local.look(); void references.look()
 store.held = () => exporting.status === 'running'
 await store.openLatest(); await store.tidyAll()
 let update: Update | null = null
@@ -647,4 +662,4 @@ for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, quit)
 // The desktop app starts this server, and closing the app must close it too.
 process.on('disconnect', quit)
 setInterval(() => { if ([...visitors.values()].some(v => Date.now() - v.at > 70000 && Date.now() - v.at < 120000)) tell() }, 20000).unref()
-function quit() { halt(); assistant.close(); gpt.close(); local.close(); cancelExport(); void Promise.all([store.close(), settingsSaved()]).finally(() => process.exit(0)) }
+function quit() { halt(); assistant.close(); gpt.close(); local.close(); references.close(); cancelExport(); void Promise.all([store.close(), settingsSaved()]).finally(() => process.exit(0)) }

@@ -11,6 +11,7 @@ import type { Folders } from '../../server/folders.ts'
 import type { SoundState } from '../../shared/sound.ts'
 import type { Asset, Project } from '../../shared/schema.ts'
 import type { LocalState } from '../../shared/local.ts'
+import type { ReferenceState } from '../../shared/reference.ts'
 
 export type Exporting = { status: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'; done: number; total: number; file: string; error: string; encoder: string; seconds: number }
 export type Server = { project: Project; revision: number; canUndo: boolean; canRedo: boolean; log: { id: number; label: string; source: 'you' | 'claude'; group?: string }[]; saveError: string; exporting: Exporting }
@@ -79,6 +80,8 @@ export function setApp(patch: Partial<AppSettings>) {
 }
 let onboard: LocalState | null = null
 export const localAI = () => onboard
+let reference: ReferenceState = { version: '', percent: null, job: null }
+export const useReference = () => useSyncExternalStore(subscribe, () => reference)
 let audio: SoundState | null = null
 export const sounds = () => audio
 export const useView = () => useSyncExternalStore(subscribe, current)
@@ -140,6 +143,7 @@ export function connect() {
     if (data.settings) { if (!sending) takeApp(data.settings); return }
     if (data.update) { update = data.update; listeners.forEach(f => f()); return }
     if (data.folders) { folders = data.folders; listeners.forEach(f => f()); return }
+    if (data.reference) { reference = data.reference; listeners.forEach(f => f()); return }
     if (data.local) { onboard = data.local; listeners.forEach(f => f()); return }
     if (data.sound) { audio = data.sound; listeners.forEach(f => f()); return }
     if (!data.project) return

@@ -1,12 +1,12 @@
 import { arrange } from './workspace.tsx'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Bot, Check, Cpu, Download, Clapperboard, FolderOpen, Palette, Plug, SlidersHorizontal, AudioLines, X } from 'lucide-react'
+import { Bot, Check, Cpu, Download, Clapperboard, FolderOpen, Palette, Plug, SlidersHorizontal, AudioLines, Trash2, X } from 'lucide-react'
 import { ACCENTS, QUALITIES, SIZES, THEMES, type AppSettings } from '../../shared/settings.ts'
 import { ChatGPTSignIn, ModelPicker, ProviderSwitch } from './assistant.tsx'
 import { graphics } from './gpu.ts'
 import { isBeta } from '../../shared/update.ts'
 import { CHANGES } from '../../shared/changes.ts'
-import { chat, keyName, notify, post, setApp, subscribe, useApp, useFolders, useUpdate, useView } from './client.ts'
+import { chat, keyName, notify, post, setApp, subscribe, useApp, useFolders, useReference, useUpdate, useView } from './client.ts'
 import { OtherApps } from './others.tsx'
 import { LocalSettings } from './local.tsx'
 import { player } from './player.ts'
@@ -80,6 +80,16 @@ function Updates() {
   </>
 }
 
+function ReferenceVideos() {
+  const s = useReference(), app = useApp(), [sure, setSure] = useState(false), go = (what: string) => post(`/api/reference/${what}`).catch(e => notify((e as Error).message, true))
+  return <><h4>Reference videos</h4>
+    <p className="hint">Paste a link to a video in the chat and the assistant can study its pacing, cuts, text and sound. This uses yt-dlp, a free program from its own GitHub page. Only download videos you're allowed to.</p>
+    <div className="setting"><span>yt-dlp{s.version && <small>Version {s.version}. It updates itself</small>}</span>{s.version ? sure ? <><button onClick={() => setSure(false)}>Cancel</button><button className="danger" onClick={() => { setSure(false); void go('remove') }}>Delete</button></> : <button className="icon" aria-label="Delete yt-dlp" title="Delete yt-dlp and the videos it downloaded" onClick={() => setSure(true)}><Trash2 /></button>
+      : <button className="primary" disabled={s.percent !== null} onClick={() => go('get')}><Download />{s.percent !== null ? `Downloading, ${s.percent}%` : 'Download, about 40 MB'}</button>}</div>
+    <label className="setting"><span>Let the assistants study videos from links</span><input type="checkbox" checked={app.references} onChange={e => setApp({ references: e.target.checked })} /></label>
+    <p className="hint">The latest 12 videos are kept for studying, apart from your projects.</p></>
+}
+
 export function SettingsDialog({ page, setPage, close }: { page: SettingsPage; setPage: (p: SettingsPage) => void; close: () => void }) {
   const s = useApp(), talk = useSyncExternalStore(subscribe, chat), sound = useSound(), said = useView()?.notice, ref = useRef<HTMLDialogElement>(null), [length, setLength] = useState(String(s.length)), custom = !ACCENTS.includes(s.accent)
   useEffect(() => { player.pause(); ref.current!.showModal() }, [])
@@ -121,6 +131,7 @@ export function SettingsDialog({ page, setPage, close }: { page: SettingsPage; s
         <h4>ChatGPT account</h4><div className="gate"><ChatGPTSignIn /></div>
         <Toggle k="aiImages">Let the assistant generate images with ChatGPT</Toggle>
         <p className="hint">It draws with code first, and only generates an image when a scene needs one or you ask.</p>
+        <ReferenceVideos />
       </>}
       {page === 'local' && <LocalSettings />}
       {page === 'apps' && <OtherApps />}

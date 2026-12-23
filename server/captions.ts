@@ -28,12 +28,18 @@ export class Speech {
     if (!a) throw new EditError('That file is no longer in the project.')
     const kept = path.join(dir, `${a.file.replace(/\.\w+$/, '')}.words${language && `.${language}`}.json`)
     try { return (JSON.parse(await readFile(kept, 'utf8')) as Heard).words } catch { /* not listened to yet */ }
+    const heard = await this.hear(path.join(dir, a.file), language, a.name, signal)
+    await writeFile(`${kept}.part`, JSON.stringify(heard)).then(() => rename(`${kept}.part`, kept)).catch(() => {}); return heard.words
+  }
+  get ready() { return !!this.#local.using('listen') }
+  /** The words in any sound or video file. */
+  async hear(file: string, language: string, name: string, signal?: AbortSignal): Promise<Heard> {
+    if (language && !/^[a-z]{2,3}$/.test(language)) throw new EditError('Give the language as a short code, such as "en" or "es".')
     const tmp = await mkdtemp(path.join(os.tmpdir(), 'cuelight-listen-')), pcm = path.join(tmp, 'sound.pcm')
     try {
-      const r = await run(['-v', 'error', '-y', '-i', path.join(dir, a.file), '-vn', '-ac', '1', '-ar', '16000', '-f', 's16le', pcm])
-      if (r.code !== 0) throw new EditError(`The sound of ${a.name} could not be read.`)
-      const heard = await this.#local.run<Heard>('listen', { do: 'listen', file: pcm, language }, `Listening to ${a.name}`, { signal })
-      await writeFile(`${kept}.part`, JSON.stringify(heard)).then(() => rename(`${kept}.part`, kept)).catch(() => {}); return heard.words
+      const r = await run(['-v', 'error', '-y', '-i', file, '-vn', '-ac', '1', '-ar', '16000', '-f', 's16le', pcm])
+      if (r.code !== 0) throw new EditError(`The sound of ${name} could not be read.`)
+      return await this.#local.run<Heard>('listen', { do: 'listen', file: pcm, language }, `Listening to ${name}`, { signal })
     } finally { await rm(tmp, { recursive: true, force: true }).catch(() => {}) }
   }
   /** Everything said in the video, at the time it is heard there. */

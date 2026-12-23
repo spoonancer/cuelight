@@ -6,6 +6,7 @@ const NAMES: Record<string, string> = {
   transcribe_and_index_clip: 'Listened to a file', find_pauses: 'Looked for pauses', cut_by_transcript: 'Cut the video', apply_caption_style: 'Styled the captions', track_and_pin: 'Followed something in a video', reframe_video: 'Kept someone in view', find_beats: 'Found the beat', check_video: 'Checked the video',
   list_styles: 'Looked at the styles', apply_style: 'Applied a style', get_style_playbook: 'Read the style\'s rules', save_style_from_project: 'Saved a style', list_characters: 'Looked at the characters', spawn_character: 'Added a character', equip_character: 'Changed an outfit', animate_character: 'Animated a character', bind_character_lipsync: 'Made a character speak',
   create_3d_stage: 'Added a 3D scene', spawn_3d_asset: 'Added to the 3D scene', place_2d_in_3d: 'Placed a layer in 3D', animate_3d_camera: 'Moved the 3D camera',
+  watch_reference: 'Studied a reference video', look_at_reference: 'Looked closer at the reference',
   undo: 'Used undo', export_video: 'Started an export', export_status: 'Checked the export', edit_project: 'Edited the video', import_file: 'Imported a file', use_attachment: 'Added your file to the project', set_tasks: '',
 }
 export function stepLabel(tool: string, input: Record<string, unknown>) {

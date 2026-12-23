@@ -4,7 +4,7 @@ import { LOCAL_MODELS, modelFor, type LocalModel, type LocalState, type Role } f
 import { CAPTION_LOOKS, type LayerOf } from '../../shared/schema.ts'
 import { spokenKey } from '../../shared/duck.ts'
 import { groups } from '../../shared/words.ts'
-import { current, edit, keyName, localAI, sounds, notify, post, select, setApp, subscribe, useApp } from './client.ts'
+import { current, edit, keyName, localAI, sounds, notify, post, select, setApp, subscribe, useApp, useReference } from './client.ts'
 import { player } from './player.ts'
 import { openSettings } from './settings.tsx'
 
@@ -46,7 +46,7 @@ export function LocalSettings() {
 }
 /** What the local AI is doing, wherever there is room to say so. */
 export function LocalJob() {
-  const job = useLocal()?.job
+  const own = useLocal()?.job, watching = useReference().job, job = own ?? watching
   return job ? <p className="hint job" role="status"><LoaderCircle className="spin" />{job.label}{job.percent !== null && `, ${job.percent}%`}</p> : null
 }
 

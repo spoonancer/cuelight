@@ -31,6 +31,8 @@ export const appSettingsSchema = z.object({
   localHelp: z.boolean().catch(true),
   /** Whether the local model may be the whole assistant. Turned on only after a warning. */
   localAssistant: z.boolean().catch(false),
+  /** Whether the assistants may fetch videos from links the person gives them, to study. */
+  references: z.boolean().catch(true),
   provider: z.enum(['claude', 'chatgpt', 'local', 'other']).catch('claude'),
   model: z.string().regex(/^[\w.\[\]-]{1,80}$/).catch('default'), gptModel: z.string().regex(/^[\w.-]{0,80}$/).catch(''),
   /** The thinking level picked for each model, as "claude:opus". A model that isn't here uses its own default. */
