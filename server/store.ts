@@ -151,11 +151,11 @@ export class Store {
   }
 
   /** Copies a file into the project, converting it to something both the browser and the exporter read well. */
-  async importFile(file: string, name: string): Promise<Asset> {
+  async importFile(file: string, name: string, library?: string): Promise<Asset> {
     this.#free(); this.#importing++
-    try { return await this.#take(file, name) } finally { this.#importing-- }
+    try { return await this.#take(file, name, library) } finally { this.#importing-- }
   }
-  async #take(file: string, name: string): Promise<Asset> {
+  async #take(file: string, name: string, library?: string): Promise<Asset> {
     const ext = path.extname(name).toLowerCase(), project = this.project, dir = path.join(this.dir(), 'assets')
     if (!isMedia(name)) throw new EditError(`${ext || 'That file'} is not a supported image, sound or video format.`)
     await mkdir(dir, { recursive: true })
@@ -195,6 +195,7 @@ export class Store {
         if (large) asset.original = await this.#original(file, ext, dir, id, info.hdr)
       }
     }
+    if (library) asset.library = library
     this.#add(project.id, [asset])
     return asset
   }
@@ -209,6 +210,24 @@ export class Store {
       const png = await run(['-i', to, '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', '-pix_fmt', 'rgb24', '-']), im = await loadImage(png.stdout)
       return { file: name, width: im.width, height: im.height, hdr }
     } catch (e) { for (const f of await readdir(dir).catch(() => [])) if (f.startsWith(id + '.')) await rm(path.join(dir, f), { force: true }); throw new EditError(`The full-quality original could not be kept, so it was not imported. ${(e as { code?: string }).code === 'ENOSPC' ? 'The disk is full.' : ''}`.trim()) }
+  }
+  #sounds = new Map<string, Promise<string>>()
+  /** The sound of a video as a file of its own, made the first time it is needed. */
+  soundOf(id: string) {
+    const p = this.project, a = p.assets.find(a => a.id === id && a.kind === 'video' && a.hasAudio)
+    if (!a) return Promise.resolve(null)
+    const dir = path.join(this.dir(), 'assets'), file = path.join(dir, `${id}.sound.flac`)
+    let job = this.#sounds.get(file)
+    if (!job) {
+      job = (async () => {
+        if (await stat(file).then(() => true, () => false)) return file
+        const tmp = path.join(dir, `${id}.sound.part`), r = await run(['-v', 'error', '-y', '-i', path.join(dir, a.file), '-vn', '-ac', '2', '-ar', '48000', '-c:a', 'flac', '-sample_fmt', 's16', '-f', 'flac', tmp])
+        if (r.code !== 0) { await rm(tmp, { force: true }); throw new EditError('The sound of that video could not be read.') }
+        await rename(tmp, file); return file
+      })()
+      this.#sounds.set(file, job); job.catch(() => this.#sounds.delete(file))
+    }
+    return job
   }
   /** Copies files over from another project. The two stay separate, so deleting one later never affects the other. */
   async importFrom(id: string, ids: string[]): Promise<Asset[]> {
@@ -231,6 +250,12 @@ export class Store {
       } catch (e) { for (const f of copied) await rm(f, { force: true }).catch(() => {}); throw e }
       return made
     } finally { this.#importing-- }
+  }
+  /** Notes which sound in the library a file is a copy of, in every step of the history. */
+  link(assetId: string, library: string) {
+    const mark = (p: Project): Project => ({ ...p, assets: p.assets.map(a => a.id === assetId ? { ...a, library } : a) })
+    this.project = mark(this.project); this.#past = this.#past.map(s => ({ ...s, project: mark(s.project) })); this.#future = this.#future.map(s => ({ ...s, project: mark(s.project) }))
+    this.revision++; this.#save(); this.onChange()
   }
   #add(id: string, assets: Asset[]) {
     if (this.project.id !== id) throw new EditError('Another project was opened during the import, so the file was not added.')

@@ -4,54 +4,81 @@ import { mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { app, shell } from 'electron'
 import updater from 'electron-updater'
-import { newer, readFeed, type Update } from '../shared/update.ts'
+import { isBeta, newer, newestTag, readFeed, type Update } from '../shared/update.ts'
 
 /**
- * Updates come from the newest release on GitHub. Windows installs them by itself when Cuelight closes.
+ * Updates come from the newest finished release on GitHub, or the newest of all for people who want test versions. Windows installs them by itself when Cuelight closes.
  * macOS only lets apps signed with a paid Apple developer certificate do that, so there the new version
  * is downloaded and checked, and the person drags it into Applications.
  */
-const FEED = 'https://github.com/spoonancer/cuelight/releases/latest/download/'
+const REPO = 'https://github.com/spoonancer/cuelight/releases/', RELEASES = 'https://api.github.com/repos/spoonancer/cuelight/releases?per_page=30'
 // Tests may point at a stand-in on this computer, and nowhere else.
 const local = process.env.CUELIGHT_UPDATES
-const feed = local && /^http:\/\/127\.0\.0\.1:\d+\/$/.test(local) ? local : FEED
+const test = local && /^http:\/\/127\.0\.0\.1:\d+\/$/.test(local) ? local : ''
 const mac = process.platform === 'darwin'
+let feed = ''
+async function chooseFeed(betas: boolean) {
+  feed = test || `${REPO}latest/download/`
+  if (!betas) return
+  const r = await fetch(test ? `${test}releases` : RELEASES, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Cuelight' }, signal: AbortSignal.timeout(20000) })
+  if (!r.ok) throw new Error(`HTTP ${r.status}`)
+  const tag = newestTag(await r.json(), mac ? 'latest-mac.yml' : 'latest.yml')
+  if (tag) feed = test ? `${test}${tag}/` : `${REPO}download/${tag}/`
+}
 
 let tell: (u: Update) => void = () => {}, file = '', hooked = false
-let now: Update = { current: app.getVersion(), state: 'idle', version: '', percent: 0, detail: '', manual: mac }
+let now: Update = { current: app.getVersion(), state: 'idle', version: '', percent: 0, detail: '', manual: mac, back: false }
 const set = (patch: Partial<Update>) => { now = { ...now, ...patch }; tell(now) }
 export const listen = (f: (u: Update) => void) => { tell = f; f(now) }
 
-export async function check() {
+let wantsBetas = false
+/** Leaves a downloaded version alone, so closing the app doesn't install it. */
+function forget() { if (!mac) updater.autoUpdater.autoInstallOnAppQuit = false; set({ state: 'idle', version: '' }) }
+/** betas: whether to offer test versions. Unless the person chose, only a test version does. */
+export async function check(betas = isBeta(now.current)) {
+  wantsBetas = betas
+  // Someone who changed their mind shouldn't get the version that is waiting.
+  if (now.state === 'ready' && (betas ? now.back : isBeta(now.version))) forget()
+  await look(betas, false)
+}
+/** Gets the latest finished version, even though it is older than this test version. */
+export async function goBack() {
+  wantsBetas = false
+  if (now.state === 'ready' && !now.back) forget()
+  await look(false, true)
+}
+/** Whether to take a version: a newer one, or, when going back, any finished one but this. */
+const wanted = (v: string, back: boolean) => back ? newer(v, '0.0.0') && !isBeta(v) && v !== now.current : newer(v, now.current)
+async function look(betas: boolean, back: boolean) {
   if (!app.isPackaged || now.state === 'checking' || now.state === 'loading' || now.state === 'ready') return
-  set({ state: 'checking', detail: '' })
-  try { await (mac ? onMac() : onWindows()) }
+  set({ state: 'checking', detail: '', back })
+  try { await chooseFeed(betas); await (mac ? onMac(back) : onWindows(back)); if (ready() && isBeta(now.version) && !wantsBetas) forget() }
   catch (e) { console.error(`Update: ${(e as Error).message}`); set({ state: 'failed', detail: 'Could not get the update. Check your internet connection and try again.' }) }
 }
 
-async function onWindows() {
+async function onWindows(back: boolean) {
   const u = updater.autoUpdater
   if (!hooked) {
     hooked = true
-    u.setFeedURL({ provider: 'generic', url: feed }); u.logger = null; u.disableDifferentialDownload = true
+    u.logger = null; u.disableDifferentialDownload = true
     u.on('download-progress', p => { const percent = Math.floor(p.percent); if (percent !== now.percent) set({ percent }) })
     u.on('error', () => {})
   }
-  u.autoDownload = false; u.autoInstallOnAppQuit = true
+  u.setFeedURL({ provider: 'generic', url: feed }); u.autoDownload = false; u.autoInstallOnAppQuit = !back; u.allowDowngrade = back
   const found = (await u.checkForUpdates())?.updateInfo.version ?? ''
-  if (!newer(found, now.current)) return set({ state: 'latest' })
+  if (!wanted(found, back)) return set({ state: 'latest' })
   set({ state: 'loading', version: found, percent: 0 })
   await u.downloadUpdate(); set({ state: 'ready' })
 }
 
 const digest = async (f: string) => { const h = createHash('sha512'); for await (const d of createReadStream(f)) h.update(d); return h.digest('base64') }
-async function onMac() {
+async function onMac(back: boolean) {
   const r = await fetch(feed + 'latest-mac.yml', { signal: AbortSignal.timeout(20000) })
   // Nothing has been published yet.
   if (r.status === 404) return set({ state: 'latest' })
   if (!r.ok) throw new Error(`HTTP ${r.status}`)
   const { version, files } = readFeed(await r.text()), want = files.find(f => f.name.endsWith(`-${process.arch}.dmg`))
-  if (!newer(version, now.current)) return set({ state: 'latest' })
+  if (!wanted(version, back)) return set({ state: 'latest' })
   if (!want) throw new Error('This release has no Mac installer.')
   set({ state: 'loading', version, percent: 0 })
   const dir = path.join(app.getPath('userData'), 'updates'), to = path.join(dir, want.name), part = to + '.part'

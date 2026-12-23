@@ -23,7 +23,7 @@ Cuelight looks for a new version when it opens and every few hours, and download
 - **Windows** installs it when you press the button, or by itself the next time you close Cuelight.
 - **Mac:** press the button, then drag Cuelight into Applications and choose Replace. macOS only allows fully automatic updates for apps signed with a paid Apple certificate. You may have to allow it under Privacy & Security, and allow screen recording, again.
 
-You can turn automatic downloads off, or check by hand, in Settings > Updates.
+You can turn automatic downloads off, or check by hand, in Settings > Updates. Turn on the **Beta channel** there to get new features early. If you are on a beta, the same page can take you back to the latest stable version.
 
 ## Make a video by hand
 
@@ -64,7 +64,7 @@ It draws pictures with code by default. With ChatGPT connected it can also gener
 
 ## Sound
 
-Import sounds, record your voice, or generate effects, music and voiceovers with ElevenLabs. Add your key in Settings > ElevenLabs. The app encrypts it with your computer's own key storage. You see the credits left and the cost before you generate.
+Import sounds, record your voice, or generate effects, music and voiceovers with ElevenLabs. Add your key in Settings > ElevenLabs. The app encrypts it with your computer's own key storage. You see the credits left and the cost before you generate. Every generated sound is kept in a library that all your projects share, so using it again is free.
 
 ## Projects
 
@@ -85,6 +85,8 @@ Each project is one folder, media included. To move one to another computer, clo
 | Shift while moving | Move in a straight line |
 | Alt while dragging | Turn snapping off |
 | Drag over empty timeline | Select several blocks |
+| Drag a block up or down | Move it to another track |
+| Shift + Delete | Delete and close the gap |
 | Shift-click | Add a block to the selection, or take it out |
 | ⌘/Ctrl A | Select every block |
 | Delete | Delete what is selected |

@@ -1,3 +1,4 @@
+import { cardName } from '../web/src/gpu.ts'
 import { readFileSync } from 'node:fs'
 import { CHANGES } from '../shared/changes.ts'
 import assert from 'node:assert/strict'
@@ -10,7 +11,7 @@ import test from 'node:test'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { installClaude, installedClaude } from '../server/claude-setup.ts'
-import { newer, readFeed } from '../shared/update.ts'
+import { newer, newestTag, readFeed } from '../shared/update.ts'
 
 test('only a higher plain version counts as newer', () => {
   assert.ok(newer('0.2.0', '0.1.9')); assert.ok(newer('0.1.10', '0.1.9')); assert.ok(newer('1.0.0', '0.99.99'))
@@ -39,7 +40,13 @@ test('Claude Code is downloaded once, and only used when it matches', async () =
 })
 
 test('a test version is offered the finished one, and nothing older', () => {
-  assert.ok(newer('0.3.0', '0.3.0-beta.1')); assert.ok(newer('0.3.1', '0.3.0-beta.1')); assert.ok(!newer('0.2.2', '0.3.0-beta.1')); assert.ok(!newer('0.3.0-beta.2', '0.3.0-beta.1')); assert.ok(!newer('0.3.0', '0.3.0'))
+  assert.ok(newer('0.3.0', '0.3.0-beta.1')); assert.ok(newer('0.3.1', '0.3.0-beta.1')); assert.ok(!newer('0.2.2', '0.3.0-beta.1')); assert.ok(newer('0.3.0-beta.2', '0.3.0-beta.1')); assert.ok(newer('0.3.0-beta.10', '0.3.0-beta.9')); assert.ok(newer('0.3.0-beta.1', '0.2.2')); assert.ok(!newer('0.3.0-beta.1', '0.3.0')); assert.ok(!newer('0.3.0', '0.3.0'))
+})
+
+test('the newest release is chosen by version, and only if it can be installed here', () => {
+  const r = (tag_name: string, more = {}) => ({ tag_name, draft: false, assets: [{ name: 'latest.yml' }], ...more })
+  assert.equal(newestTag([r('v0.2.2'), r('v0.3.0-beta.9'), r('v0.3.0-beta.10'), r('v0.3.0-beta.11', { draft: true }), r('v0.3.0-beta.12', { assets: [] }), r('../../v9.9.9'), r('v9.9.9-rc.1')], 'latest.yml'), 'v0.3.0-beta.10')
+  assert.equal(newestTag([r('v0.3.0-beta.10'), r('v0.3.0')], 'latest.yml'), 'v0.3.0'); assert.equal(newestTag([r('v1.0.0')], 'latest-mac.yml'), ''); assert.equal(newestTag({ message: 'rate limit' }, 'latest.yml'), '')
 })
 
 test('the update log covers this version, newest first', () => {
@@ -47,4 +54,10 @@ test('the update log covers this version, newest first', () => {
   assert.ok(all.includes(now), `add ${now} to shared/changes.ts`); assert.equal(new Set(all).size, all.length)
   for (const c of CHANGES) { assert.match(c.date, /^\d{4}-\d\d-\d\d$/); assert.ok([c.added, c.fixed, c.notes].some(x => x?.length), c.version) }
   assert.deepEqual(all, [...all].sort((a, b) => newer(a.replace(/-.*/, ''), b.replace(/-.*/, '')) ? -1 : newer(b.replace(/-.*/, ''), a.replace(/-.*/, '')) ? 1 : +(b.split('beta.')[1] ?? 1e6) - +(a.split('beta.')[1] ?? 1e6)))
+})
+
+test('graphics cards are shown by their everyday names', () => {
+  assert.equal(cardName('ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Ti (0x00002208) Direct3D11 vs_5_0 ps_5_0, D3D11)'), 'NVIDIA GeForce RTX 3080 Ti')
+  assert.equal(cardName('ANGLE (Apple, ANGLE Metal Renderer: Apple M5, Unspecified Version)'), 'Apple M5')
+  assert.equal(cardName('ANGLE (AMD, AMD Radeon RX 6800 XT Direct3D11 vs_5_0 ps_5_0, D3D11)'), 'AMD Radeon RX 6800 XT')
 })

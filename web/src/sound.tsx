@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { AudioLines, KeyRound, LoaderCircle, Mic, Music, Pause, Play, Search, Upload, X } from 'lucide-react'
-import { EFFECT_MODELS, estimate, letters, modelFor, MUSIC_MODELS, remaining, type SoundKind, type SoundPrefs, type SoundRequest, type SoundState } from '../../shared/sound.ts'
+import { AudioLines, KeyRound, Library, LoaderCircle, Mic, Music, Pause, Play, Plus, Search, Trash2, Upload, X } from 'lucide-react'
+import { EFFECT_MODELS, estimate, letters, modelFor, MUSIC_MODELS, remaining, savedMatch, searchSounds, type SavedSound, type SoundKind, type SoundPrefs, type SoundRequest, type SoundState } from '../../shared/sound.ts'
 import { importFiles, notify, placeAsset, post, sounds, subscribe, useView } from './client.ts'
 import { mediaUrl, player } from './player.ts'
 import { clock } from './timeline.tsx'
 
-export type SoundTab = SoundKind | 'account'
-const TABS: [SoundTab, string, typeof Music][] = [['effect', 'Sound effect', AudioLines], ['music', 'Music', Music], ['speech', 'Voiceover', Mic], ['account', 'Account', KeyRound]]
+export type SoundTab = SoundKind | 'library' | 'account'
+const TABS: [SoundTab, string, typeof Music][] = [['effect', 'Sound effect', AudioLines], ['music', 'Music', Music], ['speech', 'Voiceover', Mic], ['library', 'Library', Library], ['account', 'Account', KeyRound]]
 const n = (x: number) => Math.round(x).toLocaleString()
 export const useSound = () => useSyncExternalStore(subscribe, sounds)
 export const openSound = (tab: SoundTab) => dispatchEvent(new CustomEvent('sound', { detail: tab }))
@@ -19,6 +19,7 @@ export function SoundButtons() {
   return <><h2>Sound</h2><div className="kinds two">
     <label className="button"><Upload />Upload<input type="file" multiple hidden accept={AUDIO} onChange={e => { void uploadSound([...e.target.files ?? []]); e.target.value = '' }} /></label>
     <button onClick={() => openSound('effect')}><AudioLines />Effect</button><button onClick={() => openSound('music')}><Music />Music</button><button onClick={() => openSound('speech')}><Mic />Voiceover</button>
+    <button className="across" onClick={() => openSound('library')}><Library />Sound library</button>
   </div></>
 }
 
@@ -100,7 +101,7 @@ function Maker({ s, kind }: { s: SoundState; kind: SoundKind }) {
     try { const r = await post<{ sounds: Made[] }>('/api/sound/generate', { label: `Add ${what}`, items: [{ ...req, at: [{ start: at, volume: kind === 'music' ? 0.4 : 1, fadeOut: kind === 'music' ? 1.5 : 0 }] }] }); setMade(r.sounds[0]) }
     catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
-  const asset = made && p.assets.find(a => a.id === made.assetId)
+  const had = text.trim() && !made && !busy ? savedMatch(s, req) : undefined, asset = made && p.assets.find(a => a.id === made.assetId)
   return <div className="pane">
     <label className="field"><span>{c.label}</span><textarea rows={speech ? 5 : 3} maxLength={c.max} placeholder={c.hint} value={text} onChange={e => setText(e.target.value)} /></label>
     <div className="fields">
@@ -114,19 +115,41 @@ function Maker({ s, kind }: { s: SoundState; kind: SoundKind }) {
     <Credits s={s} cost={text.trim() || !speech ? cost.credits : 0} />
     <div className="go"><p role="status">{busy ? 'Generating. You can close this and keep editing.' : speech && !text.trim() ? 'Write something to see what it will cost.' : <><strong>{cost.exact ? '' : 'About '}{n(cost.credits)} credits</strong>{left !== null && (short ? ', more than you have left' : `, leaving ${n(left - cost.credits)}`)}</>}</p>
       <button className="primary" disabled={!ready} onClick={go}>{busy && <LoaderCircle className="spin" />}{busy ? 'Generating' : 'Generate'}</button></div>
+    {had && <div className="made" role="status"><p>You already have this one in your library.</p><button onClick={() => placeSaved(had).then(() => notify(`Added ${had.name}. No credits used.`)).catch(e => notify(e.message, true))}>Use it for free</button></div>}
     {error && <p className="bad" role="alert">{error}</p>}
     {made && <div className="made" role="status"><button className="icon" aria-label={on ? 'Stop' : 'Play'} disabled={!asset} onClick={() => listen(made.assetId, mediaUrl(asset!.file))}>{on ? <Pause /> : <Play />}</button><p>Added to the timeline, {clock(made.seconds)} long. Used {n(made.credits)} credits.</p></div>}
   </div>
 }
 
+const FILTERS = [['', 'All'], ['effect', 'Effects'], ['music', 'Music'], ['speech', 'Voiceovers'], ['other', 'Your own']] as const
+const placeSaved = (x: SavedSound) => post('/api/sound/place', { label: `Add ${x.name}`, items: [{ id: x.id, at: [{ start: Math.round(player.time * 100) / 100, volume: x.kind === 'music' ? 0.4 : 1, fadeOut: x.kind === 'music' ? 1.5 : 0 }] }] })
+/** Every sound kept from any project. Using one is free and doesn't need a key. */
+function Saved({ s }: { s: SoundState }) {
+  const [find, setFind] = useState(''), [kind, setKind] = useState<string>(''), [sure, setSure] = useState(''), [busy, setBusy] = useState(''), { on, listen } = useListen()
+  const list = searchSounds(s.library, find).filter(x => !kind || x.kind === kind)
+  const run = async (x: SavedSound, go: () => Promise<unknown>, said: string) => { setBusy(x.id); try { await go(); notify(said) } catch (e) { notify((e as Error).message, true) } finally { setBusy(''); setSure('') } }
+  if (!s.library.length) return <div className="pane"><p>Sounds you generate are kept here, so you can use them in any video without spending credits again. You can also save a sound from a project's files.</p></div>
+  return <div className="pane"><div className="voices soundshelf">
+    <div className="findrow"><label className="find"><Search /><input aria-label="Search the library" placeholder={`Search ${s.library.length} ${s.library.length === 1 ? 'sound' : 'sounds'}`} value={find} onChange={e => setFind(e.target.value)} /></label>
+      <select aria-label="Kind of sound" value={kind} onChange={e => setKind(e.target.value)}>{FILTERS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></div>
+    <div role="list" className="soundlist">{list.map(x => <div key={x.id} role="listitem" className="voice">
+      <button className="icon" aria-label={on === x.id ? `Stop ${x.name}` : `Hear ${x.name}`} title={on === x.id ? 'Stop' : 'Hear it'} onClick={() => listen(x.id, `/library/${x.id}`)}>{on === x.id ? <Pause /> : <Play />}</button>
+      {sure === x.id ? <><p>Delete it for good? Videos that use it keep it.</p><button onClick={() => setSure('')}>Cancel</button><button className="danger" disabled={busy === x.id} onClick={() => run(x, () => post('/api/sound/unsave', { id: x.id }), `Deleted ${x.name} from the library.`)}>Delete</button></>
+        : <><p title={x.text}><span>{x.name}</span><small>{x.text !== x.name && x.text}</small></p><small className="howlong">{clock(x.seconds)}</small>
+          <button className="icon" aria-label={`Add ${x.name} at the playhead`} title="Add at the playhead" disabled={busy === x.id} onClick={() => run(x, () => placeSaved(x), `Added ${x.name} at ${clock(player.time)}.`)}><Plus /></button>
+          <button className="icon" aria-label={`Delete ${x.name} from the library`} title="Delete from the library" onClick={() => setSure(x.id)}><Trash2 /></button></>}</div>)}
+      {!list.length && <p className="hint">No sounds match.</p>}</div></div>
+    <p className="hint">Using a sound from here is free. The assistant looks here before it generates anything.</p></div>
+}
+
 export function SoundDialog({ tab, setTab, close }: { tab: SoundTab; setTab: (t: SoundTab) => void; close: () => void }) {
   const s = useSound(), said = useView()?.notice, ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { player.pause(); ref.current!.showModal() }, [])
-  const need = !!s && tab !== 'account' && s.account !== 'ready'
+  const need = !!s && tab !== 'account' && tab !== 'library' && s.account !== 'ready'
   return <dialog ref={ref} className="sound" onClose={close} onClick={e => { if (e.target === ref.current) ref.current!.close() }}><div className="sheet">
     <header><h2>Sound</h2><button className="icon" aria-label="Close" onClick={() => ref.current!.close()}><X /></button></header>
     <nav>{TABS.map(([id, name, Icon]) => <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}><Icon />{name}</button>)}</nav>
-    {!s ? null : need && s.account === 'checking' ? <p className="hint">Connecting to ElevenLabs</p> : need || tab === 'account' ? <Account s={s} key={s.account} /> : <Maker s={s} kind={tab as SoundKind} key={tab} />}
+    {!s ? null : tab === 'library' ? <Saved s={s} /> : need && s.account === 'checking' ? <p className="hint">Connecting to ElevenLabs</p> : need || tab === 'account' ? <Account s={s} key={s.account} /> : <Maker s={s} kind={tab as SoundKind} key={tab} />}
     {said && <p className={said.bad ? 'bad' : 'hint'} role="status">{said.text}</p>}
   </div></dialog>
 }

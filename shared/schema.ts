@@ -37,6 +37,7 @@ const animation = z.strictObject({
 const base = {
   id,
   name: z.string().max(120).default(''),
+  track: z.string().default('').describe('the picture track it is on. Leave out to have one chosen; layers on higher tracks are drawn over lower ones'),
   start: pos.default(0),
   duration: num.min(0.05).max(7200).default(4),
   trim: pos.default(0).describe('seconds of the layer\'s own content skipped at its start; set by splitting and left-edge trims'),
@@ -190,9 +191,18 @@ export const cameraMoveSchema = z.strictObject({
   shake: num.min(0).max(5).default(0).describe('shake that fades out over the move'),
   ease: ease.default('inOut'),
 })
+export const trackSchema = z.strictObject({
+  id, kind: z.enum(['video', 'audio']),
+  name: z.string().max(60).default(''),
+  /** Made for a clip that needed room. It goes away once it is empty. */
+  auto: z.boolean().default(true),
+  muted: z.boolean().default(false), hidden: z.boolean().default(false), locked: z.boolean().default(false),
+})
 export const audioSchema = z.strictObject({
   id,
   name: z.string().max(120).default(''),
+  track: z.string().default('').describe('the sound track it is on. Leave out to have one chosen'),
+  link: z.string().default('').describe('the video layer this sound was separated from. They move and split together, and are trimmed on their own'),
   assetId: z.string(),
   start: pos.default(0),
   offset: pos.default(0).describe('seconds skipped at the beginning of the file'),
@@ -206,6 +216,8 @@ export const assetSchema = z.strictObject({
   id, name: z.string(), kind: z.enum(['image', 'audio', 'video']), file: z.string(),
   width: num.optional(), height: num.optional(), duration: num.optional(),
   hasAudio: z.boolean().optional(),
+  /** The sound in the library this is a copy of. */
+  library: z.string().optional(),
   /** The untouched footage behind a smaller editing copy. Exports read this one whenever the extra detail would show. */
   original: z.strictObject({ file: z.string(), width: num, height: num, hdr: z.boolean().default(false) }).optional(),
 })
@@ -234,7 +246,7 @@ export const settingsSchema = z.strictObject({
 })
 
 /** Raise this when saved projects change shape, and add the step to `upgrade` in edits.ts. */
-export const FORMAT = 2
+export const FORMAT = 3
 export const projectSchema = z.strictObject({
   version: z.literal(FORMAT),
   id,
@@ -242,6 +254,8 @@ export const projectSchema = z.strictObject({
   layers: z.array(layerSchema).describe('drawn first to last, so the last one is on top'),
   camera: z.array(cameraMoveSchema),
   audio: z.array(audioSchema),
+  /** Picture tracks from the bottom of the picture to the top, then sound tracks from the top down. */
+  tracks: z.array(trackSchema),
   markers: z.array(markerSchema),
   assets: z.array(assetSchema),
 })
@@ -252,6 +266,7 @@ export type Layer = z.infer<typeof layerSchema>
 export type LayerOf<T extends Layer['type']> = Extract<Layer, { type: T }>
 export type CameraMove = z.infer<typeof cameraMoveSchema>
 export type AudioClip = z.infer<typeof audioSchema>
+export type Track = z.infer<typeof trackSchema>
 export type Asset = z.infer<typeof assetSchema>
 export type Marker = z.infer<typeof markerSchema>
 export type Ease = (typeof EASES)[number]

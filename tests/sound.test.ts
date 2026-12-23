@@ -150,6 +150,27 @@ test('a new project starts with no files, and can copy some from another', async
   const got = (await get('/api/state')).project.assets; assert.equal(got.length, 1); assert.equal(got[0].name, list[0].name); assert.notEqual(got[0].id, list[0].id)
   await post('/api/projects/delete', { id: lender }); assert.equal((await fetch(`${BASE}/media/${got[0].file}`)).status, 200)
 })
+test('generated sounds are kept for every project, and using one again is free', async () => {
+  eleven.state.used = 1000; await post('/api/sound/key', { key: GOOD_KEY }); await post('/api/projects/create', { name: 'First' })
+  const door = { name: 'Door', prompt: 'Heavy door shuts', seconds: 1, at: [{ start: 1 }] }, n = made().length
+  const first = await use('create_sound_effects', { label: 'Door', effects: [door] }); assert.ok(!first.error, first.text); assert.equal(made().length, n + 1)
+  const kept = (await sound()).library.find(x => x.text === door.prompt)!; assert.deepEqual([kept.name, kept.kind], ['Door', 'effect'])
+  await post('/api/projects/create', { name: 'Second' }); const used = (await sound()).used
+  // The same request again, then a search and a placement, then the same one twice: one file, nothing generated.
+  const again = await use('create_sound_effects', { label: 'Door', effects: [{ ...door, prompt: ' heavy  door shuts ' }] }); assert.deepEqual([again.data.sounds[0].fromLibrary, again.data.creditsUsed], [true, 0])
+  const found = await use('sound_library', { search: 'DOOR heavy' }); assert.deepEqual(found.data.sounds.map((x: { id: string }) => x.id), [kept.id])
+  assert.ok(!(await use('use_saved_sounds', { label: 'Doors', sounds: [{ id: kept.id, at: [{ start: 2 }, { start: 3, volume: 0.2 }] }] })).error)
+  const p = (await get('/api/state')).project; assert.equal(p.assets.length, 1); assert.deepEqual(p.audio.map((c: { start: number }) => c.start), [1, 2, 3])
+  assert.equal(made().length, n + 1); assert.equal((await sound()).used, used)
+  assert.equal((await fetch(`${BASE}/library/${kept.id}`)).status, 200); assert.equal((await fetch(`${BASE}/library/library.json`)).status, 404); assert.equal((await fetch(`${BASE}/library/..%2Fsettings.json`)).status, 404)
+  // A person pressing Generate wants another take.
+  await post('/api/sound/generate', { items: [{ kind: 'effect', text: door.prompt, seconds: 1 }] }); assert.equal(made().length, n + 2)
+  // Deleting it leaves the project's own copy alone, and saving that copy brings it back once.
+  const size = (await sound()).library.length
+  assert.equal((await post('/api/sound/unsave', { id: kept.id })).status, 200); assert.equal((await sound()).library.length, size - 1); assert.equal((await fetch(`${BASE}/media/${p.assets[0].file}`)).status, 200)
+  assert.ok((await use('use_saved_sounds', { label: 'x', sounds: [{ id: kept.id, at: [{ start: 1 }] }] })).error)
+  const back = (await post('/api/sound/save', { assetId: p.assets[0].id })).data; assert.equal((await post('/api/sound/save', { assetId: p.assets[0].id })).data.id, back.id); assert.equal((await sound()).library.length, size)
+})
 test('projects move to a new folder without overwriting, exports follow, and a missing folder is survived', async () => {
   const now = (await get('/api/state')).project, spot = path.join(dir, 'new é'), n = (await get('/api/projects')).length
   assert.equal((await post('/api/folders', { kind: 'projects', path: path.join(dir, 'p', 'in') })).status, 400); assert.equal((await post('/api/folders', { kind: 'projects', path: 'relative' })).status, 400)
@@ -172,7 +193,9 @@ test('app settings apply to new projects, ignore nonsense, and share a file with
   const file = JSON.parse(await readFile(path.join(dir, 'settings.json'), 'utf8')); assert.deepEqual([file.app.theme, file.app.accent, file.sound.voice], ['plum', '#ffbe55', 'v2'])
 })
 test('a saved key reconnects after a restart, with the same choices', async () => {
+  const kept = (await sound()).library; assert.ok(kept.length)
   await new Promise(r => { server.on('exit', r); server.kill() }); log = ''; await start(); server.send({ key: GOOD_KEY })
+  assert.deepEqual((await sound()).library, kept)
   let s = await sound(); for (let i = 0; i < 60 && s.account !== 'ready'; i++) { await new Promise(r => setTimeout(r, 50)); s = await sound() }
   assert.deepEqual([s.account, s.saved, s.prefs.speechModel, s.prefs.voice], ['ready', 'system', 'eleven_v4_turbo', 'v2'])
 })

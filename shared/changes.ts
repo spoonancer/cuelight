@@ -2,6 +2,9 @@
 export type Change = { version: string; date: string; added?: string[]; fixed?: string[]; notes?: string[] }
 
 export const CHANGES: Change[] = [
+  { version: '0.3.0-beta.3', date: '2026-12-23',
+    added: ['Real tracks. Drag a block up or down to change its track, and hide, mute or lock a whole track beside its name', "Separate a video's sound to trim it on its own. The two still move and split together", 'Shift + Delete removes clips and closes the gap they leave', 'On Windows, a title bar that is part of the app and matches your theme', 'On computers with two graphics cards, Cuelight uses the faster one. Settings > Projects and export shows which card is in use', 'A sound library. Every sound you generate is kept, and you can use it in any video without spending credits again. The assistant looks there first', 'A beta channel in Settings > Updates. Turn it on to get beta versions automatically, or go back to the latest stable version'],
+    notes: ['Projects opened in this version no longer open in earlier ones. The old project file is kept beside the new one'] },
   { version: '0.3.0-beta.2', date: '2026-12-23',
     added: ['An update log, here in Settings', 'Exports are drawn and encoded by your graphics card: about 7 times faster in 4K, and twice as fast in 1080p'],
     fixed: ['Footage that does not say how its colors are stored now has the same colors in the preview and the export'] },

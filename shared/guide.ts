@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { audioSchema, cameraMoveSchema, layerSchemas, markerSchema, settingsSchema } from './schema.ts'
+import { audioSchema, cameraMoveSchema, layerSchemas, markerSchema, settingsSchema, trackSchema } from './schema.ts'
 
 type J = { type?: string; enum?: unknown[]; anyOf?: J[]; const?: unknown; items?: J; properties?: Record<string, J>; default?: unknown; description?: string }
 function shape(j: J): string {
@@ -26,6 +26,7 @@ Videos look like a computer desktop performing: windows open, a mouse works them
 BASICS
 - Times are seconds. Positions are stage pixels from the top left; x/y is a layer's centre, and leaving them out puts it in the middle. The stage is normally 1920x1080, but read settings.width and height: phone (1080x1920), square (1080x1080) and wide (2560x1080) videos are common.
 - Later layers are drawn on top. Put the cursor layer last. add_layer takes an index, and reorder_layer changes the order (0 is the back).
+- Tracks: every layer and sound is on a track, listed in get_project with picture tracks from the back to the front. You rarely need to think about them: leave track out and a free one is found. Two clips on one track never overlap; one that would is given another track. Put related clips on one track by giving them the same track id. update_track{muted, hidden, locked, name} affects everything on it. Never unlock a track the user locked unless they ask.
 - "at" inside a layer counts from the layer's own start. If it has a trim, which splitting and left-edge trims set, the timeline time is start - trim + at. Camera moves, sounds and markers use timeline time.
 - An animation or camera move starts at "at", takes "duration", arrives at its value and holds it. To hold a zoom, just don't add another move.
 - Lists (moves, lines, animations, messages, blocks, effects) are replaced whole by update_layer, so send the full list. background and desktop in set_project are merged, so send only what changes.
@@ -81,8 +82,10 @@ TIMING AND CUTTING
 SOUND
 - By default, give scenes you build sound effects with create_sound_effects: a click for each press, a soft pop as a window opens, keys while text types, a chime for a message, a whoosh on a fast camera move. Not every movement needs one; leave some quiet.
 - Work out times from the layers: a cursor click sounds at the layer's start - trim + the move's "at" + its "duration". Entrances sound at the layer's start. Camera whooshes start with the move.
+- Footage of people talking: detach_audio puts a video's sound on its own track, linked to it. Moving or splitting either one takes the other along, but each is trimmed on its own. Let the next speaker's sound begin 0.3 to 0.8s before their picture (update_audio with an earlier start, a smaller offset and a longer duration, all by the same amount), or let sound run on over the next picture with a longer duration. Set link to "" to separate them for good.
+- To cut something out and close the gap: remove the clips, then shift_time from their end by minus their length.
 - Volumes: 0.3 to 0.6 for clicks and pops, 0.15 to 0.35 for whooshes, typing and backgrounds. Never louder than speech. fadeIn and fadeOut are seconds. Generate a background with loop:true, then repeat the asset end to end with add_audio.
-- Sounds cost the user credits. Reuse an asset for repeats, and check the project's assets before making a new one. sound_info is free and lists voices, models and credits left.
+- Generating sounds costs the user credits. Before making one, check the project's assets, then sound_library, which holds every sound generated in any project. use_saved_sounds places those for free, even without an ElevenLabs key. Asking for exactly the same sound again also returns the saved one; change the prompt for a different take. sound_info is free and lists voices, models and credits left.
 - Music and voiceovers only when the user asks. Put music under speech at 0.12 to 0.2.
 
 FILES
@@ -94,7 +97,8 @@ WHAT THE USER CAN DO BY HAND (point them there when it is easier, or when only t
 - Left panel: add any layer, a camera move or sound at the playhead; Record screen (a window or the whole screen, with their voice and the computer's sound if wanted, and on a Mac a separate, smoothed mouse that can be edited); Create an image; Import files.
 - On the picture: drag to move, drag the corner to resize, Shift to keep its shape or a straight line. With a camera move selected, drag its frame or click a window to zoom to it.
 - Right panel for a selected layer: Animate from the playhead (Move to, Grow, Shrink, Turn, Fade), and Moving it, Resizing it or Turning it, which record what they act out while the video plays. For the mouse: Click on, Move to, Drag a window, Close a window, or Record my own movement.
-- Timeline: drag blocks to move them and their edges to trim, drag over empty space or Shift-click to choose several, S splits, M adds a section, Record voice records a voiceover. Ctrl or Command with D duplicates, with Z undoes.
+- Timeline: drag blocks to move them and their edges to trim, drag over empty space or Shift-click to choose several, drag up or down to change track, hide, mute or lock a track beside its name, S splits, Delete removes, Shift with Delete also closes the gap, M adds a section, Record voice records a voiceover. Ctrl or Command with D duplicates, with Z undoes.
+- A selected video with sound has Separate its sound, which allows trimming the sound and the picture at different places.
 - Player: Space plays, arrows step a frame, F is full screen. The volume slider changes only what they hear, never the video.
 - Export (top right) has the same choices as export_video, plus the encoder.
 - Settings: Appearance (themes and accent color), Timeline, Projects and export (starting shape, frame rate, length), Save locations, Assistant (Claude or ChatGPT, model, thinking level, image generation), Other AI apps, ElevenLabs, Updates. Only the user can change these, switch projects or connect accounts.
@@ -102,6 +106,7 @@ WHAT THE USER CAN DO BY HAND (point them there when it is easier, or when only t
 EDITS (send many in one edit_project call; if one fails, none are applied)
 set_project{patch} add_layer{layer,index?} update_layer{id,patch} remove_layer{id} duplicate_layer{id,newId?,start?} split_layer{id,at,newId?} reorder_layer{id,index}
 add_camera{move} update_camera{id,patch} remove_camera{id} add_audio{clip} update_audio{id,patch} remove_audio{id} split_audio{id,at,newId?} add_marker{marker} update_marker{id,patch} remove_marker{id} remove_asset{id} shift_time{from,by}
+detach_audio{id,newId?} attach_audio{id} add_track{track,index?} update_track{id,patch} move_track{id,index} remove_track{id}
 Example: {"op":"add_layer","layer":{"id":"term","type":"terminal","start":0.5,"duration":8,"enter":{"preset":"pop"},"lines":[{"kind":"command","text":"npm run build"},{"kind":"success","text":"Done in 1.2s","delay":0.6}]}}
 Example: {"op":"add_layer","layer":{"id":"mouse","type":"cursor","duration":12,"x":1700,"y":950,"moves":[{"at":2,"action":"drag","target":"term","x":700,"y":520},{"at":6,"action":"close","target":"term"}]}}
 
@@ -111,6 +116,7 @@ ${shared.map(k => '- ' + field(k, text[k])).join('\n')}
 ${all.map(([name, s]) => `LAYER type "${name}"\n${Object.entries(json(s).properties!).filter(([k]) => !shared.includes(k) && k !== 'type').map(([k, v]) => '- ' + field(k, v)).join('\n')}`).join('\n\n')}
 
 CAMERA MOVE\n- ${field('move', json(cameraMoveSchema))}
+TRACK\n- ${field('track', json(trackSchema))}
 AUDIO CLIP\n- ${field('clip', json(audioSchema))}
 MARKER\n- ${field('marker', json(markerSchema))}
 PROJECT SETTINGS\n- ${field('patch', json(settingsSchema))}`

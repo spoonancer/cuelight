@@ -7,7 +7,7 @@ import path from 'node:path'
 import { after, before, test } from 'node:test'
 import { applyEdits, newProject, parseProject } from '../shared/edits.ts'
 import { FORMAT } from '../shared/schema.ts'
-import { fits, probe, run } from '../server/ffmpeg.ts'
+import { older, fits, probe, run } from '../server/ffmpeg.ts'
 import { ROOT } from '../server/paths.ts'
 
 const PORT = 4900 + Math.floor(Math.random() * 90), BASE = `http://127.0.0.1:${PORT}`
@@ -98,4 +98,9 @@ test('footage that does not say how its colors are stored looks the same from th
     const [r, g, b] = (await run(['-i', await exported({ quality }), '-frames:v', '1', '-vf', 'crop=2:2:900:500,scale=in_color_matrix=bt709', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'])).stdout
     assert.ok(r < 8 && b < 8 && Math.abs(g - 0xd7) < 6, `${quality}: ${r}, ${g}, ${b}`)
   }
+})
+
+test('footage that says its colors are stored the older way is recognized', () => {
+  for (const [about, expected] of [['yuv420p(tv, smpte170m, progressive)', true], ['yuv420p(tv, bt470bg/bt709/bt709, progressive)', true], ['yuv420p(smpte170m)', true], ['yuv420p(tv, bt709/smpte170m/smpte170m)', false], ['yuv420p(progressive)', false], ['yuv420p(tv, bt709)', false], ['yuv420p10le(tv, smpte170m)', false], ['yuvj420p(pc, bt470bg/bt709/bt709)', false]] as const)
+    assert.equal(older(`Stream #0:0: Video: h264 (High), ${about}, 1920x1080, 60 fps`), expected, about)
 })

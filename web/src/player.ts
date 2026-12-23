@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import type { LayerOf, Project } from '../../shared/schema.ts'
 import type { Env, Picture } from '../../shared/render.ts'
 import { endOf, isLive } from '../../shared/motion.ts'
+import { silent, trackOf } from '../../shared/tracks.ts'
 import { current, notify, subscribe } from './client.ts'
 
 export const mediaUrl = (file: string) => `/media/${encodeURIComponent(file)}`
@@ -38,7 +39,7 @@ class Player {
     subscribe(() => {
       const p = current()?.project
       if (!p || p === this.#project) return
-      const sound = !this.#project || p.audio !== this.#project.audio || p.id !== this.#project.id
+      const sound = !this.#project || p.audio !== this.#project.audio || p.tracks !== this.#project.tracks || p.id !== this.#project.id
       if (this.#project && p.id !== this.#project.id) { this.pause(); this.time = 0 }
       this.#project = p
       if (this.time > p.settings.duration) this.seek(p.settings.duration)
@@ -52,7 +53,7 @@ class Player {
     if (!a) return Promise.resolve(null)
     let job = this.#loading.get(assetId)
     if (!job) {
-      job = fetch(mediaUrl(a.file)).then(r => r.arrayBuffer()).then(b => new OfflineAudioContext(2, 1, 48000).decodeAudioData(b))
+      job = fetch(a.kind === 'video' ? `/sound/${encodeURIComponent(a.id)}` : mediaUrl(a.file)).then(r => r.arrayBuffer()).then(b => new OfflineAudioContext(2, 1, 48000).decodeAudioData(b))
         .then(b => { this.#buffers.set(assetId, b); if (this.playing) this.#restart(); this.emit(); return b }).catch(() => { this.#loading.delete(assetId); return null })
       this.#loading.set(assetId, job)
     }
@@ -65,6 +66,7 @@ class Player {
     this.#anchor = { at: this.time, clock: now }
     if (this.muted) return
     for (const c of p.audio) {
+      if (silent(p, c)) continue
       const b = this.#buffers.get(c.assetId), into = Math.max(0, this.time - c.start), left = c.duration - into
       if (!b || left <= 0 || c.offset + into >= b.duration) continue
       const src = ctx.createBufferSource(), gain = ctx.createGain(), begin = now + Math.max(0, c.start - this.time)
@@ -139,7 +141,7 @@ export class WebEnv implements Env {
   sync(t: number, playing: boolean, muted: boolean, volume = 1) {
     const p = this.project, live = new Set<string>()
     for (const l of p.layers) {
-      if (l.type !== 'video' || l.hidden || t < l.start - 1.5 || t >= endOf(p, l)) continue
+      if (l.type !== 'video' || l.hidden || trackOf(p, l)?.hidden || t < l.start - 1.5 || t >= endOf(p, l)) continue
       const a = p.assets.find(a => a.id === l.assetId)
       if (!a) continue
       live.add(l.id)
@@ -149,7 +151,7 @@ export class WebEnv implements Env {
         v.onseeked = v.onloadeddata = this.#redraw; this.#videos.set(l.id, v)
       }
       const want = Math.min(Math.max(0, (Math.max(t, l.start) - l.start + l.trim) * l.speed), (a.duration ?? 1e9) - 0.03), on = isLive(p, l, t)
-      v.playbackRate = Math.min(16, Math.max(0.1, l.speed)); v.volume = Math.min(1, l.volume * volume); v.muted = muted
+      v.playbackRate = Math.min(16, Math.max(0.1, l.speed)); v.volume = Math.min(1, l.volume * volume); v.muted = muted || silent(p, l)
       const atEnd = want >= (a.duration ?? 1e9) - 0.05
       if (playing && on && !atEnd) {
         if (Math.abs(v.currentTime - want) > 0.18 * Math.max(1, l.speed)) v.currentTime = want

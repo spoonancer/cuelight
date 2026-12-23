@@ -14,7 +14,11 @@ export type SoundState = {
   /** Real cost per second or character, learned from what ElevenLabs charged earlier. */
   rates: Record<string, number>
   working: { id: string; label: string }[]
+  /** Sounds kept for every project, newest first. */
+  library: SavedSound[]
 }
+/** other: a sound the person added themselves. */
+export type SavedSound = { id: string; name: string; kind: SoundKind | 'other'; text: string; seconds: number; file: string; made: string; key: string }
 export type SoundRequest = { kind: SoundKind; text: string; seconds?: number; model?: string; voice?: string; loop?: boolean; instrumental?: boolean; name?: string }
 
 export const EFFECT_MODELS = [{ id: 'eleven_text_to_sound_v3', name: 'Sound Effects v3' }, { id: 'eleven_text_to_sound_v2', name: 'Sound Effects v2 (ends March 2027)' }]
@@ -27,6 +31,11 @@ const MUSIC_PER_MINUTE: Record<string, number> = { free: 3334, starter: 750, cre
 
 export const modelFor = (s: SoundState, r: SoundRequest) => r.model || (r.kind === 'effect' ? s.prefs.effectModel : r.kind === 'music' ? s.prefs.musicModel : s.prefs.speechModel)
 export const rateKey = (s: SoundState, r: SoundRequest) => [r.kind, modelFor(s, r), ...(r.kind === 'speech' ? [r.voice || s.prefs.voice] : [])].join(':')
+/** The same for two requests that ask for the same thing, so it doesn't have to be paid for twice. */
+export const soundKey = (s: SoundState, r: SoundRequest) => JSON.stringify([r.kind, r.text.trim().replace(/\s+/g, ' ').toLowerCase(), r.kind === 'speech' ? null : r.seconds ?? null, modelFor(s, r), r.kind === 'speech' ? r.voice || s.prefs.voice : r.kind === 'music' ? r.instrumental !== false : !!r.loop])
+export const savedMatch = (s: SoundState, r: SoundRequest) => { const key = soundKey(s, r); return s.library.find(x => x.key === key) }
+/** Every word has to appear in the name or the description. */
+export const searchSounds = (list: SavedSound[], find: string) => { const words = find.toLowerCase().split(/\s+/).filter(Boolean); return list.filter(s => { const t = `${s.name} ${s.text}`.toLowerCase(); return words.every(w => t.includes(w)) }) }
 /** Credits are counted per character, so an emoji counts once. */
 export const letters = (t: string) => [...t].length
 

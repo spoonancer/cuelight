@@ -89,27 +89,27 @@ export function outputSize(p: Project, quality: number) {
   return { scale, W: even(width), H: even(height) }
 }
 
-const colors = new Map<string, string[]>()
+const colors = new Map<string, { fix: string[]; older: boolean }>()
 /** Looks up how each video's colors are stored. Needed once before reading any of them. */
 export async function readColors(p: Project) {
   await Promise.all(p.assets.filter(a => a.kind === 'video').flatMap(a => [a.file, ...(a.original ? [a.original.file] : [])]).map(async f => {
     const file = assetPath(p, f)
-    if (!colors.has(file)) { const info = await probe(file).catch(() => null); if (info?.hasVideo) colors.set(file, guess(info)) }
+    if (!colors.has(file)) { const info = await probe(file).catch(() => null); if (info?.hasVideo) colors.set(file, { fix: guess(info), older: info.older }) }
   }))
 }
-type Footage = { file: string; width: number; height: number; filter: string[]; duration?: number }
+type Footage = { file: string; width: number; height: number; filter: string[]; duration?: number; older: boolean }
 /** Which file to read for a layer and how large: the original only when the editing copy has too few pixels for the size being drawn. */
 export function footage(p: Project, l: LayerOf<'video'>, scale: number): Footage | null {
   const a = videoAsset(p, l), o = a?.original
   if (!a) return null
-  const fix = (f: string) => colors.get(assetPath(p, f)) ?? [], copy = { file: assetPath(p, a.file), width: a.width, height: a.height, filter: fix(a.file), duration: a.duration }
+  const how = (f: string) => colors.get(assetPath(p, f)), fix = (f: string) => how(f)?.fix ?? [], copy = { file: assetPath(p, a.file), width: a.width, height: a.height, filter: fix(a.file), older: !!how(a.file)?.older, duration: a.duration }
   if (!o) return copy
   const most = (prop: string, now: number) => Math.max(now, ...l.animations.filter(x => x.prop === prop).map(x => x.to))
   const zoom = l.space === 'screen' ? 1 : Math.max(1, ...p.camera.map(c => c.zoom)), k = most('scale', l.scale) * zoom * scale
   const need = Math.max(most('w', l.w) / a.width, most('h', l.h) / a.height) * k
   if (need <= 1.02) return copy
   const f = Math.min(1, a.width * need / o.width), even = (n: number) => Math.max(2, Math.round(n * f / 2) * 2), width = even(o.width), height = even(o.height)
-  return { file: assetPath(p, o.file), width, height, duration: a.duration, filter: [...fix(o.file), ...(o.hdr ? [FROM_HDR] : []), ...(width === o.width && height === o.height ? [] : [`scale=${width}:${height}:flags=lanczos`])] }
+  return { file: assetPath(p, o.file), width, height, duration: a.duration, older: !o.hdr && !!how(o.file)?.older, filter: [...fix(o.file), ...(o.hdr ? [FROM_HDR] : []), ...(width === o.width && height === o.height ? [] : [`scale=${width}:${height}:flags=lanczos`])] }
 }
 
 /** One frame of a video. A slow video's last frame can begin well before the file ends, so this steps back until there is one. */
@@ -121,10 +121,12 @@ async function grab(a: Footage, at: number): Promise<Picture | null> {
 const RGBA = { filter: ['scale=in_color_matrix=auto'], format: 'rgba', bytes: 4 }
 /** What graphics cards take directly, at under half the size. */
 const NV12 = { filter: ['scale=out_color_matrix=bt709:out_range=tv'], format: 'nv12', bytes: 1.5 }
+/** The usual converter is right for everything, but several times slower at this one job. */
+const converted = (a: Footage, as: typeof RGBA) => as === NV12 && a.older ? ['zscale=matrix=709:range=limited'] : as.filter
 async function grabRaw(a: Footage, at: number, as: typeof RGBA): Promise<Buffer | null> {
   const end = a.duration ?? 1e9
   for (const back of [0.05, 0.12, 0.35, 1.1]) {
-    const r = await run(['-ss', Math.max(0, Math.min(at, end - back)).toFixed(4), '-i', a.file, '-frames:v', '1', '-vf', [...a.filter, ...as.filter, `format=${as.format}`].join(','), '-f', 'rawvideo', '-'])
+    const r = await run(['-ss', Math.max(0, Math.min(at, end - back)).toFixed(4), '-i', a.file, '-frames:v', '1', '-vf', [...a.filter, ...converted(a, as), `format=${as.format}`].join(','), '-f', 'rawvideo', '-'])
     if (r.stdout.length === a.width * a.height * as.bytes) return r.stdout
     if (at < end - 1.1) break
   }
@@ -149,7 +151,7 @@ const startOf = (l: LayerOf<'video'>, t: number) => Math.max(0, (t - l.start + l
 function decode(p: Project, l: LayerOf<'video'>, a: Footage, from: number, as: typeof RGBA) {
   return spawn(FFMPEG, ['-v', 'error', '-nostdin', '-ss', from.toFixed(4), '-i', a.file, '-an',
     // Phones film at an uneven rate, so a gap before the first frame is filled instead of shifting everything after it.
-    '-vf', [`setpts=PTS/${l.speed}`, `fps=${p.settings.fps}:start_time=0`, ...a.filter, ...as.filter, `format=${as.format}`].join(','), '-f', 'rawvideo', '-'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
+    '-vf', [`setpts=PTS/${l.speed}`, `fps=${p.settings.fps}:start_time=0`, ...a.filter, ...converted(a, as), `format=${as.format}`].join(','), '-f', 'rawvideo', '-'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
 }
 /** Sends one layer's frames, in step with the export, to the window that draws them. Always at least one, if the file can be read. */
 export async function sendFrames(p: Project, l: LayerOf<'video'>, t: number, scale: number, out: NodeJS.WritableStream) {

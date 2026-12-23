@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/instrument-sans'
 import './style.css'
-import { Bot, Download, Camera, Expand, FolderOpen, Maximize2, Minimize2, MonitorDot, Plus, ImagePlus, LayoutGrid, Settings as Gear, Pause, Play, Redo2, SkipBack, Sparkles, Trash2, Undo2, Upload, Volume1, Volume2, VolumeX, X } from 'lucide-react'
+import { Bot, Download, Camera, Expand, FolderOpen, Maximize2, Minimize2, MonitorDot, Plus, ImagePlus, LayoutGrid, Settings as Gear, Pause, Play, Redo2, SkipBack, Sparkles, Trash2, Undo2, Upload, Volume1, Volume2, VolumeX, X, Menu, BookmarkPlus } from 'lucide-react'
 import { addLayer, appSettings, connect, current, dismiss, duplicatePicked, edit, enlarge, importFiles, keyName, notify, placeAsset, post, redo, removePicked, select, selectAll, setApp, setTool, subscribe, undo, useApp, useUpdate, useView } from './client.ts'
 import { assetUses } from '../../shared/edits.ts'
 import type { Asset } from '../../shared/schema.ts'
@@ -18,7 +18,7 @@ import { ImageDialog, openImage } from './image.tsx'
 import { PreviewDialog } from './preview.tsx'
 import { command, openRecorder, RecordDialog, RecorderBar } from './recorder.tsx'
 import { AssistantPanel } from './assistant.tsx'
-import { SoundButtons, SoundDialog, type SoundTab } from './sound.tsx'
+import { SoundButtons, SoundDialog, type SoundTab, useSound } from './sound.tsx'
 
 const NAMES: Record<string, string> = { text: 'Text', terminal: 'Terminal', browser: 'Browser', chat: 'Chat', code: 'Code', notification: 'Alert', shape: 'Shape', cursor: 'Mouse' }
 
@@ -26,6 +26,7 @@ function Library() {
   const { project: p, selected, busy } = useView()!
   const take = async (files: File[]) => { const got = await importFiles(files); if (got.length) notify(got.length === 1 ? `Imported ${got[0].name}. Press + beside it to add it at the playhead, or drag it onto the timeline.` : `Imported ${got.length} files.`) }
   const [doomed, setDoomed] = useState<string | null>(null), [shown, setShown] = useState<string | null>(null), [menu, setMenu] = useState(false), [from, setFrom] = useState(false), picker = useRef<HTMLInputElement>(null)
+  const kept = useSound()
   const remove = (a: Asset) => void edit([{ op: 'remove_asset', id: a.id }], `Delete ${a.name}`).then(() => { if (!current()?.project.assets.some(x => x.id === a.id)) notify(`Deleted ${a.name}. ${keyName('Z')} brings it back.`) })
   return <aside className="library" aria-label="Add">
     <h2>Add at the playhead</h2>
@@ -46,6 +47,7 @@ function Library() {
         {a.kind === 'audio' ? <span className="thumb"><Volume2 /></span> : <img className="thumb" alt="" loading="lazy" src={mediaUrl(a.kind === 'video' ? `${a.id}.poster.png` : a.file)} onError={e => { e.currentTarget.style.visibility = 'hidden' }} />}
         <span className="label"><span>{a.name}</span>{a.duration && <small>{clock(a.duration)}</small>}</span></button>
       <button className="icon plus" aria-label={`Add ${a.name} at the playhead`} title="Add at the playhead" onClick={() => placeAsset(a, player.time)}><Plus /></button>
+      {a.kind === 'audio' && !kept?.library.some(s => s.id === a.library) && <button className="icon" aria-label={`Save ${a.name} to the sound library`} title="Save to the sound library, to use in other videos" onClick={() => post('/api/sound/save', { assetId: a.id }).then(() => notify(`Saved ${a.name} to your sound library.`)).catch(e => notify(e.message, true))}><BookmarkPlus /></button>}
       <button className="icon" aria-label={`Delete ${a.name}`} title="Delete this file" onClick={() => { const u = assetUses(p, a.id); if (u.clips || u.inside) setDoomed(a.id); else remove(a) }}><Trash2 /></button></div>)}</div>
     {shown && <PreviewDialog id={shown} show={setShown} close={() => setShown(null)} />}
     {doomed && <DeleteFile id={doomed} remove={remove} close={() => setDoomed(null)} />}
@@ -105,7 +107,7 @@ function ExportDialog({ close }: { close: () => void }) {
     </fieldset>
     {running && <div className="progress" role="status"><progress value={x.done} max={x.total} /><span>{pct}% with {x.encoder}</span></div>}
     {x.status === 'failed' && <p className="bad" role="alert">{x.error}</p>}
-    {x.status === 'done' && <div className="done" role="status"><video controls src={`/exports/${encodeURIComponent(name)}`} hidden={!name.endsWith('.mp4')} /><p>Exported {name} in {x.seconds.toFixed(1)} seconds.</p></div>}
+    {x.status === 'done' && <div className="done" role="status"><video controls src={`/exports/${encodeURIComponent(name)}`} hidden={!name.endsWith('.mp4')} /><p>Exported {name} in {x.seconds.toFixed(1)} seconds with {x.encoder}.</p></div>}
     <footer>{x.status === 'done' && <button onClick={() => post('/api/export/reveal')}><FolderOpen />Open folder</button>}
       {running ? <button onClick={() => post('/api/export/cancel')}>Cancel export</button> : <button className="primary" onClick={() => post('/api/export', { ...o, encoder: o.encoder || undefined }).catch(e => notify(e.message, true))}>Export video</button>}</footer>
   </div></dialog>
@@ -136,7 +138,7 @@ function App() {
       if (k === 'm') return go(() => void edit([{ op: 'add_marker', marker: { at: Math.round(player.time * 100) / 100, name: 'Section' } }], 'Add section'))
       if (k === 'f') return go(fullscreen)
       if (k === 'escape') return v.tool ? setTool(null) : v.big ? enlarge(false) : select(null)
-      if ((k === 'delete' || k === 'backspace') && v.picks.length) return go(removePicked)
+      if ((k === 'delete' || k === 'backspace') && v.picks.length) return go(() => removePicked(e.shiftKey))
     }
     // A clicked button would otherwise also be pressed by Space.
     const up = (e: KeyboardEvent) => { if (e.key === ' ' && (e.target as HTMLElement).closest('button')) e.preventDefault() }
@@ -149,6 +151,7 @@ function App() {
   return <div className={`app ${helper ? 'helped' : ''} ${v.big ? 'big' : ''}`} style={app.timeline ? { '--timeline': `${app.timeline}px` } as CSSProperties : undefined} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrop(true) } }} onDragLeave={e => { if (!e.relatedTarget) setDrop(false) }}
     onDrop={async e => { e.preventDefault(); setDrop(false); const at = player.time; for (const a of await importFiles([...e.dataTransfer.files])) await placeAsset(a, at) }}>
     <header className="top">
+      {ownBar && <button className="icon" aria-label="Menu" title="Menu" onClick={() => post('/api/menu').catch(() => {})}><Menu /></button>}
       <strong><i />Cuelight</strong><button className="project" title={`All projects (${keyName('O')})`} onClick={openProjects}><LayoutGrid /><span>{v.project.settings.name}</span></button>
       <button className="icon" aria-label="Undo" title={`Undo ${last?.label ?? ''} (${keyName('Z')})`} disabled={!v.canUndo} onClick={undo}><Undo2 /></button>
       <button className="icon" aria-label="Redo" title={`Redo (${isRedo})`} disabled={!v.canRedo} onClick={redo}><Redo2 /></button>
@@ -170,6 +173,9 @@ function App() {
     {exportOpen && <ExportDialog close={() => setExport(false)} />}
   </div>
 }
+/** On Windows the app draws its own title bar. Windows only adds its three buttons, in the app's colors. */
+const ownBar = !!(navigator as { windowControlsOverlay?: { visible: boolean } }).windowControlsOverlay?.visible
+if (ownBar) document.documentElement.dataset.bar = 'own'
 const isRedo = keyName('Shift+Z')
 
 const root = createRoot(document.getElementById('root')!)

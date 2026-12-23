@@ -9,7 +9,9 @@ import * as update from './update.ts'
 import * as recorder from './recorder.ts'
 
 const HERE = path.dirname(path.dirname(fileURLToPath(import.meta.url))), ext = path.extname(fileURLToPath(import.meta.url)), exe = process.platform === 'win32' ? '.exe' : ''
-const mac = process.platform === 'darwin'
+const mac = process.platform === 'darwin', windows = process.platform === 'win32'
+// Computers with two graphics cards would otherwise often choose the slower one.
+app.commandLine.appendSwitch('force_high_performance_gpu')
 let server: ChildProcess | null = null, win: BrowserWindow | null = null, port = 0, quitting = false, leaving: (() => Promise<void> | void) | null = null
 
 const folder = () => process.env.CUELIGHT_HOME ?? path.join(app.getPath('videos'), 'Cuelight')
@@ -46,7 +48,10 @@ function wear() {
   const name = theme === 'system' ? nativeTheme.shouldUseDarkColors ? 'graphite' : 'light' : theme, file = path.join(HERE, 'desktop', 'icons', name + '.png')
   if (!/^[a-z]+$/.test(name) || !existsSync(file)) return
   if (mac) app.dock?.setIcon(file); else win?.setIcon(file)
+  if (windows) win?.setTitleBarOverlay(buttons(name))
 }
+/** Minimize, maximize and close on Windows sit on top of the app's own top row, so only their symbols need a color. */
+const buttons = (name: string) => ({ color: '#00000000', symbolColor: name === 'light' ? '#23283a' : '#edf0f4', height: 48 })
 nativeTheme.on('updated', wear)
 
 /** Things the editor asks for that need the system: its folder window, and its Trash or Recycle Bin. */
@@ -57,10 +62,11 @@ async function answer(what: string, target: string): Promise<unknown> {
   if (what === 'screen-settings') return recorder.screenSettings()
   if (what === 'record') return recorder.start(target, origin(), win).catch(() => false)
   if (what === 'recorded') return recorder.stop(win)
+  if (what === 'menu') { if (win) Menu.getApplicationMenu()?.popup({ window: win, x: 8, y: 46 }); return true }
   if (what === 'film') return openFilm(target)
   if (what === 'film-over') { if (filmId === target) closeFilm(); return true }
   if (what === 'theme') { theme = target; wear(); return true }
-  if (what === 'update') { if (target === 'install') { if (update.ready()) { leaving = update.install; app.quit() } } else void update.check(); return true }
+  if (what === 'update') { if (target === 'install') { if (update.ready()) { leaving = update.install; app.quit() } } else if (target === 'back') void update.goBack(); else void update.check(target === 'betas' ? true : target === 'finished' ? false : undefined); return true }
   if (what === 'trash') return shell.trashItem(target).then(() => true, () => false)
   const o = { defaultPath: target, properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[], buttonLabel: 'Choose' }
   const r = win ? await dialog.showOpenDialog(win, o) : await dialog.showOpenDialog(o)
@@ -108,7 +114,7 @@ async function openFilm(id: string) {
 function closeFilm() { const w = filmWindow; filmWindow = null; filmId = ''; if (w && !w.isDestroyed()) w.destroy() }
 
 function openWindow() {
-  win = new BrowserWindow({ width: 1480, height: 920, minWidth: 940, minHeight: 620, show: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#212123' : '#dfe2ea', title: 'Cuelight', webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
+  win = new BrowserWindow({ width: 1480, height: 920, minWidth: 940, minHeight: 620, show: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#212123' : '#dfe2ea', title: 'Cuelight', ...(windows ? { titleBarStyle: 'hidden' as const, titleBarOverlay: buttons(nativeTheme.shouldUseDarkColors ? 'graphite' : 'light') } : {}), webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   win.once('ready-to-show', () => win?.show())
   win.on('closed', () => { win = null; if (recorder.recording()) recorder.stop(null); if (filmWindow) app.quit() })
   win.webContents.on('will-navigate', (e, url) => { if (new URL(url).origin !== origin()) e.preventDefault() })

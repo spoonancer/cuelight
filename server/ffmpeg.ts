@@ -27,11 +27,15 @@ export async function probe(file: string) {
     width: size ? +size[1] : 0, height: size ? +size[2] : 0, hdr: /arib-std-b67|smpte2084/.test(video ?? ''),
     /** Whether the file says how its colors are stored. Many don't. */
     tagged: /\b(bt709|bt470bg|smpte170m|bt2020nc|bt2020c|smpte240m|fcc|gbr)\b/.test(video ?? ''),
+    older: older(video ?? ''),
     duration: d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : undefined,
     fps: Number(video?.match(/([\d.]+) fps/)?.[1]) || undefined,
     hasVideo: !!video, hasAudio: /Stream .*Audio:/.test(stderr),
   }
 }
+
+/** Whether a video says its colors are stored the older, standard-definition way, as some phones do even in 4K. */
+export const older = (video: string) => /\byuv420p\((?:[^)]*, )?(?:smpte170m|bt470bg)\b/.test(video)
 
 /** Turns the wide brightness range of phone and camera footage into the ordinary one, which would otherwise look gray. */
 export const FROM_HDR = 'zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv'

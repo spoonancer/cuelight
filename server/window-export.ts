@@ -33,6 +33,8 @@ export class WindowExport {
   #err = ''
   #quiet: NodeJS.Timeout | undefined
   #progress: (done: number) => void
+  /** The graphics card it is drawn with, once known. Empty when there isn't a real one. */
+  card = ''
 
   constructor(job: Job, progress: (done: number) => void) {
     this.job = job; this.scale = outputSize(job.project, job.quality).scale; this.#progress = progress
@@ -65,7 +67,7 @@ export class WindowExport {
       const m = JSON.parse(String(d)) as FromWindow
       if ('error' in m) this.#finish(new WindowFailed(m.error))
       else if ('end' in m) { this.#ended = true; this.#ff?.stdin?.end() }
-      else void this.#begin(m.begin).catch(e => this.#finish(e as Error))
+      else { this.card = String(m.card).slice(0, 80); void this.#begin(m.begin).catch(e => this.#finish(e as Error)) }
     })
     const { project, from, transparent, encoder, format } = this.job, { scale, W, H } = outputSize(project, this.job.quality)
     await readColors(project)

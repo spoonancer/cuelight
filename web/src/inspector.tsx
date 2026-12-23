@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { AppWindow, Camera, ChevronDown, ChevronUp, Circle, Copy, Eye, EyeOff, Hand, Maximize, MousePointerClick, Move, Play, Plus, RotateCw, Scaling, SquareX, Sun, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { AppWindow, Camera, ChevronDown, ChevronUp, Circle, Copy, Eye, EyeOff, Hand, Maximize, MousePointerClick, Move, Play, Plus, RotateCw, Scaling, SquareX, Sun, Trash2, Link2, Unlink, Volume2, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { ANIMATABLE, EASES, EFFECTS, FONTS, MOTIONS, REVEALS, type CameraMove, type Layer, type LayerOf, type Project } from '../../shared/schema.ts'
 import type { Edit } from '../../shared/edits.ts'
 import { QUALITIES } from '../../shared/settings.ts'
 import { cameraAt, isLive } from '../../shared/motion.ts'
+import { meets } from '../../shared/tracks.ts'
 import { setAt, type Perform } from '../../shared/record.ts'
 import { framing } from './stage.tsx'
-import { duplicatePicked, edit, notify, removePicked, select, setTool, useView } from './client.ts'
+import { duplicatePicked, edit, notify, removals, removePicked, select, setTool, useView } from './client.ts'
 import { player } from './player.ts'
 
 type Opt = { v: string | number; label: string }
@@ -146,19 +147,22 @@ function Places({ l, p, set }: { l: Layer; p: Project; set: (patch: Row) => void
 
 function LayerPanel({ l, p }: { l: Layer; p: Project }) {
   const set = (patch: Row) => void edit([{ op: 'update_layer', id: l.id, patch }], `Change ${l.name || l.id}`)
-  const i = p.layers.indexOf(l), order = (index: number) => void edit([{ op: 'reorder_layer', id: l.id, index }], 'Change stacking'), row = l as unknown as Row
-  const windows = [{ v: '', label: 'Nothing' }, ...p.layers.filter(x => x.type !== 'cursor').map(x => ({ v: x.id, label: x.name || x.id }))], fields = own(l, p), main = MAIN[l.type], more = fields.filter(f => !main.includes(f.key))
+  // Forward and backward go past the next layer it actually overlaps. Anything else would change nothing you can see.
+  const i = p.layers.indexOf(l), up = p.layers.find((x, j) => j > i && meets(x, l)), down = p.layers.findLast((x, j) => j < i && meets(x, l)), pass = (x: Layer) => void edit([{ op: 'update_layer', id: l.id, patch: { track: x.track } }], 'Change stacking'), row = l as unknown as Row
+  const windows = [{ v: '', label: 'Nothing' }, ...p.layers.filter(x => x.type !== 'cursor').map(x => ({ v: x.id, label: x.name || x.id }))], apart = p.audio.some(c => c.link === l.id), fields = own(l, p).filter(f => !apart || (f.key !== 'volume' && f.key !== 'speed')), main = MAIN[l.type], more = fields.filter(f => !main.includes(f.key))
   // Times inside a layer are kept from its own start, but shown as the time on the timeline, like everything else.
   const shift = l.start - l.trim, clocked = <T extends { at: number }>(rows: T[]) => rows.map(x => ({ ...x, at: r2(x.at + shift) })) as unknown as Row[], stored = (rows: Row[]) => rows.map(x => ({ ...x, at: Math.max(0, Math.round((Number(x.at) - shift) * 1000) / 1000) })), here = () => r2(Math.max(shift, player.time))
   const show = (from: number, to: number) => { player.seek(Math.max(0, from)); player.play(); const off = player.on(() => { if (player.time >= to || !player.playing) { off(); player.pause() } }) }
   return <>
     <header><Text value={l.name || l.id} set={name => set({ name })} />
-      <button className="icon" aria-label="Bring forward" title="Bring forward" disabled={i === p.layers.length - 1} onClick={() => order(i + 1)}><ChevronUp /></button>
-      <button className="icon" aria-label="Send backward" title="Send backward" disabled={i === 0} onClick={() => order(i - 1)}><ChevronDown /></button>
+      <button className="icon" aria-label="Bring forward" title="Bring forward" disabled={!up} onClick={() => pass(up!)}><ChevronUp /></button>
+      <button className="icon" aria-label="Send backward" title="Send backward" disabled={!down} onClick={() => pass(down!)}><ChevronDown /></button>
       <button className="icon" aria-label={l.hidden ? 'Show' : 'Hide'} title={l.hidden ? 'Show' : 'Hide'} onClick={() => set({ hidden: !l.hidden })}>{l.hidden ? <EyeOff /> : <Eye />}</button>
       <button className="icon" aria-label="Duplicate" title="Duplicate" onClick={() => edit([{ op: 'duplicate_layer', id: l.id }], 'Duplicate')}><Copy /></button>
-      <button className="icon" aria-label="Delete" title="Delete" onClick={() => { select(null); void edit([{ op: 'remove_layer', id: l.id }], `Delete ${l.name || l.id}`) }}><Trash2 /></button></header>
+      <button className="icon" aria-label="Delete" title="Delete" onClick={() => { select(null); void edit(removals(p, [l.id]), `Delete ${l.name || l.id}`) }}><Trash2 /></button></header>
     <Fields list={fields.filter(f => main.includes(f.key))} row={row} set={set} />
+    {l.type === 'video' && p.assets.find(a => a.id === l.assetId)?.hasAudio && (p.audio.some(c => c.link === l.id) ? <button className="wide" onClick={() => edit([{ op: 'attach_audio', id: l.id }], 'Put sound back')}><Link2 />Put its sound back</button>
+      : <button className="wide" disabled={l.speed !== 1} title={l.speed !== 1 ? 'Set the speed to 1 first' : 'Trim or change the sound separately from the picture'} onClick={() => edit([{ op: 'detach_audio', id: l.id }], 'Separate sound')}><Volume2 />Separate its sound</button>)}
     {l.type === 'terminal' && <List title="Lines" add="Add a line" rows={l.lines} set={lines => set({ lines })} blank={() => ({ kind: 'output', text: 'Output', delay: 0.3 })} fields={[t('text', 'Text'), pick('kind', 'Kind', ['command', 'output', 'success', 'error', 'dim']), n('delay', 'Pause before', 0.1, 0)]} />}
     {l.type === 'chat' && <List title="Messages" add="Add a message" rows={l.messages} set={messages => set({ messages })} blank={() => ({ from: l.messages.at(-1)?.from === 'them' ? 'me' : 'them', text: 'New message', delay: 0.6, typing: 0.8 })} fields={[t('text', 'Message'), pick('from', 'From', [{ v: 'them', label: 'Them' }, { v: 'me', label: 'Me' }]), n('delay', 'Pause before', 0.1, 0), n('typing', 'Typing dots', 0.1, 0)]} />}
     {l.type === 'browser' && <List title="Page" add="Add to the page" rows={l.blocks} set={blocks => set({ blocks })} blank={() => ({ kind: 'text', text: 'A paragraph.', assetId: '', height: 0 })}
@@ -219,7 +223,7 @@ function Several({ p, ids }: { p: Project; ids: string[] }) {
   const from = Math.min(...at.map(a => a[0])), to = Math.max(...at.map(a => a[1])), layers = p.layers.some(l => ids.includes(l.id))
   return <aside className="inspector" aria-label="Settings"><header><h2>{ids.length} items selected</h2></header>
     {!!at.length && <p className="hint">From {from.toFixed(1)} to {to.toFixed(1)} seconds. Drag any of them to move them all together.</p>}
-    <div className="many">{layers && <button onClick={duplicatePicked}><Copy />Duplicate</button>}<button onClick={removePicked}><Trash2 />Delete</button><button onClick={() => select(null)}>Clear selection</button></div>
+    <div className="many">{layers && <button onClick={duplicatePicked}><Copy />Duplicate</button>}<button onClick={() => removePicked()}><Trash2 />Delete</button><button title="Shift+Delete" onClick={() => removePicked(true)}>Delete and close the gap</button><button onClick={() => select(null)}>Clear selection</button></div>
     <p className="hint">Shift-click a block to add it or take it out.</p></aside>
 }
 export function Inspector() {
@@ -232,7 +236,7 @@ export function Inspector() {
   return <aside className="inspector" aria-label="Settings" key={selected ?? 'project'}>
     {l ? <LayerPanel l={l} p={p} />
       : m ? <CameraPanel m={m} p={p} />
-      : a ? simple('Sound', a, [t('name', 'Name'), slide('volume', 'Volume', 0, 1.5, 0.05, 0, 4), n('start', 'Starts at', 0.1, 0), n('duration', 'Lasts', 0.1, 0.05), n('offset', 'Skip first (s)', 0.1, 0), n('fadeIn', 'Fade in', 0.1, 0), n('fadeOut', 'Fade out', 0.1, 0)], ['update_audio', 'remove_audio'])
+      : a ? simple('Sound', a, [t('name', 'Name'), slide('volume', 'Volume', 0, 1.5, 0.05, 0, 4), n('start', 'Starts at', 0.1, 0), n('duration', 'Lasts', 0.1, 0.05), n('offset', 'Skip first (s)', 0.1, 0), n('fadeIn', 'Fade in', 0.1, 0), n('fadeOut', 'Fade out', 0.1, 0)], ['update_audio', 'remove_audio'], a.link ? <><p className="hint">Moves together with its video. Drag either end to let the sound start earlier or last longer than the picture.</p><button className="wide" onClick={() => edit([{ op: 'update_audio', id: a.id, patch: { link: '' } }], 'Unlink sound')}><Unlink />Unlink from its video</button></> : undefined)
       : k ? simple('Section', k, [t('name', 'Name'), n('at', 'At', 0.1, 0)], ['update_marker', 'remove_marker'])
       : <ProjectPanel p={p} />}
   </aside>

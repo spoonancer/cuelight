@@ -21,6 +21,7 @@ import { connectApp, listApps, node } from './connect.ts'
 import { Work, type Task } from './work.ts'
 import { ChatGPT } from './chatgpt.ts'
 import { app, loadSettings, saveApp, saveSection, section, settingsSaved } from './settings.ts'
+import { SOUNDS } from './library.ts'
 import { Sound, type Item, type Placement } from './sound.ts'
 import { isMedia, Store, type Source } from './store.ts'
 import { countFrames, type Job } from './mux.ts'
@@ -116,12 +117,12 @@ async function startExport(o: Record<string, unknown>) {
   }
   if (!process.env.CUELIGHT_DESKTOP || process.env.CUELIGHT_PLAIN_EXPORT) onProcessor()
   else {
-    const f = film = new WindowExport(made, done => step(r, done, countFrames(made))), r: Running = running = { cancel: async () => f.cancel() }
+    const f = film = new WindowExport(made, done => { if (f.card && running === r && !exporting.encoder.includes(f.card)) exporting = { ...exporting, encoder: made.format === 'mp4' && made.encoder.id !== 'libx264' ? f.card : `${f.card} and ${exporting.encoder}` }; step(r, done, countFrames(made)) }), r: Running = running = { cancel: async () => f.cancel() }
     void askDesktop('film', f.id).then(ok => { if (ok !== true) f.fail() })
     void f.done.then(() => finish(r, { status: 'done', done: exporting.total }), e => {
       if (running !== r) return
       // The window may be missing something that drawing on the processor doesn't need.
-      if (e instanceof WindowFailed) { console.error(`Exporting on the processor instead: ${e.message}`); onProcessor() } else finish(r, { status: 'failed', error: e.message })
+      if (e instanceof WindowFailed) { console.error(`Exporting on the processor instead: ${e.message}`); exporting = { ...exporting, encoder: made.format === 'prores' ? 'ProRes' : made.encoder.label }; onProcessor() } else finish(r, { status: 'failed', error: e.message })
     }).finally(() => { if (film === f) film = null; void askDesktop('film-over', f.id) })
   }
   broadcast()
@@ -158,8 +159,9 @@ const amount = (v: unknown, lo: number, hi: number) => typeof v === 'number' && 
 function soundItem(v: Record<string, unknown>): Item {
   const text = (k: string, max: number) => typeof v[k] === 'string' && v[k] ? (v[k] as string).slice(0, max) : undefined
   return { kind: v.kind as Item['kind'], text: String(v.text ?? ''), seconds: typeof v.seconds === 'number' && v.seconds > 0 ? v.seconds : undefined, model: text('model', 100), voice: text('voice', 100), name: text('name', 80), loop: v.loop === true, instrumental: v.instrumental !== false,
-    at: (Array.isArray(v.at) ? v.at.slice(0, 200) : []).map((a): Placement => ({ start: amount(a?.start, 0, 7200) ?? 0, volume: amount(a?.volume, 0, 4), fadeIn: amount(a?.fadeIn, 0, 60), fadeOut: amount(a?.fadeOut, 0, 60), duration: amount(a?.duration, 0.05, 7200) })) }
+    at: places(v.at) }
 }
+const places = (at: unknown) => (Array.isArray(at) ? at.slice(0, 200) : []).map((a): Placement => ({ start: amount(a?.start, 0, 7200) ?? 0, volume: amount(a?.volume, 0, 4), fadeIn: amount(a?.fadeIn, 0, 60), fadeOut: amount(a?.fadeOut, 0, 60), duration: amount(a?.duration, 0.05, 7200) }))
 /** The person's own starting point for a new project. */
 function fresh() { const [width, height] = app.size.split('x').map(Number); return { width, height, quality: app.quality, fps: app.fps, duration: app.length, desktop: { style: app.style, bar: false, clock: '9:41', app: 'Finder' } } }
 /** Opening another project now would lose a sound that has already been paid for. */
@@ -174,7 +176,7 @@ async function exportsReady() { try { await mkdir(EXPORTS, { recursive: true }) 
 /** Asks the desktop app for something only it can do: the system's folder window, or the Trash. */
 const questions = new Map<number, (v: unknown) => void>()
 let asked = 0
-type Wish = 'folder' | 'trash' | 'open' | 'attention' | 'sources' | 'screen-settings' | 'record' | 'recorded' | 'update' | 'theme' | 'film' | 'film-over'
+type Wish = 'folder' | 'trash' | 'open' | 'attention' | 'sources' | 'screen-settings' | 'record' | 'recorded' | 'update' | 'theme' | 'film' | 'film-over' | 'menu'
 function askDesktop(what: Wish, target: string) {
   if (!process.env.CUELIGHT_DESKTOP || !process.send) return Promise.resolve(undefined)
   return new Promise<unknown>(ok => { questions.set(++asked, ok); process.send!({ ask: asked, what, path: target }) })
@@ -258,6 +260,8 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? '/', 'http://x'), at = `${req.method} ${url.pathname}`
   if (req.method === 'GET' || req.method === 'HEAD') {
     if (url.pathname.startsWith('/media/')) return sendFile(req, res, path.join(store.dir(), 'assets'), decodeURIComponent(url.pathname.slice(7)), 'max-age=31536000')
+    if (url.pathname.startsWith('/library/')) { const f = sound.savedFile(decodeURIComponent(url.pathname.slice(9))); return f ? sendFile(req, res, SOUNDS, f, 'max-age=31536000') : send(res, 404, { error: 'Not found' }) }
+    if (url.pathname.startsWith('/sound/')) { const f = await store.soundOf(decodeURIComponent(url.pathname.slice(7))); return f ? sendFile(req, res, path.dirname(f), path.basename(f), 'max-age=31536000') : send(res, 404, { error: 'Not found' }) }
     if (url.pathname.startsWith('/exports/')) return sendFile(req, res, EXPORTS, decodeURIComponent(url.pathname.slice(9)))
     if (url.pathname.startsWith('/font/')) { const f = FONT_FILES[decodeURIComponent(url.pathname.slice(6))]; return f ? sendFile(req, res, FONTS, f, 'max-age=31536000') : send(res, 404, {}) }
     if (url.pathname.startsWith('/film/')) {
@@ -331,9 +335,20 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       if (!items.length) throw new EditError('There is nothing to generate.')
       return send(res, 200, await sound.generate(items, String(b.label || 'Add sound').slice(0, 120), source(b.source)))
     }
+    case 'POST /api/sound/place': {
+      const items = (Array.isArray(b.items) ? b.items.slice(0, 50) : []).map((i: Record<string, unknown>) => ({ id: String(i?.id ?? ''), at: places(i?.at) }))
+      if (!items.length) throw new EditError('Choose a sound first.')
+      return send(res, 200, await sound.place(items, String(b.label || 'Add sound').slice(0, 120), source(b.source)))
+    }
+    case 'POST /api/sound/save': return send(res, 200, await sound.save(b.assetId))
+    case 'POST /api/sound/unsave': await sound.unsave(b.id); return send(res, 200, {})
     case 'POST /api/assistant/usage': await helper().readUsage(5000); return send(res, 200, {})
     case 'POST /api/assistant/set-up': void assistant.setUp(); return send(res, 200, {})
-    case 'POST /api/update': await askDesktop('update', b.do === 'install' ? 'install' : 'check'); return send(res, 200, {})
+    case 'POST /api/menu': await askDesktop('menu', 'app'); return send(res, 200, {})
+    case 'POST /api/update':
+      // Betas are turned off first, or the next check would bring one straight back.
+      if (b.do === 'back') await change({ betas: false }, false)
+      await askDesktop('update', b.do === 'install' || b.do === 'back' ? b.do : channel()); return send(res, 200, {})
     case 'POST /api/assistant/check': await helper().check(); return send(res, 200, {})
     case 'POST /api/assistant/sign-in': await helper().signIn(); return send(res, 200, {})
     case 'POST /api/chatgpt/check': await gpt.check(); return send(res, 200, {})
@@ -394,13 +409,16 @@ function scene(b: Record<string, unknown>): Context {
   return { project: p.settings.name, playhead: Number(b.playhead) || 0, selected: Array.isArray(b.selected) ? b.selected.slice(0, 100).join(', ').slice(0, 3000) : l ? `${l.id} (${l.type})` : String(b.selected ?? '').slice(0, 80) || 'nothing',
     sound: q.account !== 'ready' ? 'not connected' : q.prefs.autoEffects ? 'add effects by default' : 'only when asked', images: !app.aiImages ? 'turned off' : gpt.connected ? 'available' : 'not connected' }
 }
-async function change(patch: { provider?: unknown; [k: string]: unknown }) {
+/** Which updates to look for. Until the person chooses, the desktop app decides from its own version. */
+const channel = () => app.betas === null ? 'check' : app.betas ? 'betas' : 'finished'
+async function change(patch: { provider?: unknown; [k: string]: unknown }, check = true) {
   if (patch.provider && patch.provider !== app.provider && working()) {
     if (patch.stop !== true) throw new EditError('The assistant is still working. Stop it before switching.')
     halt()
   }
-  const theme = app.theme, saved = saveApp(patch), s = JSON.stringify({ settings: app })
+  const theme = app.theme, betas = app.betas, saved = saveApp(patch), s = JSON.stringify({ settings: app })
   if (app.theme !== theme) void askDesktop('theme', app.theme)
+  if (app.betas !== betas && check) void askDesktop('update', channel())
   useModels()
   for (const c of sockets.clients) if (c.readyState === 1) c.send(s)
   tell(); await saved
@@ -457,11 +475,11 @@ store.onChange = () => {
   broadcast()
 }
 
-await loadSettings(); await loadFolders(); sound.loadPrefs(); useModels()
+await loadSettings(); await loadFolders(); sound.loadPrefs(); await sound.loadLibrary(); useModels()
 await store.openLatest()
 let update: Update | null = null
 // Looks shortly after opening, then a few times a day.
-const look = () => { if (app.updates) void askDesktop('update', 'check') }
+const look = () => { if (app.updates) void askDesktop('update', channel()) }
 if (process.env.CUELIGHT_DESKTOP) { setTimeout(look, 8000).unref(); setInterval(look, 4 * 3600e3).unref() }
 process.on('message', (m: { update?: Update; key?: string; keySaved?: boolean; answer?: number; value?: unknown }) => {
   // Its first word means it is listening.

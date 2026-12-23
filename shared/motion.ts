@@ -1,3 +1,4 @@
+import { trackOf } from './tracks.ts'
 import type { CameraMove, Ease, Layer, LayerOf, Project } from './schema.ts'
 
 export const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v))
@@ -101,7 +102,7 @@ export function actionsOf(p: Project): Actions {
   if (known) return known
   const a: Actions = { drags: new Map(), closes: new Map(), legs: new Map() }
   cache.set(p, a)
-  const jobs = p.layers.filter((l): l is LayerOf<'cursor'> => l.type === 'cursor' && !l.hidden)
+  const jobs = p.layers.filter((l): l is LayerOf<'cursor'> => l.type === 'cursor' && !l.hidden && !trackOf(p, l)?.hidden)
     .flatMap(l => l.moves.map(m => ({ l, m, at: l.start - l.trim + m.at }))).sort((x, y) => x.at - y.at)
   for (const { l, m, at } of jobs) {
     const legs = a.legs.get(l.id) ?? []
@@ -141,7 +142,7 @@ export function endOf(p: Project, l: Layer): number {
   const closed = actionsOf(p).closes.get(l.id)
   return Math.min(l.start + l.duration, closed === undefined ? Infinity : closed + (l.exit.preset === 'none' ? 0.18 : l.exit.duration))
 }
-export const isLive = (p: Project, l: Layer, t: number) => !l.hidden && t >= l.start && t < endOf(p, l)
+export const isLive = (p: Project, l: Layer, t: number) => !l.hidden && !trackOf(p, l)?.hidden && t >= l.start && t < endOf(p, l)
 
 export function poseAt(p: Project, l: Layer, t: number): Pose {
   const rel = t - l.start, time = rel + l.trim

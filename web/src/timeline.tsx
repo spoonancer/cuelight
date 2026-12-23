@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react'
-import { AppWindow, AudioLines, Bell, Code, Flag, Globe, Image, Layers, LoaderCircle, Magnet, MessageCircle, Mic, MousePointer2, Music, Rows3, Scissors, Shapes, Square, Terminal, Type, Video, ZoomIn, ZoomOut } from 'lucide-react'
+import { AppWindow, AudioLines, Bell, Code, Eye, EyeOff, Flag, Globe, Image, Layers, Link2, LoaderCircle, Lock, LockOpen, Magnet, MessageCircle, Mic, MousePointer2, Music, Scissors, Shapes, Square, Terminal, Type, Video, Volume2, VolumeX, ZoomIn, ZoomOut } from 'lucide-react'
 import { applyEdits, type Edit } from '../../shared/edits.ts'
-import type { AudioClip, Layer } from '../../shared/schema.ts'
+import type { AudioClip, Layer, Track } from '../../shared/schema.ts'
 import { actionsOf, endOf } from '../../shared/motion.ts'
-import { stack } from '../../shared/lanes.ts'
+import { trackOf } from '../../shared/tracks.ts'
 import { edit, current, importFiles, keyName, notify, placeAsset, preview, select, selectAll, setApp, togglePick, useApp, useView } from './client.ts'
 import { player, startVoice, stopVoice } from './player.ts'
 import { openSound, useSound } from './sound.tsx'
@@ -21,13 +21,13 @@ export function split() {
   else notify('Select something on the timeline first, then split it at the playhead.')
 }
 
-type Row = { key: string; name: string; Icon: typeof Type; id?: string; height: number }
+type Row = { key: string; name: string; Icon: typeof Type; id?: string; height: number; track?: Track }
 
 export function Timeline() {
   const view = useView()!, app = useApp(), { project: p, selected, picks } = view, length = p.settings.duration
   const scroller = useRef<HTMLDivElement>(null), head = useRef<HTMLDivElement>(null), box = useRef<HTMLElement>(null)
   // 0 means the whole video fits, and keeps fitting as the window or the video changes.
-  const [scale, setScale] = useState(0), [wide, setWide] = useState(900), [recording, setRecording] = useState(false), [dragging, setDragging] = useState(false), [lassoBox, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null), lassoing = useRef(false)
+  const [scale, setScale] = useState(0), [wide, setWide] = useState(900), [recording, setRecording] = useState(false), [dragging, setDragging] = useState(false), [lassoBox, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null), lassoing = useRef(false), [aim, setAim] = useState<{ id: string; row: number } | null>(null)
   const fit = Math.max(0.5, (wide - NAME - 24) / length), still = useRef(0)
   // The scale holds still during a drag, even as the video gets longer.
   if (!dragging) still.current = scale || fit
@@ -58,17 +58,18 @@ export function Timeline() {
     s.addEventListener('wheel', wheel, { passive: false }); return () => s.removeEventListener('wheel', wheel)
   }, [])
 
-  // While something is dragged every clip keeps its row, so nothing jumps about under the pointer.
-  const fresh = useMemo(() => ({ layers: app.rows === 'full' ? new Map(p.layers.map((l, i) => [l.id, i])) : stack(p.layers, true), audio: stack([...p.audio].sort((a, b) => a.start - b.start), false) }), [p.layers, p.audio, app.rows])
+  // While something is dragged every other clip keeps its row, so nothing jumps about under the pointer.
+  const fresh = useMemo(() => ({ tracks: p.tracks, on: new Map([...p.layers, ...p.audio].map(x => [x.id, x.track])) }), [p.tracks, p.layers, p.audio])
   const held = useRef(fresh); if (!dragging) held.current = fresh
-  const lanes = held.current, levels = Math.max(-1, ...lanes.layers.values()) + 1, tracks = Math.max(-1, ...lanes.audio.values()) + 1
+  const lanes = held.current, pictures = lanes.tracks.filter(t => t.kind === 'video').reverse(), sounds = lanes.tracks.filter(t => t.kind === 'audio')
   const rows: Row[] = [{ key: 'camera', name: 'Camera', Icon: AppWindow, height: ROW },
-    ...Array.from({ length: levels }, (_, i): Row => {
-      const level = levels - 1 - i, on = p.layers.filter(l => lanes.layers.get(l.id) === level), type = on[0]?.type, same = on.every(l => l.type === type)
-      return { key: `l${level}`, height: ROW, id: on.length === 1 ? on[0].id : undefined, name: on.length === 1 ? label(on[0]) : same && type ? KINDS[type] : 'Mixed', Icon: same && type ? ICONS[type] : Layers }
-    }), ...Array.from({ length: tracks }, (_, i): Row => ({ key: `a${i}`, name: tracks > 1 ? `Sound ${i + 1}` : 'Sound', Icon: Music, height: SOUND }))]
-  const top = (i: number) => rows.slice(0, i).reduce((n, x) => n + x.height, 0)
-  const layerTop = (id: string) => top(1 + levels - 1 - (lanes.layers.get(id) ?? 0)), soundTop = (id: string) => top(1 + levels + (lanes.audio.get(id) ?? 0))
+    ...pictures.map((track): Row => {
+      const on = p.layers.filter(l => lanes.on.get(l.id) === track.id), type = on[0]?.type, same = on.every(l => l.type === type)
+      return { key: track.id, track, height: ROW, id: on.length === 1 ? on[0].id : undefined, name: track.name || (on.length === 1 ? label(on[0]) : !on.length ? 'Empty' : same && type ? KINDS[type] : 'Mixed'), Icon: same && type ? ICONS[type] : Layers }
+    }), ...sounds.map((track, i): Row => ({ key: track.id, track, name: track.name || (sounds.length > 1 ? `Sound ${i + 1}` : 'Sound'), Icon: Music, height: SOUND }))]
+  const top = (i: number) => rows.slice(0, i).reduce((n, x) => n + x.height, 0), rowOf = new Map(rows.map((x, i) => [x.track?.id, i]))
+  const place = (id: string) => top(aim?.id === id ? aim.row : rowOf.get(lanes.on.get(id)) ?? 1), layerTop = place, soundTop = place
+  const flip = (t: Track, k: 'hidden' | 'muted' | 'locked', label: string) => { if (k !== 'muted' && !t[k]) selectAll(picks.filter(id => [...p.layers, ...p.audio].find(x => x.id === id)?.track !== t.id)); void edit([{ op: 'update_track', id: t.id, patch: { [k]: !t[k] } }], label) }
   const legs = useMemo(() => actionsOf(p).legs, [p])
   const sections = [...p.markers].sort((a, b) => a.at - b.at)
 
@@ -87,33 +88,54 @@ export function Timeline() {
     const q = applyEdits(p, edits), end = Math.max(0, ...[...q.layers, ...q.audio].filter(x => ids.includes(x.id)).map(x => x.start + x.duration), ...q.camera.filter(x => ids.includes(x.id)).map(x => x.at + x.duration))
     return end > length + 0.001 ? [...edits, { op: 'set_project', patch: { duration: Math.ceil(end * 100 - 1e-6) / 100 } }] : edits
   }
+  /** How far left some clips can go before one of them, or sound linked to them, reaches the start. */
+  const room = (ids: string[]) => Math.min(...[...p.layers, ...p.audio].filter(x => ids.includes(x.id) || ('link' in x && x.link && ids.includes(x.link)) || p.audio.some(c => c.link === x.id && ids.includes(c.id))).map(x => x.start))
   /** Moves every selected block by the same amount, stopping when the first reaches the start. */
   const together = (dt: number): Edit[] => {
     const l = p.layers.filter(x => picks.includes(x.id)), a = p.audio.filter(x => picks.includes(x.id)), c = p.camera.filter(x => picks.includes(x.id)), k = p.markers.filter(x => picks.includes(x.id))
-    const d = Math.max(dt, -Math.min(...l.map(x => x.start), ...a.map(x => x.start), ...c.map(x => x.at), ...k.map(x => x.at)))
+    const d = Math.max(dt, -Math.min(room(picks), ...c.map(x => x.at), ...k.map(x => x.at)))
     return [...l.map((x): Edit => ({ op: 'update_layer', id: x.id, patch: { start: r(x.start + d) } })), ...a.map((x): Edit => ({ op: 'update_audio', id: x.id, patch: { start: r(x.start + d) } })), ...c.map((x): Edit => ({ op: 'update_camera', id: x.id, patch: { at: r(x.at + d) } })), ...k.map((x): Edit => ({ op: 'update_marker', id: x.id, patch: { at: r(x.at + d) } }))]
   }
   /** Shift adds or removes. A block that is already part of a selection moves the whole selection. */
   function grab(e: PointerEvent, id: string, edges: number[], change: (dt: number) => Edit[], label: string) {
     if (e.button) return
+    const c = [...p.layers, ...p.audio].find(x => x.id === id)
+    if (c && trackOf(p, c)?.locked) return
     if (e.shiftKey) { e.stopPropagation(); return togglePick(id) }
-    if (picks.length < 2 || !picks.includes(id)) return drag(e, id, edges, change, label)
+    if (picks.length < 2 || !picks.includes(id)) return drag(e, id, edges, change, label, [id], c && ('type' in c ? 'video' : 'audio'))
     const all = [...p.layers, ...p.audio].filter(x => picks.includes(x.id)).flatMap(x => [x.start, x.start + x.duration]).concat(p.camera.filter(x => picks.includes(x.id)).map(x => x.at))
     drag(e, id, all, together, `Move ${picks.length} items`, picks)
   }
-  function drag(e: PointerEvent, id: string, edges: number[], change: (dt: number) => Edit[], label: string, group: string[] = [id]) {
+  function drag(e: PointerEvent, id: string, edges: number[], change: (dt: number) => Edit[], label: string, group: string[] = [id], kind?: Track['kind']) {
     if (e.button) return
     e.stopPropagation(); if (group.length < 2) select(id)
     const s = scroller.current!, x0 = e.clientX + s.scrollLeft, el = e.currentTarget as HTMLElement, points = snaps(group), began = e.clientX
+    /** Dragging up or down puts a clip on another track, or on a new one past the last. */
+    const made = `t-${Math.random().toString(36).slice(2, 7)}`, body = el.closest('.body')!, own = kind && rows.findIndex(x => x.track && x.track.id === [...p.layers, ...p.audio].find(x => x.id === id)?.track)
+    const across = (m: globalThis.PointerEvent): Edit[] => {
+      if (!kind || own === undefined || own < 0) return []
+      const y = m.clientY - body.getBoundingClientRect().top - 2, mine = rows.flatMap((x, i) => x.track?.kind === kind ? [i] : []), first = mine[0], end = mine.at(-1)!
+      const over = rows.findIndex((x, i) => y < top(i) + x.height), row = over < 0 ? rows.length : over, target = rows[row]?.track, op = kind === 'video' ? 'update_layer' : 'update_audio'
+      if (kind === 'video' ? row < first && mine.length : row > end) {
+        setAim({ id, row: kind === 'video' ? first - 1 : end + 1 })
+        return [{ op: 'add_track', track: { id: made, kind, auto: true } }, { op, id, patch: { track: made } }]
+      }
+      if (row === own || !target || target.kind !== kind || target.locked || target.hidden) { setAim(null); return [] }
+      setAim({ id, row }); return [{ op, id, patch: { track: target.id } }]
+    }
     let edits: Edit[] | null = null, last: globalThis.PointerEvent | null = null, raf = 0
     el.setPointerCapture(e.pointerId); setDragging(true)
     const move = (m: globalThis.PointerEvent) => {
+      // The whole window is listened to, so anything that isn't this press is left out.
+      if (m.pointerId !== e.pointerId || !m.buttons) return
       last = m
-      if (!edits && Math.abs(m.clientX - began) < 3) return
+      // Changing track moves the block within the page, which makes the browser let go of it.
+      if (el.isConnected && !el.hasPointerCapture(e.pointerId)) try { el.setPointerCapture(e.pointerId) } catch { /* already released */ }
+      if (!edits && Math.hypot(m.clientX - began, kind ? m.clientY - e.clientY : 0) < 4) return
       let dt = (m.clientX + s.scrollLeft - x0) / px, best = 7 / px
       const free = dt
       if (app.snap && !m.altKey) for (const edge of edges) for (const s of points) { const off = s - edge - free; if (Math.abs(off) < best) { best = Math.abs(off); dt = free + off } }
-      try { edits = grow(change(dt), group); preview(edits) } catch { /* out of range */ }
+      try { edits = grow([...change(dt), ...across(m)], group); preview(edits) } catch { /* out of range */ }
     }
     // Holding a clip at either side keeps the timeline moving.
     const glide = () => {
@@ -125,18 +147,19 @@ export function Timeline() {
     }
     raf = requestAnimationFrame(glide)
     const end = (m: globalThis.PointerEvent) => {
+      if (m.pointerId !== e.pointerId) return
       cancelAnimationFrame(raf)
-      el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', end); el.removeEventListener('pointercancel', end)
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end)
       if (edits && m.type === 'pointerup') void edit(edits, label); else if (edits) preview(null); else if (group.length > 1) select(id)
-      setDragging(false)
+      setDragging(false); setAim(null)
     }
-    el.addEventListener('pointermove', move); el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end)
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end)
   }
   /** Dragging over empty space draws a box around blocks; a plain click moves the playhead. */
   function lasso(e: PointerEvent) {
     if (e.button) return
     const el = e.currentTarget as HTMLElement, s = scroller.current!, at = (m: { clientX: number; clientY: number }) => { const b = el.getBoundingClientRect(); return { x: m.clientX - b.left, y: m.clientY - b.top } }
-    const from = at(e), had = e.shiftKey ? picks : [], blocks = [...el.querySelectorAll<HTMLElement>('.clip')].map(c => ({ id: c.dataset.id!, l: c.offsetLeft, t: c.offsetTop, r: c.offsetLeft + c.offsetWidth, b: c.offsetTop + c.offsetHeight }))
+    const from = at(e), had = e.shiftKey ? picks : [], blocks = [...el.querySelectorAll<HTMLElement>('.clip:not(.fixed)')].map(c => ({ id: c.dataset.id!, l: c.offsetLeft, t: c.offsetTop, r: c.offsetLeft + c.offsetWidth, b: c.offsetTop + c.offsetHeight }))
     let last: globalThis.PointerEvent | null = null, on = false, raf = 0
     el.setPointerCapture(e.pointerId)
     const move = (m: globalThis.PointerEvent) => {
@@ -187,12 +210,12 @@ export function Timeline() {
   const sel = p.layers.some(l => l.id === selected) ? `l:${selected}` : p.audio.some(a => a.id === selected) ? `a:${selected}` : ''
   useEffect(() => { document.body.dataset.selected = sel }, [sel])
 
-  const clip = (o: { id: string; kind: string; name: string; at: number; long: number; y: number; h?: number; Icon?: typeof Type; words?: string; off?: boolean; move: (dt: number) => Edit[]; left?: (dt: number) => Edit[]; right: (dt: number) => Edit[]; children?: ReactNode }) => {
+  const clip = (o: { id: string; kind: string; name: string; at: number; long: number; y: number; h?: number; Icon?: typeof Type; words?: string; off?: boolean; fixed?: boolean; linked?: boolean; move: (dt: number) => Edit[]; left?: (dt: number) => Edit[]; right: (dt: number) => Edit[]; children?: ReactNode }) => {
     const w = Math.max(10, o.long * px - 1), end = o.at + o.long, on = picks.includes(o.id)
-    return <button key={o.id} data-id={o.id} className={`clip ${o.kind} ${on ? 'on' : ''} ${o.off ? 'off' : ''}`} style={{ left: o.at * px, width: w, top: o.y + 3, height: (o.h ?? ROW) - 6 }} title={`${o.name}\n${clock(o.at)} to ${clock(end)}`} aria-label={o.name}
+    return <button key={o.id} data-id={o.id} className={`clip ${o.kind} ${on ? 'on' : ''} ${o.off ? 'off' : ''} ${o.fixed ? 'fixed' : ''}`} style={{ left: o.at * px, width: w, top: o.y + 3, height: (o.h ?? ROW) - 6 }} title={`${o.name}\n${clock(o.at)} to ${clock(end)}`} aria-label={o.name}
       aria-pressed={on} onPointerDown={e => grab(e, o.id, [o.at, end], o.move, `Move ${o.name}`)}>
-      {o.children}{o.Icon && w > 34 && <o.Icon />}{w > (o.Icon ? 60 : 34) && <span>{o.words ?? o.name}</span>}
-      {w > 26 && <>{o.left && <i className="edge left" onPointerDown={e => drag(e, o.id, [o.at], o.left!, `Trim ${o.name}`)} />}<i className="edge right" onPointerDown={e => drag(e, o.id, [end], o.right, `Trim ${o.name}`)} /></>}
+      {o.children}{o.Icon && w > 34 && <o.Icon />}{o.linked && w > 34 && <Link2 />}{w > (o.Icon || o.linked ? 60 : 34) && <span>{o.words ?? o.name}</span>}
+      {w > 26 && !o.fixed && <>{o.left && <i className="edge left" onPointerDown={e => drag(e, o.id, [o.at], o.left!, `Trim ${o.name}`)} />}<i className="edge right" onPointerDown={e => drag(e, o.id, [end], o.right, `Trim ${o.name}`)} /></>}
     </button>
   }
 
@@ -205,7 +228,6 @@ export function Timeline() {
       <button onClick={() => openSound('effect')} title="Generate a sound effect, music or a voiceover" aria-label="Generate sound"><AudioLines /><span>Generate sound</span></button>
       <div className="making" role="status">{!!making?.length && <><LoaderCircle className="spin" />{making.length === 1 ? `Generating ${making[0].label}` : `Generating ${making.length} sounds`}</>}</div>
       <button className="icon" aria-label="Snap" aria-pressed={app.snap} title={app.snap ? 'Snapping is on' : 'Snapping is off'} onClick={() => setApp({ snap: !app.snap })}><Magnet /></button>
-      <button className="icon" aria-label="One row for each item" aria-pressed={app.rows === 'full'} title={app.rows === 'full' ? 'Share rows to save space' : 'Show one row for each item'} onClick={() => setApp({ rows: app.rows === 'full' ? 'compact' : 'full' })}><Rows3 /></button>
       <div className="zoom"><button className="icon" aria-label="Zoom out" title="Zoom out" disabled={!scale} onClick={() => zoomTo(px / 1.5)}><ZoomOut /></button>
         <input type="range" aria-label="Zoom" min={0} max={1} step={0.001} value={most > fit ? Math.log(px / fit) / Math.log(most / fit) : 0} onChange={e => zoomTo(fit * Math.pow(most / fit, +e.target.value))} />
         <button className="icon" aria-label="Zoom in" title="Zoom in" disabled={px >= most} onClick={() => zoomTo(px * 1.5)}><ZoomIn /></button>
@@ -222,17 +244,19 @@ export function Timeline() {
               onPointerDown={e => { player.seek(m.at); drag(e, m.id, [m.at], dt => [{ op: 'update_marker', id: m.id, patch: { at: r(Math.min(length, Math.max(0, m.at + dt))) } }], 'Move section') }}>{w > 26 && <span>{m.name}</span>}</button> })}</div>}
         </div>
         <div className="body">
-          {rows.map(x => { const Tag = x.id ? 'button' : 'div'; return <div className={`row ${x.id && x.id === selected ? 'on' : ''}`} key={x.key} style={{ height: x.height }}><Tag className="name" style={{ width: NAME }} title={x.name} onClick={x.id ? e => e.shiftKey ? togglePick(x.id!) : select(x.id!) : undefined}><x.Icon /><span>{x.name}</span></Tag><div className="lane" style={{ width: length * px }} /></div> })}
+          {rows.map(x => { const Tag = x.id ? 'button' : 'div'; const k = x.track, sound = k?.kind === 'audio', off = k && (sound ? k.muted : k.hidden), Off = sound ? off ? VolumeX : Volume2 : off ? EyeOff : Eye, act = sound ? off ? 'Unmute' : 'Mute' : off ? 'Show' : 'Hide'
+            return <div className={`row ${x.id && x.id === selected ? 'on' : ''}`} key={x.key} style={{ height: x.height }}><div className="head" style={{ width: NAME }}><Tag className="name" title={x.name} onClick={x.id && !k?.locked ? e => e.shiftKey ? togglePick(x.id!) : select(x.id!) : undefined}><x.Icon /><span>{x.name}</span></Tag>
+              {k && <><button className={`icon ${off ? 'set' : ''}`} aria-label={`${act} ${x.name}`} title={`${act} this track`} onClick={() => flip(k, sound ? 'muted' : 'hidden', `${act} track`)}><Off /></button><button className={`icon ${k.locked ? 'set' : ''}`} aria-label={`${k.locked ? 'Unlock' : 'Lock'} ${x.name}`} title={k.locked ? 'Unlock this track' : 'Lock this track, so nothing on it can change'} onClick={() => flip(k, 'locked', k.locked ? 'Unlock track' : 'Lock track')}>{k.locked ? <Lock /> : <LockOpen />}</button></>}</div><div className="lane" style={{ width: length * px }} /></div> })}
           <div className="clips" style={{ left: NAME, width: length * px }} onPointerDown={e => { if (e.target === e.currentTarget) lasso(e) }}
             onDragOver={e => { if (e.dataTransfer.types.includes('application/x-cuelight-file')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } }}
             onDrop={e => { const a = p.assets.find(a => a.id === e.dataTransfer.getData('application/x-cuelight-file')); if (a) { e.preventDefault(); e.stopPropagation(); void placeAsset(a, Math.max(0, Math.min(length, (e.clientX - e.currentTarget.getBoundingClientRect().left) / px))) } }}>
             {p.camera.map(m => clip({ id: m.id, kind: 'camera', name: `Camera ${m.zoom.toFixed(1)}×`, words: `${m.zoom.toFixed(1)}×`, at: m.at, long: m.duration, y: 0, move: dt => [{ op: 'update_camera', id: m.id, patch: { at: r(Math.max(0, m.at + dt)) } }], right: dt => [{ op: 'update_camera', id: m.id, patch: { duration: r(Math.max(0.05, m.duration + dt)) } }] }))}
-            {p.layers.map(l => { const end = l.start + l.duration, closes = endOf(p, l); return clip({ id: l.id, kind: l.type, name: label(l), Icon: ICONS[l.type], off: l.hidden, at: l.start, long: l.duration, y: layerTop(l.id),
-              move: dt => [{ op: 'update_layer', id: l.id, patch: { start: r(Math.max(0, l.start + dt)) } }],
+            {p.layers.map(l => { const end = l.start + l.duration, closes = endOf(p, l); return clip({ id: l.id, kind: l.type, name: label(l), Icon: ICONS[l.type], off: l.hidden || trackOf(p, l)?.hidden, fixed: trackOf(p, l)?.locked, at: l.start, long: l.duration, y: layerTop(l.id),
+              move: dt => [{ op: 'update_layer', id: l.id, patch: { start: r(l.start + Math.max(dt, -room([l.id]))) } }],
               left: raw => { const dt = Math.min(l.duration - 0.05, Math.max(-l.start, raw, l.type === 'video' ? -l.trim : -Infinity)); return [{ op: 'update_layer', id: l.id, patch: { start: r(l.start + dt), duration: r(l.duration - dt), trim: r(Math.max(0, l.trim + dt)) } }] },
               right: dt => [{ op: 'update_layer', id: l.id, patch: { duration: r(Math.max(0.05, l.duration + dt)) } }],
               children: <>{l.type === 'cursor' && (legs.get(l.id) ?? []).map((g, i) => <b key={i} className={g.click ? 'press' : ''} style={{ left: (g.at - l.start) * px, width: Math.max(3, g.duration * px) }} />)}{closes < end && <em style={{ left: (closes - l.start) * px }} />}</> }) })}
-            {p.audio.map(c => { const a = p.assets.find(a => a.id === c.assetId); return clip({ id: c.id, kind: 'sound', name: c.name || 'Sound', at: c.start, long: c.duration, y: soundTop(c.id), h: SOUND, move: dt => [{ op: 'update_audio', id: c.id, patch: { start: r(Math.max(0, c.start + dt)) } }],
+            {p.audio.map(c => { const a = p.assets.find(a => a.id === c.assetId); return clip({ id: c.id, kind: 'sound', name: c.name || 'Sound', linked: !!c.link, off: trackOf(p, c)?.muted, fixed: trackOf(p, c)?.locked, at: c.start, long: c.duration, y: soundTop(c.id), h: SOUND, move: dt => [{ op: 'update_audio', id: c.id, patch: { start: r(c.start + Math.max(dt, -room([c.id]))) } }],
               left: raw => { const dt = Math.min(c.duration - 0.05, Math.max(-c.start, -c.offset, raw)); return [{ op: 'update_audio', id: c.id, patch: { start: r(c.start + dt), offset: r(c.offset + dt), duration: r(c.duration - dt) } }] },
               right: dt => [{ op: 'update_audio', id: c.id, patch: { duration: r(Math.min((a?.duration ?? 1e9) - c.offset, Math.max(0.05, c.duration + dt))) } }],
               children: <Wave clip={c} width={c.duration * px} /> }) })}

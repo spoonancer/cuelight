@@ -86,11 +86,22 @@ export const togglePick = (id: string) => selectAll(local.picks.includes(id) ? l
 /** The edits that delete whatever these ids are. */
 export function removals(p: Project, ids: string[]): Edit[] {
   const has = (list: { id: string }[], id: string) => list.some(x => x.id === id)
-  return ids.flatMap((id): Edit[] => has(p.layers, id) ? [{ op: 'remove_layer', id }] : has(p.audio, id) ? [{ op: 'remove_audio', id }] : has(p.camera, id) ? [{ op: 'remove_camera', id }] : has(p.markers, id) ? [{ op: 'remove_marker', id }] : [])
+  // Sound separated from a video goes with it.
+  const all = [...new Set([...ids, ...p.audio.filter(c => c.link && ids.includes(c.link)).map(c => c.id)])]
+  return all.flatMap((id): Edit[] => has(p.layers, id) ? [{ op: 'remove_layer', id }] : has(p.audio, id) ? [{ op: 'remove_audio', id }] : has(p.camera, id) ? [{ op: 'remove_camera', id }] : has(p.markers, id) ? [{ op: 'remove_marker', id }] : [])
 }
-export function removePicked() {
+/** Moves everything after the deleted clips earlier, by the time they took up. */
+function closeGaps(p: Project, ids: string[]): Edit[] {
+  const at = [...p.layers, ...p.audio].filter(x => ids.includes(x.id)).map(x => [x.start, x.start + x.duration]).sort((a, b) => a[0] - b[0]), gaps: number[][] = []
+  for (const [a, b] of at) { const last = gaps.at(-1); if (last && a <= last[1] + 0.001) last[1] = Math.max(last[1], b); else gaps.push([a, b]) }
+  if (gaps.reduce((n, [a, b]) => n + b - a, 0) > p.settings.duration - 0.1) return []
+  return gaps.reverse().map(([a, b]) => ({ op: 'shift_time', from: Math.max(0, Math.round((b - 0.0005) * 1e4) / 1e4), by: -Math.round((b - a) * 1e4) / 1e4 }))
+}
+export function removePicked(close = false) {
   const v = view, edits = v ? removals(v.project, v.picks) : []
-  if (edits.length) { select(null); void edit(edits, edits.length === 1 ? 'Delete' : `Delete ${edits.length} items`) }
+  if (!v || !edits.length) return
+  const gone = edits.length === 1 ? 'Delete' : `Delete ${edits.length} items`
+  select(null); void edit(close ? [...edits, ...closeGaps(v.project, v.picks)] : edits, close ? `${gone} and close the gap` : gone)
 }
 export function duplicatePicked() {
   const v = view!, ids = v.picks.filter(id => v.project.layers.some(l => l.id === id))

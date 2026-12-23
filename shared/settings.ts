@@ -8,7 +8,7 @@ export const QUALITIES = { 1080: '1080p', 1440: '2K (1440p)', 2160: '4K (2160p)'
 const pick = <T extends string>(o: Record<T, string>, d: NoInfer<T>) => z.enum(Object.keys(o) as [T, ...T[]]).catch(d)
 export const appSettingsSchema = z.object({
   theme: pick(THEMES, 'system'), accent: z.string().regex(/^#[0-9a-f]{6}$/i).catch(ACCENTS[0]),
-  rows: z.enum(['compact', 'full']).catch('compact'), snap: z.boolean().catch(true), follow: z.boolean().catch(true),
+  snap: z.boolean().catch(true), follow: z.boolean().catch(true),
   /** Pixels; 0 fits the window. */
   timeline: z.number().min(0).max(2000).catch(0),
   size: pick(SIZES, '1920x1080'), quality: z.union([z.literal(1080), z.literal(1440), z.literal(2160)]).catch(1080), fps: z.union([z.literal(24), z.literal(25), z.literal(30), z.literal(50), z.literal(60)]).catch(60), length: z.number().min(1).max(7200).catch(30), style: z.enum(['mac', 'windows']).catch('mac'),
@@ -16,6 +16,8 @@ export const appSettingsSchema = z.object({
   /** Whether the assistant may use image generation. The Create button always can. */
   aiImages: z.boolean().catch(true),
   updates: z.boolean().catch(true),
+  /** Whether to get beta versions. null: only if this is one. */
+  betas: z.boolean().nullable().catch(null),
   provider: z.enum(['claude', 'chatgpt', 'other']).catch('claude'),
   model: z.string().regex(/^[\w.\[\]-]{1,80}$/).catch('default'), gptModel: z.string().regex(/^[\w.-]{0,80}$/).catch(''),
   /** The thinking level picked for each model, as "claude:opus". A model that isn't here uses its own default. */

@@ -2,6 +2,7 @@ import type { LayerOf, Project } from '../../shared/schema.ts'
 import type { FromWindow, Shoot, ToWindow } from '../../shared/film.ts'
 import { isLive } from '../../shared/motion.ts'
 import { renderAt, type Env, type Picture } from '../../shared/render.ts'
+import { graphics } from './gpu.ts'
 import { loadFonts } from './player.ts'
 
 /** Reads one layer's frames, in order, as the server decodes them. */
@@ -60,7 +61,12 @@ class FilmEnv implements Env {
 async function encoderFor(s: Shoot): Promise<VideoEncoderConfig | null> {
   const fps = s.project.settings.fps, load = Math.ceil(s.W / 16) * Math.ceil(s.H / 16) * fps, level = load <= 245760 ? '28' : load <= 522240 ? '2a' : load <= 983040 ? '33' : '34'
   const config: VideoEncoderConfig = { codec: `avc1.6400${level}`, width: s.W, height: s.H, framerate: fps, bitrate: Math.round(Math.min(160e6, Math.max(6e6, s.W * s.H * fps * 0.16))), bitrateMode: 'variable', latencyMode: 'quality', hardwareAcceleration: 'prefer-hardware', avc: { format: 'annexb' } }
-  return await VideoEncoder.isConfigSupported(config).then(r => r.supported, () => false) ? config : null
+  // Which of these a card accepts depends on its maker and driver.
+  for (const more of [{}, { bitrateMode: 'constant' }, { latencyMode: 'realtime' }, { latencyMode: 'realtime', bitrateMode: 'constant' }] as Partial<VideoEncoderConfig>[]) {
+    const c = { ...config, ...more }
+    if (await VideoEncoder.isConfigSupported(c).then(r => r.supported, () => false)) return c
+  }
+  return null
 }
 
 /** Draws a whole export in this window and hands the frames to the server. */
@@ -80,7 +86,8 @@ export async function film(id: string) {
     let made = 0
     const encoder = config && new VideoEncoder({ output: chunk => { const d = new Uint8Array(chunk.byteLength); chunk.copyTo(d); ws.send(d); made++; stir() }, error: e => { broken ??= e; stir() } })
     if (encoder && config) encoder.configure(config)
-    say({ begin: encoder ? 'h264' : 'rgba' })
+    const card = graphics()
+    say({ begin: encoder ? 'h264' : 'rgba', card: card.real ? card.name : '' })
     while (taken < 0 && !broken) await change()
     const videos = p.layers.filter((l): l is LayerOf<'video'> => l.type === 'video' && l.id in shoot.videos)
     for (let i = 0; i < total && !broken; i++) {

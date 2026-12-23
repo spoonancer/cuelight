@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { LayerOf, Project } from '../shared/schema.ts'
 import { endOf } from '../shared/motion.ts'
+import { silent } from '../shared/tracks.ts'
 import { assetPath } from './env.ts'
 import type { Encoder } from './ffmpeg.ts'
 
@@ -12,8 +13,8 @@ export const countFrames = (job: Job) => Math.max(1, Math.round((job.to - job.fr
 /** Every sound on the timeline, mixed into one filter graph and then cut to the exported section. */
 function sound(p: Project, from: number, length: number) {
   const clips = [
-    ...p.audio.map(c => ({ ...c, speed: 1 })),
-    ...p.layers.filter((l): l is LayerOf<'video'> => l.type === 'video' && !l.hidden && l.volume > 0)
+    ...p.audio.filter(c => !silent(p, c)).map(c => ({ ...c, speed: 1 })),
+    ...p.layers.filter((l): l is LayerOf<'video'> => l.type === 'video' && !l.hidden && !silent(p, l) && l.volume > 0)
       .map(l => ({ assetId: l.assetId, start: l.start, offset: l.trim * l.speed, duration: endOf(p, l) - l.start, volume: l.volume, fadeIn: 0, fadeOut: 0, speed: l.speed })),
   ].flatMap(c => { const a = p.assets.find(a => a.id === c.assetId); return a && (a.kind === 'audio' || a.hasAudio) && c.duration > 0 && c.start < from + length && c.start + c.duration > from ? [{ c, file: assetPath(p, a.file) }] : [] })
   if (!clips.length) return null

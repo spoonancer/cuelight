@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { Bot, Check, Download, Clapperboard, FolderOpen, Palette, Plug, SlidersHorizontal, AudioLines, X } from 'lucide-react'
 import { ACCENTS, QUALITIES, SIZES, THEMES, type AppSettings } from '../../shared/settings.ts'
 import { ChatGPTSignIn, ModelPicker, ProviderSwitch } from './assistant.tsx'
+import { graphics } from './gpu.ts'
+import { isBeta } from '../../shared/update.ts'
 import { CHANGES } from '../../shared/changes.ts'
 import { chat, keyName, notify, post, setApp, subscribe, useApp, useFolders, useUpdate, useView } from './client.ts'
 import { OtherApps } from './others.tsx'
@@ -51,8 +53,13 @@ function UpdateLog({ current }: { current?: string }) {
     {([['New', c.added], ['Fixed', c.fixed], ['Good to know', c.notes]] as const).map(([name, list]) => list && <div key={name}><h5>{name}</h5><ul>{list.map(x => <li key={x}>{x}</li>)}</ul></div>)}
   </details>)}</div>
 }
+/** Shows whether the fast graphics card is really the one in use. */
+function Card() {
+  const [card] = useState(graphics)
+  return <div className="setting"><span>Graphics card</span><span className={card.real ? 'value' : 'value bad'}>{card.real ? card.name : 'Not in use. Update your graphics driver'}</span></div>
+}
 function Updates() {
-  const u = useUpdate(), go = (what: string) => post('/api/update', { do: what }).catch(e => notify(e.message, true))
+  const s = useApp(), [sure, setSure] = useState(false), u = useUpdate(), go = (what: string) => post('/api/update', { do: what }).catch(e => notify(e.message, true))
   if (!u) return <><p className="hint">Updates are part of the Cuelight app. This copy runs in a browser.</p><UpdateLog /></>
   const busy = u.state === 'checking' || u.state === 'loading'
   return <>
@@ -61,6 +68,12 @@ function Updates() {
     {u.state === 'failed' && <p className="bad" role="alert">{u.detail}</p>}
     {u.state === 'ready' && u.manual && <p className="hint">Cuelight closes and the installer opens. Drag Cuelight into Applications and choose Replace. Your projects and settings stay.</p>}
     <Toggle k="updates">Download updates automatically</Toggle>
+    <label className="setting"><span>Beta channel</span><input type="checkbox" checked={s.betas ?? isBeta(u.current)} onChange={e => setApp(e.target.checked ? { betas: true, updates: true } : { betas: false })} /></label>
+    <p className="hint">Finds and downloads beta versions automatically. They have new features first, and may have more bugs.</p>
+    {isBeta(u.current) && !(u.back && u.state !== 'idle' && u.state !== 'failed') && (sure
+      ? <div className="goback" role="alertdialog" aria-label="Go back to the stable version"><p>Older versions can't open projects you have opened in this beta. Those projects stay on your computer, and open again once you have a newer version. This also turns off the beta channel.</p>
+        <div><button onClick={() => setSure(false)}>Cancel</button><button className="primary" disabled={busy} onClick={() => { setSure(false); void go('back') }}>Download the stable version</button></div></div>
+      : <div className="setting"><span>You are using a beta</span><button disabled={busy} onClick={() => setSure(true)}>Go back to the latest stable version</button></div>)}
     <UpdateLog current={u.current} />
   </>
 }
@@ -79,7 +92,6 @@ export function SettingsDialog({ page, setPage, close }: { page: SettingsPage; s
           <label className={custom ? 'own on' : 'own'} title="Choose your own color" style={custom ? { background: s.accent } : undefined}><input type="color" aria-label="Choose your own color" value={s.accent} onChange={e => setApp({ accent: e.target.value })} /></label></div></div>
       </>}
       {page === 'edit' && <>
-        <Pick k="rows" label="Rows" options={[['compact', 'Share rows to save space'], ['full', 'One row for each item']]} />
         <Toggle k="snap">Snap to the playhead, sections and other clips</Toggle>
         <Toggle k="follow">Scroll along while playing</Toggle>
         <div className="setting"><span>Timeline height</span><button disabled={!s.timeline} onClick={() => setApp({ timeline: 0 })}>Reset</button></div>
@@ -93,6 +105,7 @@ export function SettingsDialog({ page, setPage, close }: { page: SettingsPage; s
         <label className="setting"><span>Length in seconds</span><input type="number" min={1} max={7200} value={length} onChange={e => setLength(e.target.value)} onBlur={() => { const n = +length; if (n >= 1 && n <= 7200) setApp({ length: n }); else setLength(String(s.length)) }} /></label>
         <Pick k="style" label="Window style" options={[['mac', 'Mac'], ['windows', 'Windows']]} />
         <h4>Export</h4>
+        <Card />
         <Pick k="exportFormat" label="Format" options={[['mp4', 'MP4, for sharing'], ['prores', 'ProRes, for editing apps']]} />
         <Pick k="exportHeight" label="Quality" options={[[0, 'Same as the project'], [720, '720p'], [1080, '1080p'], [1440, '2K (1440p)'], [2160, '4K (2160p)']]} />
         <Toggle k="reveal">Open the folder when an export finishes</Toggle>
