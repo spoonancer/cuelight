@@ -1,0 +1,49 @@
+<!--
+title: About Cuelight
+description: What the app does, how the assistant fits in, what costs money, and answers to common questions.
+-->
+<p class="lead">Cuelight is a video editor for videos that look like a computer desktop performing. Windows open, a mouse drags and closes them, and a camera follows along.</p>
+<p>It is free and open source, and runs on Macs with Apple silicon and on Windows 10 and 11 (64-bit).</p>
+{{editor}}
+
+<h2 id="performing">A desktop that takes direction</h2>
+<p>Add a terminal, a browser, a chat, a code window or an alert at the playhead, then tell the mouse what to do by pointing: click on this, move there, drag that window, close it.</p>
+<p>To animate something, hold the mouse button and act the motion out. Cuelight plays back exactly what you did. For the camera, drag a frame over what you want to see and pull a corner to zoom.</p>
+<p>You can also record your real screen or one window, with your voice or the computer’s sound. On a Mac the mouse is recorded separately and smoothed, so you can change or hide it afterwards. On Windows the recording shows your own mouse as it was.</p>
+
+<h2 id="assistant">You and an assistant, on the same project</h2>
+<p>Ask Claude or ChatGPT for a change and watch it happen in the editor. You keep editing by hand in between, and one undo takes back everything a reply changed.</p>
+<p>Both work through your own plan with Anthropic or OpenAI, not through paid API credits. You sign in with their own programs, so Cuelight never sees your account. You can also connect other AI apps that support MCP, or leave the assistant closed and do everything yourself.</p>
+<p><a href="/guides/assistant/">How the assistant works</a></p>
+
+<h2 id="sound">Sound and captions</h2>
+<p>Captions are written on your own computer and timed to each word. Your sound isn’t sent anywhere for that. Click a caption to correct it or change its look.</p>
+<p>Import sounds, record your voice, or ask an assistant to make clicks, whooshes, chimes and simple tunes with code. For generated voices and realistic effects you can add your own ElevenLabs key. Every generated sound is kept in a library, so using it again is free.</p>
+
+<h2 id="editing">Tools for the rest of the edit</h2>
+<dl class="tools">
+<div><dt>2K and 4K</dt><dd>Your layout stays the same. Text, windows and shapes are redrawn sharp at the new size.</dd></div>
+<div><dt>Your own layout</dt><dd>Move, stack or float any panel, or open it in a window of its own on a second screen.</dd></div>
+<div><dt>Edit by text {{beta 0.4.0}}</dt><dd>Delete words in the transcript to cut that part of the video. Pauses and “um”s are marked for you.</dd></div>
+<div><dt>Styles {{beta 0.4.0}}</dt><dd>Keep colors, letters, captions, motion and sounds in one place, and save the look of a finished video for the next one.</dd></div>
+<div><dt>Reference videos {{beta 0.4.0}}</dt><dd>Paste a link in the chat. The assistant studies the cuts, pacing, text and sound so yours can feel like it.</dd></div>
+<div><dt>Color and green screen {{beta 0.4.0}}</dt><dd>Change brightness, contrast, warmth and grain, use a .cube color table, crop, blend, or remove a green screen.</dd></div>
+<div><dt>Depth {{beta 0.4.0}}</dt><dd>Tilt a flat window in 3D, or build a 3D scene with shapes, .glb models and your own layers.</dd></div>
+<div><dt>Follow something {{beta 0.4.0}}</dt><dd>Stick a label, blur or pixelated patch to something that moves.</dd></div>
+</dl>
+
+<h2 id="cost">What is free and what isn’t</h2>
+<p>The app is free, and the source code is public under the GPL-3 license.</p>
+<p>Two optional parts use accounts of your own: the assistants use your Claude or ChatGPT plan, and generated voices use your ElevenLabs credits. You see the ElevenLabs cost before you generate anything.</p>
+
+<h2 id="questions">Questions</h2>
+<h3>Why does my computer warn me about it?</h3>
+<p>Cuelight isn’t signed with a paid developer certificate, so both systems can show a warning the first time. The guides for <a href="/guides/mac/">Mac</a> and <a href="/guides/windows/">Windows</a> show how to open it. If you’d rather not trust an unsigned app, you can <a href="https://github.com/spoonancer/cuelight#build-it-yourself">build it yourself</a>.</p>
+<h3>Does it work on a Mac with an Intel processor, or on Linux?</h3>
+<p>There is no installer for either.</p>
+<h3>Do I need an AI plan?</h3>
+<p>No. The assistant is optional, and you can edit by hand.</p>
+<h3>Where are my projects?</h3>
+<p>On your computer, in a Cuelight folder inside Movies on a Mac or Videos on Windows. Each project is one folder with its media inside. You can choose another place in Settings.</p>
+<h3>Is it made by Anthropic, OpenAI or ElevenLabs?</h3>
+<p>No, and none of them endorses it.</p>

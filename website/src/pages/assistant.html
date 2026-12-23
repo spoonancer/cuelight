@@ -1,0 +1,28 @@
+<!--
+title: Work with the assistant
+description: Connect Claude, ChatGPT or another AI app, what it can do, and what it uses.
+-->
+<p class="lead">The assistant edits the same project you do, and you see its changes as they happen. Choose who to work with at the top of the Assistant panel.</p>
+<h2 id="connect">Connect one</h2>
+<dl class="tools">
+<div><dt>Claude</dt><dd>Runs Claude Code, Anthropic’s own program, with your Claude plan. Press <b>Set up Claude</b> once to download it (about 160 MB), then <b>Open sign-in</b>.</dd></div>
+<div><dt>ChatGPT</dt><dd>Runs OpenAI’s open-source Codex engine with your ChatGPT plan. Press <b>Open sign-in</b> and finish in your browser.</dd></div>
+<div><dt>Other</dt><dd>Connects an AI app that supports MCP, such as Cursor, VS Code or Gemini CLI. You talk to it there while Cuelight stays open, and its edits appear in Cuelight.</dd></div>
+<div><dt>Local</dt><dd>Runs a small model on your own computer. It is much weaker and manages one small edit at a time.</dd></div>
+</dl>
+<h2 id="ask">Ask for something</h2>
+<p>Describe the scene the way you’d tell a person. For example:</p>
+<ul class="asks">
+<li>Open a terminal, type the install command, then zoom in on the result.</li>
+<li>Drag the browser to the right so both windows fit.</li>
+<li>Add a soft click whenever the mouse presses something.</li>
+</ul>
+<p>You can add files to a message, or attach the frame at the playhead and draw on it to show what you mean. If something important is unclear, the assistant asks. One undo takes back everything a reply changed.</p>
+<h2 id="limits">What it can’t do</h2>
+<p>Inside the panel, the assistant can only use Cuelight’s editing tools. It can’t open your files or run commands on your computer.</p>
+<h2 id="plan">What it uses</h2>
+<p>Claude and ChatGPT use your plan, not paid API credits. Before each message Cuelight checks that you’re signed in with a plan, and sends nothing if you aren’t.</p>
+<p>Some accounts can also have paid usage credits turned on. To rule out paid usage completely, turn credits off in your Claude or ChatGPT account settings.</p>
+<p>{{beta 0.4.0}} If credits are on in your Claude account, you choose in Settings > Assistant whether Cuelight pauses near the end of your plan or continues with credits, which cost money.</p>
+<h2 id="reference">Show it a video you like {{beta 0.4.0}}</h2>
+<p>Paste a link in the chat, with a message such as “make mine feel like this one”. The assistant studies the cuts, pacing, text and sound. The reference stays apart from your project and never becomes part of it. Only use videos you’re allowed to download.</p>
