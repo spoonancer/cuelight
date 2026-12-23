@@ -94,7 +94,7 @@ progress { width: 100%; height: 8px; accent-color: var(--cue) } .progress { disp
 @media (prefers-reduced-motion: no-preference) { .app button { transition: background-color .12s } }
 
 button[aria-pressed=true] { background: var(--tint-high) } button[aria-pressed=true] svg { color: var(--claude) }
-.assistant { container-type: size; height: 100%; display: flex; flex-direction: column; min-height: 0; background: var(--tint) }
+aside.assistant { container-type: size; height: 100%; display: flex; flex-direction: column; min-height: 0; background: var(--tint) }
 .assistant > header { display: flex; align-items: center; gap: 8px; padding: 10px 8px 6px 14px; min-height: 44px } .assistant > header .switch { flex: 1; min-width: 0 } .assistant > header .switch button { flex: 1 1 auto; min-width: 0; padding: 2px 4px } .assistant > header h2:only-of-type { flex: none } .assistant > header .icon { flex: none }
 .log { flex: 1; overflow: auto; padding: 6px 14px 14px; display: flex; flex-direction: column; gap: 12px; scrollbar-width: thin; scrollbar-color: var(--tint-high) transparent; overflow-wrap: anywhere }
 .msg { flex: none; display: grid; gap: 6px; justify-items: start; line-height: 1.5 } .msg.you { align-self: flex-end; max-width: 88%; padding: 8px 12px; border-radius: 12px 12px 3px 12px; background: var(--tint-high) } .msg p { white-space: pre-wrap }

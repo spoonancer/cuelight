@@ -109,7 +109,7 @@ With a Qwen3 model, Claude and ChatGPT can hand over dull work such as tidying a
 
 Projects are saved in `Cuelight/Projects` and videos in `Cuelight/Exports`, inside your Movies folder (Videos on Windows). Change that in Settings > Save locations.
 
-Each project is one folder, media included. To move one to another computer, close Cuelight, copy the folder to the same place there, and open it from **Projects**.
+Each project is one folder, media included. The folder has the project's name, and is renamed when you rename the project. To move one to another computer, close Cuelight, copy the folder to the same place there, and open it from **Projects**.
 
 ## Keys
 

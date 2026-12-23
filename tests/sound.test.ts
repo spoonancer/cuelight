@@ -39,6 +39,8 @@ before(async () => {
 })
 after(async () => { ws.close(); await claude.close(); await new Promise(r => { server.on('exit', r); server.kill() }); await eleven.close(); await rm(dir, { recursive: true, force: true, maxRetries: 5 }) })
 
+/** Where a project is now: its folder has its name. */
+const folder = async (id: string) => path.join(dir, 'p', (await get('/api/projects')).find((x: { id: string }) => x.id === id).folder)
 test('without a key nothing is generated, and a refused key is not kept', async () => {
   const r = await use('create_sound_effects', { label: 'x', effects: [click] })
   assert.ok(r.error); assert.match(r.text, /not connected/)
@@ -90,7 +92,7 @@ test('one effect is paid for once, placed many times, starts on time, and undoes
   const p = (await get('/api/state')).project
   assert.equal(p.audio.length - had, 3); assert.deepEqual(p.audio.slice(-3).map((c: { start: number }) => c.start), [1, 2, 3])
   const asset = p.assets.find((a: { id: string }) => a.id === r.data.sounds[0].assetId)
-  const pcm = (await run(['-i', path.join(dir, 'p', p.id, 'assets', asset.file), '-t', '0.05', '-ac', '1', '-f', 's16le', '-'])).stdout
+  const pcm = (await run(['-i', path.join(await folder(p.id), 'assets', asset.file), '-t', '0.05', '-ac', '1', '-f', 's16le', '-'])).stdout
   let peak = 0; for (let i = 0; i < pcm.length; i += 2) peak = Math.max(peak, Math.abs(pcm.readInt16LE(i)))
   assert.ok(peak > 500, 'the silent start is trimmed')
   assert.equal(estimate(await sound(), { kind: 'effect', text: 'x', seconds: 2 }).credits, 52); assert.ok(estimate(await sound(), { kind: 'effect', text: 'x', seconds: 2 }).exact)
@@ -139,7 +141,7 @@ test('the key never reaches the page, Claude, the log or a file', async () => {
 test('a deleted file takes its clips along, comes back with undo, and leaves the disk once the project closes', async () => {
   const state = () => get('/api/state'), up = async (name: string) => (await fetch(`${BASE}/api/assets?name=${name}`, { method: 'POST', body: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="red"/></svg>' })).json()
   const before = (await state()).project, a = await up('one.svg')
-  const files = async () => (await readdir(path.join(dir, 'p', before.id, 'assets'))).filter(f => f.startsWith(a.id)).length
+  const files = async () => (await readdir(path.join(await folder(before.id), 'assets'))).filter(f => f.startsWith(a.id)).length
   await post('/api/edit', { edits: [{ op: 'add_layer', layer: { type: 'image', id: 'pic', assetId: a.id } }, { op: 'set_project', patch: { background: { assetId: a.id } } }], label: 'Use it' })
   assert.equal((await post('/api/edit', { edits: [{ op: 'remove_asset', id: a.id }], label: 'Delete' })).status, 200)
   let p = (await state()).project; assert.deepEqual([p.assets.some((x: { id: string }) => x.id === a.id), p.layers.some((l: { id: string }) => l.id === 'pic'), p.settings.background.assetId], [false, false, ''])
@@ -152,7 +154,7 @@ test('projects can be renamed, copied, pictured and deleted', async () => {
   const now = (await get('/api/state')).project, list = () => get('/api/projects') as Promise<{ id: string; name: string }[]>
   const { data: c } = await post('/api/projects/duplicate', { id: now.id }); await post('/api/projects/rename', { id: c.id, name: 'Second take' })
   assert.equal((await list()).find(x => x.id === c.id)?.name, 'Second take'); assert.equal((await get('/api/state')).project.id, now.id)
-  assert.deepEqual(await readdir(path.join(dir, 'p', c.id, 'assets')).then(f => f.sort()), await readdir(path.join(dir, 'p', now.id, 'assets')).then(f => f.sort()))
+  assert.deepEqual(await readdir(path.join(await folder(c.id), 'assets')).then(f => f.sort()), await readdir(path.join(await folder(now.id), 'assets')).then(f => f.sort()))
   assert.equal((await fetch(`${BASE}/api/projects/thumb?id=${c.id}`)).headers.get('content-type'), 'image/jpeg')
   assert.equal((await post('/api/projects/delete', { id: '../p' })).status, 400)
   await post('/api/projects/open', { id: c.id }); await post('/api/projects/delete', { id: c.id })
@@ -206,17 +208,17 @@ test('a saved sound that does not fit is replaced by a better one, and both stay
 test('projects move to a new folder without overwriting, exports follow, and a missing folder is survived', async () => {
   const now = (await get('/api/state')).project, spot = path.join(dir, 'new é'), n = (await get('/api/projects')).length
   assert.equal((await post('/api/folders', { kind: 'projects', path: path.join(dir, 'p', 'in') })).status, 400); assert.equal((await post('/api/folders', { kind: 'projects', path: 'relative' })).status, 400)
-  const blocked = (await get('/api/projects')).find((x: { id: string }) => x.id !== now.id).id; await mkdir(path.join(spot, blocked), { recursive: true }); await writeFile(path.join(spot, blocked, 'mine.txt'), 'keep')
-  assert.deepEqual((await post('/api/folders', { kind: 'projects', path: spot, move: true })).data, { left: 1 })
-  assert.equal(await readFile(path.join(spot, blocked, 'mine.txt'), 'utf8'), 'keep'); assert.ok((await readdir(path.join(dir, 'p', blocked))).includes('project.json'))
-  assert.equal((await get('/api/projects')).length, n - 1); assert.equal((await get('/api/state')).project.id, now.id)
+  const blocked = (await get('/api/projects')).find((x: { id: string }) => x.id !== now.id).folder; await mkdir(path.join(spot, blocked), { recursive: true }); await writeFile(path.join(spot, blocked, 'mine.txt'), 'keep')
+  assert.deepEqual((await post('/api/folders', { kind: 'projects', path: spot, move: true })).data, { left: 0 })
+  assert.equal(await readFile(path.join(spot, blocked, 'mine.txt'), 'utf8'), 'keep'); assert.ok((await readdir(path.join(spot, `${blocked} 2`))).includes('project.json')); assert.deepEqual((await readdir(path.join(spot, blocked))), ['mine.txt'])
+  assert.equal((await get('/api/projects')).length, n); assert.equal((await get('/api/state')).project.id, now.id)
   await post('/api/folders', { kind: 'exports', path: path.join(dir, 'videos') }); await post('/api/edit', { edits: [{ op: 'set_project', patch: { width: 320, height: 180, duration: 0.5 } }], label: 'Small' })
   await post('/api/export', {}); let x; do { await new Promise(r => setTimeout(r, 100)); x = (await get('/api/state')).exporting } while (x.status === 'running')
   assert.equal(x.status, 'done', x.error); assert.equal(path.dirname(x.file), path.join(dir, 'videos'))
   await new Promise(r => { server.on('exit', r); server.kill() }); await rename(spot, spot + ' away'); log = ''; await start()
   assert.notEqual((await get('/api/state')).project.id, now.id)
   await new Promise(r => { server.on('exit', r); server.kill() }); await rename(spot + ' away', spot); log = ''; await start()
-  assert.equal((await get('/api/projects')).length, n - 1)
+  assert.equal((await get('/api/projects')).length, n)
   assert.equal((await post('/api/folders', { kind: 'projects', path: null })).status, 200)
 })
 test('app settings apply to new projects, ignore nonsense, and share a file with sound choices', async () => {

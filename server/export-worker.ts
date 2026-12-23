@@ -10,6 +10,7 @@ import { isLive } from '../shared/motion.ts'
 import { renderAt } from '../shared/render.ts'
 import { canRead, NodeEnv, outputSize, readColors, VideoReader } from './env.ts'
 import { FFMPEG } from './ffmpeg.ts'
+import { setFolder } from './paths.ts'
 import { countFrames, fileArgs, type Job } from './mux.ts'
 
 export async function exportVideo(job: Job, progress: (done: number, total: number) => void) {
@@ -60,6 +61,7 @@ export async function exportVideo(job: Job, progress: (done: number, total: numb
 
 if (parentPort && workerData?.job) {
   const port = parentPort
+  setFolder((workerData.job as Job).project.id, workerData.folder)
   exportVideo(workerData.job as Job, (done, total) => port.postMessage({ done, total }))
     .then(() => port.postMessage({ ok: true }), e => port.postMessage({ error: String(e?.message ?? e) }))
 }

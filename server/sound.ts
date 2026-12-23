@@ -57,7 +57,7 @@ export class Sound {
     if (a?.kind !== 'audio') throw new EditError('Choose a sound to save.')
     const there = this.state.library.find(s => s.id === a.library)
     if (there) return there
-    const name = a.name.replace(/\.\w+$/, ''), s = await this.#keep(path.join(this.#store.dir(), 'assets', a.file), { name, kind: 'other', text: name, seconds: a.duration ?? 0, key: '' })
+    const name = a.name.replace(/\.\w+$/, ''), s = await this.#store.using(() => this.#keep(path.join(this.#store.dir(), 'assets', a.file), { name, kind: 'other', text: name, seconds: a.duration ?? 0, key: '' }))
     this.#store.link(a.id, s.id); return s
   }
   /** Copies a kept sound into the open project. A project that already has it uses the one it has. */

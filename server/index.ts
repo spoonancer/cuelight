@@ -15,7 +15,7 @@ import { boundsAt } from '../shared/render.ts'
 import { encoders, fits } from './ffmpeg.ts'
 import { FONT_FILES, still, outputSize, sendFrames, sharpImage } from './env.ts'
 import { checkFolder, folderState, loadFolders, moveFolder, useFolder, type Kind } from './folders.ts'
-import { EXPORTS, FONTS, PORT, PROJECTS, ROOT, safeName, script } from './paths.ts'
+import { EXPORTS, folderOf, FONTS, freeName, PORT, PROJECTS, ROOT, safeName, script } from './paths.ts'
 import { pathToFileURL } from 'node:url'
 import type { Update } from '../shared/update.ts'
 import { Assistant, type Context } from './assistant.ts'
@@ -120,13 +120,13 @@ async function startExport(o: Record<string, unknown>) {
   const began = Date.now(), made: Job = job
   const finish = (r: Running, patch: Partial<ExportState>) => {
     if (running !== r) return
-    running = null; exporting = { ...exporting, ...patch, seconds: (Date.now() - began) / 1000 }; broadcast()
+    running = null; exporting = { ...exporting, ...patch, seconds: (Date.now() - began) / 1000 }; broadcast(); store.tidy()
     if (patch.status !== 'done') setTimeout(() => void rm(made.output, { force: true }).catch(() => {}), 500)
     else if (app.reveal) openIt(EXPORTS)
   }
   const step = (r: Running, done: number, total: number) => { if (running === r) { exporting = { ...exporting, done, total, seconds: (Date.now() - began) / 1000 }; broadcast() } }
   const onProcessor = () => {
-    const w = new Worker(pathToFileURL(script('export-worker')), { workerData: { job: made } }), r: Running = running = { cancel: async () => { await w.terminate() } }
+    const w = new Worker(pathToFileURL(script('export-worker')), { workerData: { job: made, folder: folderOf(made.project.id) } }), r: Running = running = { cancel: async () => { await w.terminate() } }
     w.on('message', m => { if (m.ok) finish(r, { status: 'done', done: exporting.total }); else if (m.error) finish(r, { status: 'failed', error: m.error }); else step(r, m.done, m.total) })
     w.on('error', (e: Error) => finish(r, { status: 'failed', error: e.message }))
     w.on('exit', () => finish(r, { status: 'failed', error: 'The export stopped unexpectedly.' }))
@@ -147,10 +147,11 @@ function cancelExport() {
   if (!running) { if (exporting.status === 'running') { exporting = { ...exporting, status: 'cancelled' }; broadcast() } return }
   const r = running, file = exporting.file
   running = null; exporting = { ...exporting, status: 'cancelled' }
-  void r.cancel().then(() => setTimeout(() => void rm(file, { force: true }).catch(() => {}), 800)); broadcast()
+  void r.cancel().then(() => { store.tidy(); setTimeout(() => void rm(file, { force: true }).catch(() => {}), 800) }); broadcast()
 }
 
-async function frames(times: number[], width: number) {
+const frames = (times: number[], width: number) => store.using(() => drawFrames(times, width))
+async function drawFrames(times: number[], width: number) {
   const p = store.project
   return Promise.all(times.slice(0, 8).map(async t => {
     const at = Math.min(Math.max(0, t), p.settings.duration), { canvas, env } = await still(p, at, width)
@@ -209,8 +210,10 @@ async function deleteProject(id: string) {
     const next = (await store.list()).find(p => p.id !== id)
     if (next) await store.open(next.id); else await store.create('Untitled', fresh())
   }
+  await store.using(async () => {
   const dir = store.dir(id)
-  if (await askDesktop('trash', dir) !== true) { const bin = path.join(PROJECTS, 'Deleted projects'); await mkdir(bin, { recursive: true }); await rename(dir, path.join(bin, `${id} ${Date.now()}`)) }
+  if (await askDesktop('trash', dir) !== true) { const bin = path.join(PROJECTS, 'Deleted projects'); await mkdir(bin, { recursive: true }); await rename(dir, path.join(bin, `${path.basename(dir)} ${Date.now()}`)) }
+  })
 }
 async function changeFolder(kind: Kind, wanted: unknown, move: boolean) {
   const dir = await checkFolder(kind, wanted)
@@ -224,16 +227,17 @@ async function changeFolder(kind: Kind, wanted: unknown, move: boolean) {
   try {
     await store.close()
     if (store.saveError) throw new EditError(store.saveError)
-    if (move) for (const p of await store.list()) await moveFolder(path.join(from, p.id), path.join(dir, p.id)).catch(e => { left++; console.warn(`${p.id} was not moved: ${e.message}`) })
-    await useFolder(kind, dir)
+    if (move) for (const p of await store.list()) await moveFolder(path.join(from, p.folder), path.join(dir, freeName(dir, p.folder))).catch(e => { left++; console.warn(`${p.folder} was not moved: ${e.message}`) })
+    await useFolder(kind, dir); await store.list()
   } finally { store.locked = false }
-  await store.open(was).catch(() => store.openLatest())
+  await store.open(was).catch(() => store.openLatest()); await store.tidyAll()
   shareFolders(); return { left }
 }
 function shareFolders() { const s = JSON.stringify({ folders: folderState() }); for (const c of sockets.clients) if (c.readyState === 1) c.send(s) }
 const thumbs = new Map<string, Buffer>()
 /** A small picture of a project, from the first moment that has something on screen. */
-async function thumb(id: string) {
+const thumb = (id: string) => store.using(() => drawThumb(id))
+async function drawThumb(id: string) {
   const p = id === store.project.id ? store.project : await store.read(id), key = `${id} ${(await stat(path.join(store.dir(id), 'project.json'))).mtimeMs}`, hit = thumbs.get(key)
   if (hit) return hit
   const d = p.settings.duration, t = [d * 0.35, ...p.layers.map(l => l.start + l.duration / 2)].find(t => t <= d && p.layers.some(l => l.type !== 'cursor' && isLive(p, l, t))) ?? 0
@@ -281,7 +285,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   if (req.method === 'GET' || req.method === 'HEAD') {
     if (url.pathname.startsWith('/media/')) return sendFile(req, res, path.join(store.dir(), 'assets'), decodeURIComponent(url.pathname.slice(7)), 'max-age=31536000')
     if (url.pathname.startsWith('/attached/')) { const f = attached.picture(decodeURIComponent(url.pathname.slice(10))); return f ? sendFile(req, res, f.dir, f.name, 'max-age=3600') : send(res, 404, { error: 'Not found' }) }
-    if (url.pathname.startsWith('/voice/')) { const a = store.project.assets.find(a => a.id === decodeURIComponent(url.pathname.slice(7)) && a.kind !== 'image'); return a ? send(res, 200, await voiceIn(path.join(store.dir(), 'assets', a.file)).catch(() => [])) : send(res, 404, { error: 'Not found' }) }
+    if (url.pathname.startsWith('/voice/')) { const a = store.project.assets.find(a => a.id === decodeURIComponent(url.pathname.slice(7)) && a.kind !== 'image'); return a ? send(res, 200, await store.using(() => voiceIn(path.join(store.dir(), 'assets', a.file))).catch(() => [])) : send(res, 404, { error: 'Not found' }) }
     if (url.pathname.startsWith('/library/')) { const f = sound.savedFile(decodeURIComponent(url.pathname.slice(9))); return f ? sendFile(req, res, SOUNDS, f, 'max-age=31536000') : send(res, 404, { error: 'Not found' }) }
     if (url.pathname.startsWith('/sound/')) { const f = await store.soundOf(decodeURIComponent(url.pathname.slice(7))); return f ? sendFile(req, res, path.dirname(f), path.basename(f), 'max-age=31536000') : send(res, 404, { error: 'Not found' }) }
     if (url.pathname.startsWith('/exports/')) return sendFile(req, res, EXPORTS, decodeURIComponent(url.pathname.slice(9)))
@@ -534,7 +538,8 @@ store.onChange = () => {
 }
 
 await loadSettings(); await loadFolders(); sound.loadPrefs(); await sound.loadLibrary(); await attached.clear(); useModels(); void local.look()
-await store.openLatest()
+store.held = () => exporting.status === 'running'
+await store.openLatest(); await store.tidyAll()
 let update: Update | null = null
 // Looks shortly after opening, then a few times a day.
 const look = () => { if (app.updates) void askDesktop('update', channel()) }
