@@ -1,0 +1,12 @@
+node_modules/
+web/dist/
+build/
+release/
+projects/
+exports/
+cuelight-settings.json
+.claude/
+.DS_Store
+.env*
+*.key
+*.log

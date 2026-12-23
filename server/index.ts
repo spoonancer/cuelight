@@ -1,0 +1,459 @@
+import { spawn } from 'node:child_process'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { access, mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises'
+import http, { type IncomingMessage, type ServerResponse } from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import { Worker } from 'node:worker_threads'
+import { WebSocketServer } from 'ws'
+import { EditError } from '../shared/edits.ts'
+import { isLive } from '../shared/motion.ts'
+import { boundsAt } from '../shared/render.ts'
+import { encoders } from './ffmpeg.ts'
+import { FONT_FILES, still } from './env.ts'
+import { checkFolder, folderState, loadFolders, moveFolder, useFolder, type Kind } from './folders.ts'
+import { EXPORTS, FONTS, PORT, PROJECTS, ROOT, safeName, script } from './paths.ts'
+import { pathToFileURL } from 'node:url'
+import type { Update } from '../shared/update.ts'
+import { Assistant, type Context } from './assistant.ts'
+import { connectApp, listApps, node } from './connect.ts'
+import { Work, type Task } from './work.ts'
+import { ChatGPT } from './chatgpt.ts'
+import { app, loadSettings, saveApp, saveSection, section, settingsSaved } from './settings.ts'
+import { Sound, type Item, type Placement } from './sound.ts'
+import { isMedia, Store, type Source } from './store.ts'
+import type { Job } from './export-worker.ts'
+
+const store = new Store()
+const assistant = new Assistant(() => tell())
+const gpt = new ChatGPT(() => tell(), url => void askDesktop('open', url).then(ok => { if (ok !== true) openIt(url) }))
+const helper = () => app.provider === 'chatgpt' ? gpt : assistant
+const work = new Work(() => tell())
+
+/** Other apps using the editing tools right now, newest first. They check in every half a minute. */
+type Visitor = { name: string; at: number; steps: { text: string; at: number }[] }
+const visitors = new Map<string, Visitor>()
+const entry = () => ({ command: process.env.CUELIGHT_DESKTOP ? process.execPath : node(), args: [script('mcp')], ...(process.env.CUELIGHT_DESKTOP ? { env: { ELECTRON_RUN_AS_NODE: '1' } } : {}) })
+function visit(name: string, step: string) {
+  const v = visitors.get(name) ?? { name, at: 0, steps: [] }
+  v.at = Date.now(); if (step) v.steps = [...v.steps, { text: step, at: v.at }].slice(-30)
+  visitors.set(name, v); if (visitors.size > 20) visitors.delete([...visitors.values()].sort((a, b) => a.at - b.at)[0].name)
+  tell()
+}
+
+let round = 0, carrying = false
+const working = () => helper().state.busy || carrying
+/** Runs one request to its real end. A reply that stops with steps left, or is cut off, is picked up again by itself. */
+async function converse(text: string, at: () => Context, quiet = '') {
+  const mine = ++round, h = helper(), before = h.state.messages.length
+  carrying = true
+  try {
+    await h.send(text, at(), quiet)
+    for (let turns = 0, idle = 0, drops = 0; turns < 6 && round === mine; turns++) {
+      const cut = h.ended === 'failed'
+      if (h.ended === 'stopped') break
+      // A limit or a sign-in problem needs the person. A dropped connection only needs another try.
+      if (cut && (h.state.notice?.kind !== 'error' || ++drops > 2 || !(work.left.length || h.state.messages.slice(before).some(m => m.parts.some(p => p.kind === 'step'))))) break
+      if (!cut && (!work.left.length || idle >= 2)) break
+      if (cut) await new Promise(r => setTimeout(r, 1500 * drops))
+      if (round !== mine) break
+      const done = work.done
+      await h.send(work.nudge(cut), at(), cut ? 'Reconnected and carried on' : 'Carried on with the steps that were left')
+      idle = work.done > done ? 0 : idle + 1
+    }
+  } finally { if (round === mine) { carrying = false; work.drop(); tell() } }
+}
+function halt() { round++; carrying = false; helper().stop(); work.drop(); tell() }
+function useModels() {
+  assistant.choose(app.model, app.levels[`claude:${app.model}`] ?? '')
+  const m = app.gptModel || gpt.state.models[0]?.id || ''; gpt.choose(app.gptModel, app.levels[`chatgpt:${m}`] ?? '')
+}
+const sound = new Sound(store, () => tellSound())
+const DIST = path.join(ROOT, 'web', 'dist')
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif', '.svg': 'image/svg+xml', '.flac': 'audio/flac', '.mp4': 'video/mp4', '.mov': 'video/quicktime' }
+
+type ExportState = { status: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'; done: number; total: number; file: string; error: string; encoder: string; seconds: number }
+let exporting: ExportState = { status: 'idle', done: 0, total: 0, file: '', error: '', encoder: '', seconds: 0 }
+let worker: Worker | null = null
+
+async function startExport(o: Record<string, unknown>) {
+  if (exporting.status === 'running') throw new EditError('An export is already running.')
+  const p = store.project, s = p.settings, num = (v: unknown, d: number) => typeof v === 'number' && Number.isFinite(v) ? v : d
+  const from = Math.max(0, num(o.from, 0)), to = Math.min(s.duration, num(o.to, s.duration))
+  if (to - from < 1 / s.fps) throw new EditError('The section to export is empty.')
+  exporting = { status: 'running', done: 0, total: 1, file: '', error: '', encoder: '', seconds: 0 }
+  let job: Job
+  try {
+    const list = await encoders(), encoder = list.find(e => e.id === o.encoder) ?? list[0]
+    if (!encoder) throw new EditError('No working video encoder was found. Run "npm run doctor".')
+    const format = o.format === 'prores' ? 'prores' : 'mp4', ext = format === 'prores' ? '.mov' : '.mp4'
+    await exportsReady()
+    const stem = safeName(String(o.name || s.name))
+    let output = path.join(EXPORTS, stem + ext)
+    for (let n = 2; await access(output).then(() => true, () => false); n++) output = path.join(EXPORTS, `${stem} ${n}${ext}`)
+    job = { project: p, from, to, height: Math.min(4320, Math.max(144, num(o.height, s.height))), format, transparent: format === 'prores' && o.transparent === true, encoder, output }
+    exporting = { ...exporting, file: output, encoder: format === 'prores' ? 'ProRes' : encoder.label }
+  } catch (e: unknown) { exporting = { ...exporting, status: 'failed', error: (e as Error).message }; throw e }
+  const began = Date.now(), w = worker = new Worker(pathToFileURL(script('export-worker')), { workerData: { job } })
+  const finish = (patch: Partial<ExportState>) => {
+    if (worker !== w) return
+    worker = null; exporting = { ...exporting, ...patch, seconds: (Date.now() - began) / 1000 }; broadcast()
+    if (patch.status !== 'done') setTimeout(() => void rm(job.output, { force: true }).catch(() => {}), 500)
+  }
+  w.on('message', m => {
+    if (m.ok) { finish({ status: 'done', done: exporting.total }); if (app.reveal) openIt(EXPORTS) }
+    else if (m.error) finish({ status: 'failed', error: m.error })
+    else if (worker === w) { exporting = { ...exporting, done: m.done, total: m.total, seconds: (Date.now() - began) / 1000 }; broadcast() }
+  })
+  w.on('error', (e: Error) => finish({ status: 'failed', error: e.message }))
+  w.on('exit', () => finish({ status: 'failed', error: 'The export stopped unexpectedly.' }))
+  broadcast()
+}
+function cancelExport() {
+  if (!worker) return
+  const w = worker, file = exporting.file
+  worker = null; exporting = { ...exporting, status: 'cancelled' }
+  void w.terminate().then(() => setTimeout(() => void rm(file, { force: true }).catch(() => {}), 800)); broadcast()
+}
+
+async function frames(times: number[], width: number) {
+  const p = store.project
+  return Promise.all(times.slice(0, 8).map(async t => {
+    const at = Math.min(Math.max(0, t), p.settings.duration), { canvas, env } = await still(p, at, width)
+    const ctx = canvas.getContext('2d') as unknown as CanvasRenderingContext2D, { width: W, height: H } = p.settings, r = Math.round
+    const layers = p.layers.filter(l => isLive(p, l, at)).map(l => {
+      const b = boundsAt(ctx, env, p, l, at), over = Math.max(b.w / 2 - b.x, b.x + b.w / 2 - W, b.h / 2 - b.y, b.y + b.h / 2 - H)
+      return { id: l.id, type: l.type, centre: [r(b.x), r(b.y)], size: [r(b.w), r(b.h)], ...(over > 4 ? { pastEdgeBy: r(over) } : {}) }
+    })
+    return { t: at, image: (await canvas.encode('jpeg', 86)).toString('base64'), layers }
+  }))
+}
+
+async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const parts: Buffer[] = []
+  let n = 0
+  for await (const d of req) { n += d.length; if (n > 20e6) throw new EditError('That request is too large.'); parts.push(d) }
+  if (!n) return {}
+  try { const v = JSON.parse(Buffer.concat(parts).toString()); if (v && typeof v === 'object') return v } catch { /* below */ }
+  throw new EditError('The request was not valid JSON.')
+}
+const amount = (v: unknown, lo: number, hi: number) => typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : undefined
+function soundItem(v: Record<string, unknown>): Item {
+  const text = (k: string, max: number) => typeof v[k] === 'string' && v[k] ? (v[k] as string).slice(0, max) : undefined
+  return { kind: v.kind as Item['kind'], text: String(v.text ?? ''), seconds: typeof v.seconds === 'number' && v.seconds > 0 ? v.seconds : undefined, model: text('model', 100), voice: text('voice', 100), name: text('name', 80), loop: v.loop === true, instrumental: v.instrumental !== false,
+    at: (Array.isArray(v.at) ? v.at.slice(0, 200) : []).map((a): Placement => ({ start: amount(a?.start, 0, 7200) ?? 0, volume: amount(a?.volume, 0, 4), fadeIn: amount(a?.fadeIn, 0, 60), fadeOut: amount(a?.fadeOut, 0, 60), duration: amount(a?.duration, 0.05, 7200) })) }
+}
+/** The person's own starting point for a new project. */
+function fresh() { const [width, height] = app.size.split('x').map(Number); return { width, height, fps: app.fps, duration: app.length, desktop: { style: app.style, bar: false, clock: '9:41', app: 'Finder' } } }
+/** Opening another project now would lose a sound that has already been paid for. */
+function settled() {
+  if (sound.busy) throw new EditError('Wait for the sound to finish generating, then switch projects.')
+  if (gpt.state.imaging) throw new EditError('Wait for the image to finish, then switch projects.')
+  if (store.locked) throw new EditError('Projects are being moved. Try again in a moment.')
+  if (working()) throw new EditError('The assistant is still working on this project. Wait for it to finish, or stop it first.')
+}
+async function exportsReady() { try { await mkdir(EXPORTS, { recursive: true }) } catch { throw new EditError(`The exports folder "${EXPORTS}" cannot be reached. Connect its drive, or choose another folder in Settings.`) } }
+
+/** Asks the desktop app for something only it can do: the system's folder window, or the Trash. */
+const questions = new Map<number, (v: unknown) => void>()
+let asked = 0
+type Wish = 'folder' | 'trash' | 'open' | 'attention' | 'sources' | 'screen-settings' | 'record' | 'recorded' | 'update' | 'theme'
+function askDesktop(what: Wish, target: string) {
+  if (!process.env.CUELIGHT_DESKTOP || !process.send) return Promise.resolve(undefined)
+  return new Promise<unknown>(ok => { questions.set(++asked, ok); process.send!({ ask: asked, what, path: target }) })
+}
+async function deleteProject(id: string) {
+  settled(); await store.read(id)
+  if (exporting.status === 'running') throw new EditError('Wait for the export to finish, then delete the project.')
+  if (id === store.project.id) {
+    if (store.importing) throw new EditError('Wait for the import to finish, then delete the project.')
+    const next = (await store.list()).find(p => p.id !== id)
+    if (next) await store.open(next.id); else await store.create('Untitled', fresh())
+  }
+  const dir = store.dir(id)
+  if (await askDesktop('trash', dir) !== true) { const bin = path.join(PROJECTS, 'Deleted projects'); await mkdir(bin, { recursive: true }); await rename(dir, path.join(bin, `${id} ${Date.now()}`)) }
+}
+async function changeFolder(kind: Kind, wanted: unknown, move: boolean) {
+  const dir = await checkFolder(kind, wanted)
+  if (kind === 'exports') { if (exporting.status === 'running') throw new EditError('Wait for the export to finish first.'); await useFolder(kind, dir); shareFolders(); return { left: 0 } }
+  if (dir === PROJECTS) { await useFolder(kind, dir); shareFolders(); return { left: 0 } }
+  settled()
+  if (exporting.status === 'running' || store.importing || working()) throw new EditError('Wait for the export, import or assistant to finish first.')
+  const was = store.project.id, from = PROJECTS
+  let left = 0
+  store.locked = true
+  try {
+    await store.close()
+    if (store.saveError) throw new EditError(store.saveError)
+    if (move) for (const p of await store.list()) await moveFolder(path.join(from, p.id), path.join(dir, p.id)).catch(e => { left++; console.warn(`${p.id} was not moved: ${e.message}`) })
+    await useFolder(kind, dir)
+  } finally { store.locked = false }
+  await store.open(was).catch(() => store.openLatest())
+  shareFolders(); return { left }
+}
+function shareFolders() { const s = JSON.stringify({ folders: folderState() }); for (const c of sockets.clients) if (c.readyState === 1) c.send(s) }
+const thumbs = new Map<string, Buffer>()
+/** A small picture of a project, from the first moment that has something on screen. */
+async function thumb(id: string) {
+  const p = id === store.project.id ? store.project : await store.read(id), key = `${id} ${(await stat(path.join(store.dir(id), 'project.json'))).mtimeMs}`, hit = thumbs.get(key)
+  if (hit) return hit
+  const d = p.settings.duration, t = [d * 0.35, ...p.layers.map(l => l.start + l.duration / 2)].find(t => t <= d && p.layers.some(l => l.type !== 'cursor' && isLive(p, l, t))) ?? 0
+  const jpg = await (await still(p, t, p.settings.width >= p.settings.height ? 480 : 270)).canvas.encode('jpeg', 82)
+  if (thumbs.size > 200) thumbs.clear()
+  thumbs.set(key, jpg); return jpg
+}
+const source = (v: unknown): Source => v === 'claude' ? 'claude' : 'you'
+
+async function sendFile(req: IncomingMessage, res: ServerResponse, root: string, name: string, cache = 'no-cache') {
+  const file = path.resolve(root, name)
+  if (file !== root && !file.startsWith(root + path.sep)) return send(res, 404, { error: 'Not found' })
+  const info = await stat(file).catch(() => null)
+  if (!info?.isFile()) return send(res, 404, { error: 'Not found' })
+  const head: http.OutgoingHttpHeaders = { 'Content-Type': TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream', 'Cache-Control': cache, 'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff' }
+  const m = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/)
+  let start = 0, end = info.size - 1
+  if (m && (m[1] || m[2])) {
+    start = m[1] ? +m[1] : Math.max(0, info.size - +m[2]); if (m[1] && m[2]) end = Math.min(end, +m[2])
+    if (start > end) { res.writeHead(416, { 'Content-Range': `bytes */${info.size}` }); return res.end() }
+    head['Content-Range'] = `bytes ${start}-${end}/${info.size}`
+  }
+  head['Content-Length'] = Math.max(0, end - start + 1)
+  res.writeHead(m ? 206 : 200, head)
+  if (!info.size || req.method === 'HEAD') return res.end()
+  await pipeline(createReadStream(file, { start, end }), res).catch(() => {})
+}
+function send(res: ServerResponse, code: number, data: unknown) { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)) }
+
+/** Only this computer's own editor may talk to the server; other websites open in the browser may not. */
+function trusted(req: IncomingMessage) {
+  const hosts = [`127.0.0.1:${PORT}`, `localhost:${PORT}`]
+  return hosts.includes(req.headers.host ?? '') && (!req.headers.origin || hosts.some(h => req.headers.origin === `http://${h}`))
+}
+
+async function upload(req: IncomingMessage, name: string) {
+  if (!isMedia(name)) throw new EditError(`"${name}" is not a supported image, sound or video file.`)
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'cuelight-'))
+  try { const file = path.join(dir, 'upload' + path.extname(name).toLowerCase()); await pipeline(req, createWriteStream(file)); return await store.importFile(file, name) }
+  finally { await rm(dir, { recursive: true, force: true }).catch(() => {}) }
+}
+
+async function route(req: IncomingMessage, res: ServerResponse) {
+  const url = new URL(req.url ?? '/', 'http://x'), at = `${req.method} ${url.pathname}`
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    if (url.pathname.startsWith('/media/')) return sendFile(req, res, path.join(store.dir(), 'assets'), decodeURIComponent(url.pathname.slice(7)), 'max-age=31536000')
+    if (url.pathname.startsWith('/exports/')) return sendFile(req, res, EXPORTS, decodeURIComponent(url.pathname.slice(9)))
+    if (url.pathname.startsWith('/font/')) { const f = FONT_FILES[decodeURIComponent(url.pathname.slice(6))]; return f ? sendFile(req, res, FONTS, f, 'max-age=31536000') : send(res, 404, {}) }
+    if (!url.pathname.startsWith('/api/')) return sendFile(req, res, DIST, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1)))
+  }
+  switch (at) {
+    case 'GET /api/state': return send(res, 200, { ...store.state(), exporting, working: working() })
+    case 'GET /api/apps': return send(res, 200, { apps: await listApps(entry()), entry: entry() })
+    case 'GET /api/sound': return send(res, 200, sound.state)
+    case 'GET /api/projects': return send(res, 200, await store.list())
+    case 'GET /api/projects/thumb': { const jpg = await thumb(url.searchParams.get('id') ?? ''); res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=31536000' }); return res.end(jpg) }
+    case 'GET /api/projects/assets': return send(res, 200, (await store.read(url.searchParams.get('id') ?? '')).assets)
+    case 'GET /api/projects/media': { const id = url.searchParams.get('id') ?? ''; await store.read(id); return sendFile(req, res, path.join(store.dir(id), 'assets'), url.searchParams.get('file') ?? '', 'max-age=3600') }
+    case 'GET /api/encoders': return send(res, 200, (await encoders()).map(({ id, label }) => ({ id, label })))
+    case 'GET /api/snapshot': {
+      const { canvas } = await still(store.project, Number(url.searchParams.get('t')) || 0, store.project.settings.width)
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Disposition': 'attachment; filename="frame.png"' }); return res.end(await canvas.encode('png'))
+    }
+    case 'POST /api/assets': return send(res, 200, await upload(req, url.searchParams.get('name') ?? ''))
+  }
+  if (req.method !== 'POST') return send(res, 404, { error: 'Not found' })
+  const b = await body(req)
+  switch (at) {
+    case 'POST /api/edit':
+      if (!Array.isArray(b.edits)) throw new EditError('"edits" must be a list.')
+      store.edit(b.edits, String(b.label ?? '').slice(0, 120), source(b.source)); return send(res, 200, { revision: store.revision })
+    case 'POST /api/undo': return send(res, 200, { entry: store.undo() })
+    case 'POST /api/redo': return send(res, 200, { entry: store.redo() })
+    case 'POST /api/projects/create': settled(); await store.create(String(b.name || 'Untitled').slice(0, 120), fresh()); return send(res, 200, { id: store.project.id })
+    case 'POST /api/projects/open': settled(); await store.open(String(b.id)); return send(res, 200, { id: store.project.id })
+    case 'POST /api/projects/rename': { const name = String(b.name ?? '').trim().slice(0, 120); if (!name) throw new EditError('Give the project a name.'); settled(); await store.rename(String(b.id), name); return send(res, 200, {}) }
+    case 'POST /api/projects/duplicate': settled(); return send(res, 200, { id: await store.duplicate(String(b.id)) })
+    case 'POST /api/projects/delete': await deleteProject(String(b.id)); return send(res, 200, {})
+    case 'POST /api/folders/pick': { const got = await askDesktop('folder', b.kind === 'exports' ? EXPORTS : PROJECTS); return send(res, 200, { path: typeof got === 'string' ? got : null }) }
+    case 'POST /api/folders': return send(res, 200, await changeFolder(b.kind === 'exports' ? 'exports' : 'projects', b.path, b.move === true))
+    case 'POST /api/folders/show': if (b.kind === 'projects') openIt(PROJECTS); else { await exportsReady(); openIt(EXPORTS) } return send(res, 200, {})
+    case 'POST /api/frames': {
+      const times = Array.isArray(b.times) ? b.times.map(Number).filter(Number.isFinite) : []
+      return send(res, 200, await frames(times.length ? times : [0], Math.min(1920, Math.max(160, Number(b.width) || 960))))
+    }
+    case 'POST /api/assets/path': {
+      const file = String(b.path)
+      if (!path.isAbsolute(file) || !(await stat(file).catch(() => null))?.isFile()) throw new EditError(`There is no file at "${file}". Give its full path.`)
+      return send(res, 200, await store.importFile(file, path.basename(file)))
+    }
+    case 'POST /api/assets/from-project': return send(res, 200, await store.importFrom(String(b.id), Array.isArray(b.assets) ? b.assets.map(String) : []))
+    case 'POST /api/assets/svg': {
+      const { Readable } = await import('node:stream')
+      return send(res, 200, await upload(Readable.from([Buffer.from(String(b.svg))]) as IncomingMessage, safeName(String(b.name || 'drawing')).replace(/\.svg$/i, '') + '.svg'))
+    }
+    case 'POST /api/settings': await change(b); return send(res, 200, {})
+    case 'POST /api/sound/key': {
+      const key = String(b.key ?? '')
+      await sound.connect(key)
+      // The desktop app keeps the key in the system's protected storage and answers with "keySaved".
+      process.send?.({ saveKey: key.trim() }); return send(res, 200, {})
+    }
+    case 'POST /api/sound/forget': sound.forget(); process.send?.({ saveKey: null }); return send(res, 200, {})
+    case 'POST /api/sound/refresh': try { await sound.refresh() } catch (e) { throw new EditError((e as Error).message) } return send(res, 200, {})
+    case 'POST /api/sound/prefs': await sound.setPrefs(b); return send(res, 200, {})
+    case 'POST /api/sound/generate': {
+      const items = (Array.isArray(b.items) ? b.items.slice(0, 30) : []).map(soundItem)
+      if (!items.length) throw new EditError('There is nothing to generate.')
+      return send(res, 200, await sound.generate(items, String(b.label || 'Add sound').slice(0, 120), source(b.source)))
+    }
+    case 'POST /api/assistant/usage': await helper().readUsage(5000); return send(res, 200, {})
+    case 'POST /api/assistant/set-up': void assistant.setUp(); return send(res, 200, {})
+    case 'POST /api/update': await askDesktop('update', b.do === 'install' ? 'install' : 'check'); return send(res, 200, {})
+    case 'POST /api/assistant/check': await helper().check(); return send(res, 200, {})
+    case 'POST /api/assistant/sign-in': await helper().signIn(); return send(res, 200, {})
+    case 'POST /api/chatgpt/check': await gpt.check(); return send(res, 200, {})
+    case 'POST /api/chatgpt/sign-in': await gpt.signIn(); return send(res, 200, {})
+    case 'POST /api/chatgpt/cancel': await gpt.cancelSignIn(); return send(res, 200, {})
+    case 'POST /api/chatgpt/sign-out': await gpt.signOut(); return send(res, 200, {})
+    case 'POST /api/image': {
+      const prompt = String(b.prompt ?? '').trim().slice(0, 4000), shape = b.shape === 'tall' || b.shape === 'square' ? b.shape : 'wide'
+      if (!prompt) throw new EditError('Describe the image first.')
+      if (source(b.source) === 'claude' && !app.aiImages) throw new EditError('The user has turned off image generation for the assistant. Draw it with create_visual instead.')
+      if (store.locked) settled()
+      const file = await gpt.image(prompt, { shape, transparent: b.transparent === true }).catch(e => { throw new EditError((e as Error).message) })
+      try { return send(res, 200, await store.importFile(file, `${safeName(String(b.name || prompt.split(/\s+/).slice(0, 6).join(' ')).slice(0, 60), 'Image')}.png`)) } finally { await rm(file, { force: true }).catch(() => {}) }
+    }
+    case 'POST /api/assistant/stop': halt(); return send(res, 200, {})
+    case 'POST /api/assistant/new': halt(); helper().reset(); work.clear(); return send(res, 200, {})
+    case 'POST /api/assistant/tasks': work.setTasks((Array.isArray(b.tasks) ? b.tasks.slice(0, 20) : []).map((t): Task => ({ text: String(t?.text ?? '').slice(0, 100), state: t?.state === 'done' || t?.state === 'doing' ? t.state : 'todo' }))); return send(res, 200, {})
+    case 'POST /api/assistant/ask': {
+      if (!working()) throw new EditError('There is no request to ask about.')
+      const wait = work.ask({ text: String(b.question ?? '').slice(0, 300), many: b.many === true, options: (Array.isArray(b.options) ? b.options.slice(0, 6) : []).map(o => ({ label: String(o?.label ?? '').slice(0, 60), detail: String(o?.detail ?? '').slice(0, 140) })) }), id = work.question!.id
+      void askDesktop('attention', 'question')
+      // If the assistant goes away, its question goes too.
+      res.on('close', () => { if (work.question?.id === id) work.drop() })
+      return send(res, 200, { answer: await wait })
+    }
+    case 'POST /api/assistant/answer': if (!work.answer(String(b.id), String(b.text ?? '').trim().slice(0, 2000) || 'Use your own judgment.')) throw new EditError('That question is no longer open.'); return send(res, 200, {})
+    case 'POST /api/apps/seen': visit(String(b.app ?? 'Another app').slice(0, 60), String(b.step ?? '').slice(0, 120)); return send(res, 200, {})
+    case 'POST /api/apps/connect': {
+      const { done, failed } = await connectApp(String(b.id), b.remove === true ? null : entry()).catch(e => { throw new EditError(e.message) })
+      if (failed.length) throw new EditError(`This settings file could not be read, so it was left alone: ${failed.join(', ')}. Add the setup below by hand.`)
+      return send(res, 200, { done })
+    }
+    case 'POST /api/record/sources': { const list = await askDesktop('sources', 'all'); return send(res, 200, list ?? { desktop: false, sources: [] }) }
+    case 'POST /api/record/settings': await askDesktop('screen-settings', 'all'); return send(res, 200, {})
+    case 'POST /api/record/start': return send(res, 200, { ok: await askDesktop('record', String(b.id ?? 'none')) === true })
+    case 'POST /api/record/stop': return send(res, 200, await askDesktop('recorded', 'all') ?? { mouse: [], area: null })
+    case 'POST /api/assistant/model': { const other = app.provider === 'chatgpt', model = String(b.model ?? (other ? app.gptModel : app.model)); await change({ [other ? 'gptModel' : 'model']: model, ...(typeof b.effort === 'string' ? { levels: { ...app.levels, [`${app.provider}:${model}`]: b.effort } } : {}) }) } return send(res, 200, {})
+    case 'POST /api/assistant/continue':
+    case 'POST /api/assistant/send': {
+      if (working()) throw new EditError('The assistant is still working. Wait for it to finish, or stop it first.')
+      const again = at.endsWith('continue'), where = () => scene(b)
+      if (again && !work.request) throw new EditError('There is nothing left to finish.')
+      sound.newRequest()
+      if (again) { await converse(work.nudge(true), where, 'Picked up where it stopped'); return send(res, 200, {}) }
+      const text = String(b.text ?? '').slice(0, 20000), left = text.trim() ? work.begin(text) : []
+await converse(text, () => ({ ...scene(b), before: left.length ? `An earlier request was cut off with these steps left: ${left.join('; ')}. If the message below is about that work, call set_tasks with what is left and finish it.` : '' }))
+      return send(res, 200, {})
+    }
+    case 'POST /api/export': await startExport(b); return send(res, 200, exporting)
+    case 'POST /api/export/cancel': cancelExport(); return send(res, 200, exporting)
+    case 'POST /api/export/reveal': await exportsReady(); openIt(EXPORTS); return send(res, 200, {})
+  }
+  send(res, 404, { error: 'Not found' })
+}
+/** What the person has selected and where they are, as the assistant is told it. */
+function scene(b: Record<string, unknown>): Context {
+  const p = store.project, l = p.layers.find(l => l.id === b.selected), q = sound.state
+  return { project: p.settings.name, playhead: Number(b.playhead) || 0, selected: Array.isArray(b.selected) ? b.selected.slice(0, 100).join(', ').slice(0, 3000) : l ? `${l.id} (${l.type})` : String(b.selected ?? '').slice(0, 80) || 'nothing',
+    sound: q.account !== 'ready' ? 'not connected' : q.prefs.autoEffects ? 'add effects by default' : 'only when asked', images: !app.aiImages ? 'turned off' : gpt.connected ? 'available' : 'not connected' }
+}
+async function change(patch: { provider?: unknown; [k: string]: unknown }) {
+  if (patch.provider && patch.provider !== app.provider && working()) {
+    if (patch.stop !== true) throw new EditError('The assistant is still working. Stop it before switching.')
+    halt()
+  }
+  const theme = app.theme, saved = saveApp(patch), s = JSON.stringify({ settings: app })
+  if (app.theme !== theme) void askDesktop('theme', app.theme)
+  useModels()
+  for (const c of sockets.clients) if (c.readyState === 1) c.send(s)
+  tell(); await saved
+}
+function openIt(target: string) {
+  const [cmd, args] = process.platform === 'win32' ? ['explorer.exe', [target]] as const : process.platform === 'darwin' ? ['open', [target]] as const : ['xdg-open', [target]] as const
+  spawn(cmd, args, { detached: true, stdio: 'ignore' }).on('error', () => {}).unref()
+}
+
+const server = http.createServer((req, res) => {
+  if (!trusted(req)) return send(res, 403, { error: 'Open the editor from this computer.' })
+  route(req, res).catch(e => {
+    if (!(e instanceof EditError)) console.error(e)
+    if (!res.headersSent) send(res, e instanceof EditError ? 400 : 500, { error: e?.message ?? 'Something went wrong.' }); else res.destroy()
+  })
+})
+const sockets = new WebSocketServer({ noServer: true })
+server.on('upgrade', (req, socket, head) => {
+  if (!trusted(req)) return socket.destroy()
+  sockets.handleUpgrade(req, socket, head, ws => { ws.on('error', () => {}); ws.send(JSON.stringify({ settings: app })); if (update) ws.send(JSON.stringify({ update })); ws.send(JSON.stringify({ folders: folderState() })); ws.send(snapshot()); ws.send(talk()); ws.send(JSON.stringify({ sound: sound.state })) })
+})
+const snapshot = () => JSON.stringify({ ...store.state(), exporting })
+const talk = () => JSON.stringify({ assistant: { ...helper().state, busy: working(), tasks: work.tasks, question: work.question, unfinished: !working() && !!work.request && work.left.length > 0, provider: app.provider, visitors: [...visitors.values()].filter(v => Date.now() - v.at < 75000).sort((a, b) => b.at - a.at) }, chatgpt: { ...gpt.state, messages: [] } })
+let telling = false
+function tell() {
+  if (gpt.connected ? !section('chatgpt') : section('chatgpt') && gpt.state.account === 'out' && !gpt.state.detail) void saveSection({ chatgpt: gpt.connected })
+  if (telling) return
+  telling = true
+  setTimeout(() => { telling = false; const s = talk(); for (const c of sockets.clients) if (c.readyState === 1) c.send(s) }, 40)
+}
+let sounding = false
+function tellSound() {
+  if (sounding) return
+  sounding = true
+  setTimeout(() => { sounding = false; const s = JSON.stringify({ sound: sound.state }); for (const c of sockets.clients) if (c.readyState === 1) c.send(s) }, 15)
+}
+let queued = false
+let conversationFor = ''
+function broadcast() {
+  if (queued) return
+  queued = true
+  setTimeout(() => { queued = false; const s = snapshot(); for (const c of sockets.clients) if (c.readyState === 1) c.send(s) }, 15)
+}
+store.onChange = () => {
+  // A conversation is about one project, so opening another starts fresh.
+  if (conversationFor && conversationFor !== store.project.id) { halt(); work.clear(); assistant.reset(); gpt.reset() }
+  conversationFor = store.project.id
+  broadcast()
+}
+
+await loadSettings(); await loadFolders(); sound.loadPrefs(); useModels()
+await store.openLatest()
+let update: Update | null = null
+// Looks shortly after opening, then a few times a day.
+const look = () => { if (app.updates) void askDesktop('update', 'check') }
+if (process.env.CUELIGHT_DESKTOP) { setTimeout(look, 8000).unref(); setInterval(look, 4 * 3600e3).unref() }
+process.on('message', (m: { update?: Update; key?: string; keySaved?: boolean; answer?: number; value?: unknown }) => {
+  // Its first word means it is listening.
+  if (m?.update && !update) void askDesktop('theme', app.theme)
+  if (m?.update) { update = m.update; const s = JSON.stringify({ update }); for (const c of sockets.clients) if (c.readyState === 1) c.send(s) }
+  if (typeof m?.answer === 'number') { questions.get(m.answer)?.(m.value); questions.delete(m.answer) }
+  if (typeof m?.key === 'string') void sound.connect(m.key, 'system', true).catch(() => {})
+  if (typeof m?.keySaved === 'boolean') sound.setSaved(m.keySaved ? 'system' : 'session')
+})
+server.on('error', (e: NodeJS.ErrnoException) => {
+  if (e.code !== 'EADDRINUSE') throw e
+  console.error(`Port ${PORT} is busy. Cuelight may already be running at http://localhost:${PORT}`); process.exit(1)
+})
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`Cuelight is running at http://localhost:${PORT}\nLeave this window open while you edit. Press Ctrl+C to stop.`)
+  if (process.argv.includes('--open')) openIt(`http://localhost:${PORT}`)
+  void encoders()
+  // Known in advance, so Claude can offer images too. Only looked up once an account has been connected here.
+  if (section('chatgpt') || app.provider === 'chatgpt') void gpt.check()
+  process.send?.({ ready: PORT })
+})
+for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, quit)
+// The desktop app starts this server, and closing the app must close it too.
+process.on('disconnect', quit)
+setInterval(() => { if ([...visitors.values()].some(v => Date.now() - v.at > 70000 && Date.now() - v.at < 120000)) tell() }, 20000).unref()
+function quit() { halt(); assistant.stop(); gpt.close(); cancelExport(); void Promise.all([store.close(), settingsSaved()]).finally(() => process.exit(0)) }

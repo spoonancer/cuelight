@@ -1,0 +1,122 @@
+# Cuelight
+
+A video editor for videos that look like a computer desktop performing. Windows open, a mouse drags and closes them, and a camera follows along. You and an AI assistant edit the same project, and you see its changes as they happen.
+
+Works on Macs with Apple silicon and on Windows 10 and 11 (64-bit).
+
+![The Cuelight editor](docs/editor.jpg)
+
+## Install
+
+Download the newest installer from [Releases](https://github.com/spoonancer/cuelight/releases/latest).
+
+**Mac:** open the `.dmg` and drag Cuelight into Applications. The first time you open it, macOS says it can't check the app. Go to System Settings > Privacy & Security, scroll down and choose Open Anyway.
+
+**Windows:** run the `.exe`. If Windows shows a blue warning, choose More info, then Run anyway.
+
+These warnings appear because Cuelight isn't signed with a paid developer certificate. If you'd rather not trust an unsigned app, you can [build it yourself](#build-it-yourself).
+
+### Updates
+
+Cuelight looks for a new version when it opens and every few hours, and downloads it in the background. An **Update** button appears when it's ready.
+
+- **Windows** installs it when you press the button, or by itself the next time you close Cuelight.
+- **Mac:** press the button, then drag Cuelight into Applications and choose Replace. macOS only allows fully automatic updates for apps signed with a paid Apple certificate. You may have to allow it under Privacy & Security, and allow screen recording, again.
+
+You can turn automatic downloads off, or check by hand, in Settings > Updates.
+
+## Make a video by hand
+
+- **Add things** with the buttons on the left. They appear at the playhead. Click one in the picture to move or resize it.
+- **Files:** click a file to preview it. Press **+** or drag it to the timeline to use it.
+- **Animate:** select something, then use the buttons under **Animate from the playhead**. Or press **Moving it**, **Resizing it** or **Turning it** and act it out: hold the mouse button and move, and Cuelight plays back exactly what you did.
+- **Mouse:** choose **Click on**, **Move to**, **Drag a window** or **Close a window**, then point at the picture.
+- **Camera:** press **Camera** and drag the frame over what you want to see. Pull a corner to zoom, or click a window to fill the picture with it.
+- **Record screen** captures a real screen or window, with your voice or the computer's sound if you want. In the app, the mouse is recorded separately, so you can smooth or hide it later. On a Mac, allow Cuelight under Privacy & Security > Screen & System Audio Recording first.
+
+## The assistant
+
+Choose who to edit with at the top of the panel.
+
+**Claude** runs [Claude Code](https://code.claude.com), Anthropic's own program, with your own Claude plan. Press **Set up Claude** once to download it from Anthropic's official package (about 160 MB), then **Open sign-in**. You sign in with Claude Code itself, so Cuelight never sees your account.
+
+**ChatGPT** runs OpenAI's open-source [Codex](https://github.com/openai/codex) engine with your own ChatGPT plan. Press **Open sign-in** and finish in your browser.
+
+**Other** connects any AI app that supports MCP, such as Cursor, VS Code, Windsurf, Gemini CLI, LM Studio or the Claude app. You talk to it there, and its edits appear in Cuelight. Keep Cuelight open while you use it.
+
+Claude and ChatGPT use your plan, not paid API credits:
+
+- API keys are never passed on.
+- Before each message Cuelight checks that you're signed in with a plan, and sends nothing if you aren't.
+- It stops at your plan's limit. It also stops close to the limit if your account has paid credits turned on. To rule out paid usage completely, turn credits off in your account settings.
+
+The assistant asks when something important is unclear, keeps a list of steps, and carries on by itself if a reply ends before the steps are done. In the panel it can only use Cuelight's editing tools. It can't open your files or run commands.
+
+It draws pictures with code by default. With ChatGPT connected it can also generate images, which use more of your plan. You can turn that off in Settings > Assistant.
+
+## Sound
+
+Import sounds, record your voice, or generate effects, music and voiceovers with ElevenLabs. Add your key in Settings > ElevenLabs. The app encrypts it with your computer's own key storage. You see the credits left and the cost before you generate.
+
+## Projects
+
+Projects are saved in `Cuelight/Projects` and videos in `Cuelight/Exports`, inside your Movies folder (Videos on Windows). Change that in Settings > Save locations.
+
+Each project is one folder, media included. To move one to another computer, close Cuelight, copy the folder to the same place there, and open it from **Projects**.
+
+## Keys
+
+| Key | Does |
+| --- | --- |
+| Space | Play or pause |
+| ← → | One frame (ten with Shift) |
+| F | Full screen |
+| S | Split at the playhead |
+| M | Add a section |
+| Shift while resizing | Keep the shape |
+| Shift while moving | Move in a straight line |
+| Alt while dragging | Turn snapping off |
+| Drag over empty timeline | Select several blocks |
+| Shift-click | Add a block to the selection, or take it out |
+| ⌘/Ctrl A | Select every block |
+| Delete | Delete what is selected |
+| ⌘/Ctrl D | Duplicate |
+| ⌘/Ctrl Z, ⇧⌘/Ctrl Shift Z | Undo, redo |
+
+## Build it yourself
+
+You need [Node.js](https://nodejs.org) 22.18 or newer.
+
+```bash
+git clone https://github.com/spoonancer/cuelight.git
+cd cuelight
+npm install
+```
+
+| Command | Does |
+| --- | --- |
+| `npm start` | Opens the editor in your browser. Use Chrome or Edge. |
+| `npm run package:mac` | Builds the Mac installer. Needs a Mac. |
+| `npm run package:win` | Builds the Windows installer. Works on Windows or a Mac. |
+| `npm test` | Runs every check, including real exports |
+| `npm run typecheck` | Checks the types |
+| `npm run doctor` | Lists the video encoders that work on this computer |
+
+Installers are saved in `release`. Run `npm install` on each computer instead of copying `node_modules`.
+
+### Where things are
+
+- `shared/`: the project format, edits, motion and renderer. The preview and exporter run the same drawing code.
+- `server/`: the local server, exporter, assistants and `mcp.ts`, the connection AI apps use. It only accepts requests from this computer.
+- `web/`: the editor.
+- `desktop/`: the app window, screen recorder and updater.
+
+### Publish a new version
+
+1. Raise `version` in `package.json`, then run `npm install`.
+2. Run `npm test`, `npm run package:mac` and `npm run package:win`.
+3. Make a GitHub release tagged with the version, such as `v0.2.1`, and attach the new `.dmg`, the `.exe`, `latest-mac.yml` and `latest.yml` from `release`. Installed copies find it through those two `.yml` files.
+
+## Other people's work
+
+Cuelight is not made or endorsed by Anthropic, OpenAI or ElevenLabs. The installers include [FFmpeg](https://ffmpeg.org) (GPL 3, built by [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static)) and OpenAI Codex (Apache 2.0), unchanged and with their licenses. Claude Code is not included and has [its own terms](https://code.claude.com/docs/en/legal-and-compliance).

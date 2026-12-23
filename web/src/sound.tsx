@@ -1,0 +1,132 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { AudioLines, KeyRound, LoaderCircle, Mic, Music, Pause, Play, Search, Upload, X } from 'lucide-react'
+import { EFFECT_MODELS, estimate, letters, modelFor, MUSIC_MODELS, remaining, type SoundKind, type SoundPrefs, type SoundRequest, type SoundState } from '../../shared/sound.ts'
+import { importFiles, notify, placeAsset, post, sounds, subscribe, useView } from './client.ts'
+import { mediaUrl, player } from './player.ts'
+import { clock } from './timeline.tsx'
+
+export type SoundTab = SoundKind | 'account'
+const TABS: [SoundTab, string, typeof Music][] = [['effect', 'Sound effect', AudioLines], ['music', 'Music', Music], ['speech', 'Voiceover', Mic], ['account', 'Account', KeyRound]]
+const n = (x: number) => Math.round(x).toLocaleString()
+export const useSound = () => useSyncExternalStore(subscribe, sounds)
+export const openSound = (tab: SoundTab) => dispatchEvent(new CustomEvent('sound', { detail: tab }))
+export const uploadSound = async (files: File[]) => { const at = player.time; for (const a of await importFiles(files)) await placeAsset(a, at) }
+const AUDIO = 'audio/*,.mp3,.wav,.m4a,.aac,.flac,.ogg,.opus,.aif,.aiff,.wma,.caf'
+const setPrefs = (p: Partial<SoundPrefs>) => post('/api/sound/prefs', p).catch(e => notify(e.message, true))
+
+/** Shortcuts beside the timeline's other building blocks. */
+export function SoundButtons() {
+  return <><h2>Sound</h2><div className="kinds two">
+    <label className="button"><Upload />Upload<input type="file" multiple hidden accept={AUDIO} onChange={e => { void uploadSound([...e.target.files ?? []]); e.target.value = '' }} /></label>
+    <button onClick={() => openSound('effect')}><AudioLines />Effect</button><button onClick={() => openSound('music')}><Music />Music</button><button onClick={() => openSound('speech')}><Mic />Voiceover</button>
+  </div></>
+}
+
+function Credits({ s, cost = 0 }: { s: SoundState; cost?: number }) {
+  const left = remaining(s)
+  if (left === null || !s.limit) return <p className="hint">Credits left can't be shown, because this key isn't allowed to read them. Turn on User access for the key in ElevenLabs.</p>
+  const used = s.used! / s.limit * 100, next = Math.min(100 - used, cost / s.limit * 100)
+  return <div className="credits"><div className="bar" role="meter" aria-label="ElevenLabs credits used" aria-valuemin={0} aria-valuemax={s.limit} aria-valuenow={s.used!}><i style={{ width: `${used}%` }} /><b style={{ width: `${next}%` }} /></div>
+    <p><strong>{n(left)}</strong> of {n(s.limit)} credits left{s.resetsAt && <span>, resets {new Date(s.resetsAt * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>}</p></div>
+}
+
+/** One preview plays at a time. */
+function useListen() {
+  const audio = useRef<HTMLAudioElement | null>(null), [on, setOn] = useState('')
+  const stop = () => { audio.current?.pause(); audio.current = null; setOn('') }
+  useEffect(() => () => audio.current?.pause(), [])
+  return { on, listen: (id: string, url: string) => { if (on === id) return stop(); stop(); const a = audio.current = new Audio(url); setOn(id); a.onended = () => setOn(''); a.play().catch(() => { setOn(''); notify('That sound could not be played.', true) }) } }
+}
+
+function Voices({ s }: { s: SoundState }) {
+  const [find, setFind] = useState(''), { on, listen } = useListen()
+  const list = s.voices.filter(v => `${v.name} ${v.detail}`.toLowerCase().includes(find.toLowerCase().trim()))
+  if (!s.voices.length) return <p className="hint">{s.missing.includes('Voices') ? 'This key isn\'t allowed to list your voices. Turn on Voices access for it in ElevenLabs.' : 'This account has no voices yet. Add some in ElevenLabs, then refresh under Account.'}</p>
+  return <div className="voices"><label className="find"><Search /><input aria-label="Search voices" placeholder={`Search ${s.voices.length} voices`} value={find} onChange={e => setFind(e.target.value)} /></label>
+    <div role="radiogroup" aria-label="Voice">{list.map(v => <div key={v.id} className={v.id === s.prefs.voice ? 'voice on' : 'voice'}>
+      <label><input type="radio" name="voice" checked={v.id === s.prefs.voice} onChange={() => setPrefs({ voice: v.id })} /><span>{v.name}</span><small>{v.detail}</small></label>
+      {v.preview && <button className="icon" aria-label={on === v.id ? `Stop ${v.name}` : `Hear ${v.name}`} title={on === v.id ? 'Stop' : 'Hear this voice (free)'} onClick={() => listen(v.id, v.preview)}>{on === v.id ? <Pause /> : <Play />}</button>}</div>)}
+      {!list.length && <p className="hint">No voices match "{find}".</p>}</div></div>
+}
+
+function KeyForm({ s }: { s: SoundState }) {
+  const [key, setKey] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false)
+  return <form className="keyform" onSubmit={async e => {
+    e.preventDefault(); setBusy(true); setError('')
+    try { await post('/api/sound/key', { key }); setKey('') } catch (x) { setError((x as Error).message) } finally { setBusy(false) }
+  }}>
+    <label className="field"><span>{s.account === 'ready' ? 'Replace the API key' : 'ElevenLabs API key'}</span><input type="password" autoComplete="off" spellCheck={false} value={key} onChange={e => setKey(e.target.value)} placeholder="Paste your key" /></label>
+    <button className={s.account === 'ready' ? '' : 'primary'} disabled={busy || !key.trim()}>{busy ? 'Checking' : 'Connect'}</button>
+    {error && <p className="bad" role="alert">{error}</p>}
+  </form>
+}
+
+export function Account({ s }: { s: SoundState }) {
+  const [cap, setCap] = useState(String(s.prefs.cap))
+  if (s.account !== 'ready') return <div className="pane"><h3>Connect ElevenLabs</h3>
+    <p>Generated sound uses your own ElevenLabs account and its credits. Create a key in ElevenLabs under Developers &gt; API Keys, and allow Text to Speech, Sound Effects, Music, Voices, Models and User.</p>
+    {s.account === 'error' && <p className="bad" role="alert">{s.error} <button onClick={() => post('/api/sound/refresh').catch(e => notify(e.message, true))}>Try again</button></p>}
+    <KeyForm s={s} />
+    {s.account === 'error' && <button onClick={() => post('/api/sound/forget')}>Remove the saved key</button>}
+    <p className="hint">Your key is encrypted by your computer and only ever sent to ElevenLabs. The assistant can't see it.</p></div>
+  return <div className="pane">
+    <div className="connected"><div><h3>ElevenLabs is connected</h3><p className="hint">Key ending in {s.keyEnd}{s.tier && `, ${s.tier.replaceAll('_', ' ')} plan`}</p></div><button onClick={() => post('/api/sound/refresh').then(() => notify('Updated credits, voices and models.')).catch(e => notify(e.message, true))}>Refresh</button><button onClick={() => post('/api/sound/forget')}>Remove key</button></div>
+    <Credits s={s} />
+    <p className="hint">{s.saved === 'system' ? 'The key is encrypted on this computer using its built-in protected storage.' : 'This key is only kept until Cuelight closes, because protected storage isn\'t available here. The installed app can remember it.'}</p>
+    {s.missing.length > 0 && <p className="hint">This key has no access to: {s.missing.join(', ')}.</p>}
+    <h3>Assistant</h3>
+    <label className="check"><input type="checkbox" checked={s.prefs.autoEffects} onChange={e => setPrefs({ autoEffects: e.target.checked })} />Add sound effects to scenes it builds</label>
+    <label className="field short"><span>Most credits it can use for one request</span><input type="number" min={0} step={500} value={cap} onChange={e => setCap(e.target.value)} onBlur={() => { if (cap.trim() && +cap >= 0) void setPrefs({ cap: +cap }); else setCap(String(s.prefs.cap)) }} /></label>
+    <KeyForm s={s} /></div>
+}
+
+type Made = { name: string; assetId: string; seconds: number; credits: number }
+const COPY = {
+  effect: { label: 'Describe the sound', hint: 'Heavy wooden door creaks open slowly, then clicks shut', max: 450 },
+  music: { label: 'Describe the music', hint: 'Warm lo-fi beat with soft keys and vinyl crackle, relaxed, 80 BPM', max: 4000 },
+  speech: { label: 'Words to speak', hint: 'It started as a joke. By midnight, it was a product.', max: 100000 },
+}
+
+function Maker({ s, kind }: { s: SoundState; kind: SoundKind }) {
+  const { project: p } = useView()!, [text, setText] = useState(''), [seconds, setSeconds] = useState(kind === 'music' ? Math.min(600, Math.max(3, Math.round(p.settings.duration))) : 2), [auto, setAuto] = useState(false), [loop, setLoop] = useState(false), [vocals, setVocals] = useState(false)
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [made, setMade] = useState<Made | null>(null), { on, listen } = useListen()
+  const c = COPY[kind], speech = kind === 'speech', key = kind === 'effect' ? 'effectModel' : kind === 'music' ? 'musicModel' : 'speechModel'
+  const req: SoundRequest = { kind, text, seconds: speech || (kind === 'effect' && auto) ? undefined : seconds, loop, instrumental: !vocals }
+  const cost = estimate(s, req), left = remaining(s), model = s.models.find(m => m.id === modelFor(s, req)), over = speech && model ? letters(text) > model.maxText : false, short = left !== null && cost.credits > left
+  const models = speech ? s.models : kind === 'music' ? MUSIC_MODELS : EFFECT_MODELS, ready = !!text.trim() && !over && !short && !busy && (speech ? !!s.prefs.voice : seconds >= (kind === 'music' ? 3 : 0.5) && seconds <= (kind === 'music' ? 600 : 30))
+  const go = async () => {
+    setBusy(true); setError(''); setMade(null)
+    const at = Math.round(player.time * 100) / 100, what = kind === 'effect' ? 'sound effect' : kind === 'music' ? 'music' : 'voiceover'
+    try { const r = await post<{ sounds: Made[] }>('/api/sound/generate', { label: `Add ${what}`, items: [{ ...req, at: [{ start: at, volume: kind === 'music' ? 0.4 : 1, fadeOut: kind === 'music' ? 1.5 : 0 }] }] }); setMade(r.sounds[0]) }
+    catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
+  const asset = made && p.assets.find(a => a.id === made.assetId)
+  return <div className="pane">
+    <label className="field"><span>{c.label}</span><textarea rows={speech ? 5 : 3} maxLength={c.max} placeholder={c.hint} value={text} onChange={e => setText(e.target.value)} /></label>
+    <div className="fields">
+      <label className="field"><span>Model</span><select value={s.prefs[key]} onChange={e => setPrefs({ [key]: e.target.value })}>{models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+      {!speech && <label className="field"><span>Length (s)</span><input type="number" min={kind === 'music' ? 3 : 0.5} max={kind === 'music' ? 600 : 30} step={kind === 'music' ? 1 : 0.5} disabled={auto && kind === 'effect'} value={seconds} onChange={e => setSeconds(+e.target.value)} /></label>}
+      {kind === 'effect' && <><label className="check"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} />Let ElevenLabs choose the length</label><label className="check"><input type="checkbox" checked={loop} onChange={e => setLoop(e.target.checked)} />Loops smoothly, for backgrounds</label></>}
+      {kind === 'music' && <label className="check"><input type="checkbox" checked={vocals} onChange={e => setVocals(e.target.checked)} />Allow singing</label>}
+      {speech && <p className={over ? 'bad count' : 'hint count'}>{letters(text).toLocaleString()}{model && ` of ${model.maxText.toLocaleString()}`} characters</p>}
+    </div>
+    {speech && <Voices s={s} />}
+    <Credits s={s} cost={text.trim() || !speech ? cost.credits : 0} />
+    <div className="go"><p role="status">{busy ? 'Generating. You can close this and keep editing.' : speech && !text.trim() ? 'Write something to see what it will cost.' : <><strong>{cost.exact ? '' : 'About '}{n(cost.credits)} credits</strong>{left !== null && (short ? ', more than you have left' : `, leaving ${n(left - cost.credits)}`)}</>}</p>
+      <button className="primary" disabled={!ready} onClick={go}>{busy && <LoaderCircle className="spin" />}{busy ? 'Generating' : 'Generate'}</button></div>
+    {error && <p className="bad" role="alert">{error}</p>}
+    {made && <div className="made" role="status"><button className="icon" aria-label={on ? 'Stop' : 'Play'} disabled={!asset} onClick={() => listen(made.assetId, mediaUrl(asset!.file))}>{on ? <Pause /> : <Play />}</button><p>Added to the timeline, {clock(made.seconds)} long. Used {n(made.credits)} credits.</p></div>}
+  </div>
+}
+
+export function SoundDialog({ tab, setTab, close }: { tab: SoundTab; setTab: (t: SoundTab) => void; close: () => void }) {
+  const s = useSound(), said = useView()?.notice, ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => { player.pause(); ref.current!.showModal() }, [])
+  const need = !!s && tab !== 'account' && s.account !== 'ready'
+  return <dialog ref={ref} className="sound" onClose={close} onClick={e => { if (e.target === ref.current) ref.current!.close() }}><div className="sheet">
+    <header><h2>Sound</h2><button className="icon" aria-label="Close" onClick={() => ref.current!.close()}><X /></button></header>
+    <nav>{TABS.map(([id, name, Icon]) => <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}><Icon />{name}</button>)}</nav>
+    {!s ? null : need && s.account === 'checking' ? <p className="hint">Connecting to ElevenLabs</p> : need || tab === 'account' ? <Account s={s} key={s.account} /> : <Maker s={s} kind={tab as SoundKind} key={tab} />}
+    {said && <p className={said.bad ? 'bad' : 'hint'} role="status">{said.text}</p>}
+  </div></dialog>
+}

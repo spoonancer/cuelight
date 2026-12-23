@@ -1,0 +1,45 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { createRequire } from 'node:module'
+
+let bundled: string | null = null
+try { bundled = createRequire(import.meta.url)('ffmpeg-static') as string | null } catch { /* the installed app sets CUELIGHT_FFMPEG */ }
+export const FFMPEG = process.env.CUELIGHT_FFMPEG ?? bundled ?? 'ffmpeg'
+
+export function run(args: string[], timeout = 0): Promise<{ code: number; stdout: Buffer; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(FFMPEG, ['-hide_banner', '-nostdin', ...args], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const out: Buffer[] = []
+    let err = ''
+    const timer = timeout ? setTimeout(() => child.kill(), timeout) : undefined
+    child.stdout.on('data', d => out.push(d))
+    child.stderr.on('data', d => { err = (err + d).slice(-20000) })
+    child.on('error', reject)
+    child.on('close', code => { clearTimeout(timer); resolve({ code: code ?? 1, stdout: Buffer.concat(out), stderr: err }) })
+  })
+}
+
+export async function probe(file: string) {
+  const { stderr } = await run(['-i', file])
+  const d = stderr.match(/Duration: (\d+):(\d+):([\d.]+)/)
+  const video = stderr.split('\n').find(l => /Stream .*Video:/.test(l) && !/attached pic/.test(l))
+  return {
+    duration: d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : undefined,
+    fps: Number(video?.match(/([\d.]+) fps/)?.[1]) || undefined,
+    hasVideo: !!video, hasAudio: /Stream .*Audio:/.test(stderr),
+  }
+}
+
+export type Encoder = { id: string; label: string; args: string[] }
+const ENCODERS: Encoder[] = [
+  { id: 'h264_nvenc', label: 'NVIDIA NVENC', args: ['-c:v', 'h264_nvenc', '-preset', 'p5', '-rc', 'vbr', '-cq', '19', '-b:v', '0'] },
+  { id: 'h264_videotoolbox', label: 'Apple VideoToolbox', args: ['-c:v', 'h264_videotoolbox', '-q:v', '68', '-allow_sw', '1'] },
+  { id: 'libx264', label: 'x264 (processor)', args: ['-c:v', 'libx264', '-preset', 'fast', '-crf', '17'] },
+]
+let found: Promise<Encoder[]> | undefined
+/** Tries a tiny encode with each one, because an encoder being listed doesn't mean this computer has the hardware. */
+export const encoders = () => found ??= Promise.all(ENCODERS.map(async e => {
+  const r = await run(['-f', 'lavfi', '-i', 'color=c=red:s=640x360:r=30:d=0.2', ...e.args, '-pix_fmt', 'yuv420p', '-f', 'null', '-'], 15000).catch(() => null)
+  return r?.code === 0 ? e : null
+})).then(list => list.filter(e => e !== null))
+
+export const stop = (c: ChildProcess) => { try { c.stdin?.destroy(); c.kill() } catch { /* already gone */ } }

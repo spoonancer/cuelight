@@ -1,0 +1,174 @@
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { createRoot } from 'react-dom/client'
+import '@fontsource-variable/instrument-sans'
+import './style.css'
+import { Bot, Download, Camera, Expand, FolderOpen, Maximize2, Minimize2, MonitorDot, Plus, ImagePlus, LayoutGrid, Settings as Gear, Pause, Play, Redo2, SkipBack, Sparkles, Trash2, Undo2, Upload, Volume1, Volume2, VolumeX, X } from 'lucide-react'
+import { addLayer, appSettings, connect, current, dismiss, duplicatePicked, edit, enlarge, importFiles, keyName, notify, placeAsset, post, redo, removePicked, select, selectAll, setApp, setTool, subscribe, undo, useApp, useUpdate, useView } from './client.ts'
+import { assetUses } from '../../shared/edits.ts'
+import type { Asset } from '../../shared/schema.ts'
+import { loadFonts, mediaUrl, player, useMuted, usePlaying, useVolume } from './player.ts'
+import { Stage, STARTERS } from './stage.tsx'
+import { clock, ICONS, split, Timeline } from './timeline.tsx'
+import { addCamera, Inspector } from './inspector.tsx'
+import { openProjects, ProjectBrowser } from './projects.tsx'
+import { openSettings, SettingsDialog, type SettingsPage } from './settings.tsx'
+import { ImportFromProject } from './borrow.tsx'
+import { ImageDialog, openImage } from './image.tsx'
+import { PreviewDialog } from './preview.tsx'
+import { command, openRecorder, RecordDialog, RecorderBar } from './recorder.tsx'
+import { AssistantPanel } from './assistant.tsx'
+import { SoundButtons, SoundDialog, type SoundTab } from './sound.tsx'
+
+const NAMES: Record<string, string> = { text: 'Text', terminal: 'Terminal', browser: 'Browser', chat: 'Chat', code: 'Code', notification: 'Alert', shape: 'Shape', cursor: 'Mouse' }
+
+function Library() {
+  const { project: p, selected, busy } = useView()!
+  const take = async (files: File[]) => { const got = await importFiles(files); if (got.length) notify(got.length === 1 ? `Imported ${got[0].name}. Press + beside it to add it at the playhead, or drag it onto the timeline.` : `Imported ${got.length} files.`) }
+  const [doomed, setDoomed] = useState<string | null>(null), [shown, setShown] = useState<string | null>(null), [menu, setMenu] = useState(false), [from, setFrom] = useState(false), picker = useRef<HTMLInputElement>(null)
+  const remove = (a: Asset) => void edit([{ op: 'remove_asset', id: a.id }], `Delete ${a.name}`).then(() => { if (!current()?.project.assets.some(x => x.id === a.id)) notify(`Deleted ${a.name}. ${keyName('Z')} brings it back.`) })
+  return <aside className="library" aria-label="Add">
+    <h2>Add at the playhead</h2>
+    <div className="kinds">
+      {Object.keys(NAMES).map(k => { const Icon = ICONS[k as keyof typeof ICONS]; return <button key={k} onClick={() => addLayer({ x: p.settings.width / 2, y: p.settings.height / 2, ...STARTERS[k] }, player.time)}><Icon />{NAMES[k]}</button> })}
+      <button onClick={() => addCamera(p, selected)}><Camera />Camera</button>
+    </div>
+    <SoundButtons /><div className="kinds two solo"><button onClick={openRecorder} title="Record a window or the whole screen"><MonitorDot />Record screen</button></div>
+    <div className="fileshead"><h2>Files</h2></div><div className="kinds two files2"><button onClick={openImage} title="Make a picture with your ChatGPT plan"><ImagePlus />Create</button><div className="menu" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false) }} onKeyDown={e => { if (e.key === 'Escape' && menu) { e.stopPropagation(); setMenu(false) } }}>
+        <button aria-expanded={menu} aria-haspopup="menu" onClick={() => setMenu(!menu)}><Upload />Import</button>
+        {menu && <div role="menu"><button role="menuitem" autoFocus onClick={() => { setMenu(false); picker.current!.click() }}><Upload />From this computer</button><button role="menuitem" onClick={() => { setMenu(false); setFrom(true) }}><FolderOpen />From another project</button></div>}
+        <input ref={picker} type="file" multiple hidden accept="image/*,audio/*,video/*,.mkv" onChange={e => { void take([...e.target.files ?? []]); e.target.value = '' }} /></div></div>
+    {from && <ImportFromProject close={() => setFrom(false)} />}
+    {busy && <p className="hint" role="status">{busy}</p>}
+    {!p.assets.length && !busy && <p className="hint">Drop videos, pictures or sounds anywhere in this window.</p>}
+    <div className="files">{p.assets.map(a => <div className="file" key={a.id}>
+      <button title={`${a.name}\nClick to preview. Drag it onto the timeline to use it.`} draggable onDragStart={e => { e.dataTransfer.setData('application/x-cuelight-file', a.id); e.dataTransfer.effectAllowed = 'copy' }} onClick={() => setShown(a.id)}>
+        {a.kind === 'audio' ? <span className="thumb"><Volume2 /></span> : <img className="thumb" alt="" loading="lazy" src={mediaUrl(a.kind === 'video' ? `${a.id}.poster.png` : a.file)} onError={e => { e.currentTarget.style.visibility = 'hidden' }} />}
+        <span className="label"><span>{a.name}</span>{a.duration && <small>{clock(a.duration)}</small>}</span></button>
+      <button className="icon plus" aria-label={`Add ${a.name} at the playhead`} title="Add at the playhead" onClick={() => placeAsset(a, player.time)}><Plus /></button>
+      <button className="icon" aria-label={`Delete ${a.name}`} title="Delete this file" onClick={() => { const u = assetUses(p, a.id); if (u.clips || u.inside) setDoomed(a.id); else remove(a) }}><Trash2 /></button></div>)}</div>
+    {shown && <PreviewDialog id={shown} show={setShown} close={() => setShown(null)} />}
+    {doomed && <DeleteFile id={doomed} remove={remove} close={() => setDoomed(null)} />}
+  </aside>
+}
+
+function DeleteFile({ id, remove, close }: { id: string; remove: (a: Asset) => void; close: () => void }) {
+  const { project: p } = useView()!, ref = useRef<HTMLDialogElement>(null), a = p.assets.find(a => a.id === id), u = assetUses(p, id)
+  useEffect(() => { player.pause(); ref.current!.showModal() }, [])
+  return <dialog ref={ref} className="ask" onClose={close}><div className="sheet"><h2>Delete {a?.name}?</h2>
+    <p>{[u.clips && `This also removes ${u.clips === 1 ? 'the clip that uses' : `the ${u.clips} clips that use`} it on the timeline.`, u.inside && 'It will disappear from the wallpaper or browser window showing it.'].filter(Boolean).join(' ')} The original file on your computer is not touched.</p>
+    <footer><button autoFocus onClick={() => ref.current!.close()}>Cancel</button><button className="danger" onClick={() => { ref.current!.close(); if (a) remove(a) }}>Delete file</button></footer></div></dialog>
+}
+
+const fullscreen = () => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.querySelector('main')!.requestFullscreen().catch(() => notify('Full screen is not available here.', true)) }
+function Transport() {
+  const { project: p, big } = useView()!, [full, setFull] = useState(false), slide = useRef<HTMLInputElement>(null), bar = useRef<HTMLDivElement>(null), playing = usePlaying(), muted = useMuted(), loud = useVolume(), time = useRef<HTMLSpanElement>(null)
+  useEffect(() => { const f = () => { time.current!.textContent = clock(player.time); if (slide.current) slide.current.value = String(player.time) }; f(); return player.on(f) }, [big, full])
+  useEffect(() => { const f = () => setFull(!!document.fullscreenElement); document.addEventListener('fullscreenchange', f); return () => document.removeEventListener('fullscreenchange', f) }, [])
+  // In full screen the controls step aside while nothing is being touched.
+  useEffect(() => {
+    const el = bar.current!.closest('main')!; el.classList.remove('idle')
+    if (!full) return
+    let t = 0; const wake = () => { el.classList.remove('idle'); clearTimeout(t); t = window.setTimeout(() => { if (player.playing) el.classList.add('idle') }, 2200) }
+    wake(); el.addEventListener('pointermove', wake); el.addEventListener('pointerdown', wake)
+    return () => { clearTimeout(t); el.removeEventListener('pointermove', wake); el.removeEventListener('pointerdown', wake); el.classList.remove('idle') }
+  }, [full])
+  return <div className="transport" ref={bar}>
+    {(big || full) && <input ref={slide} type="range" className="seek" aria-label="Playhead" min={0} max={p.settings.duration} step={0.01} defaultValue={player.time} onChange={e => player.seek(+e.target.value)} />}
+    <button className="icon" aria-label="Go to the start" title="Go to the start (Home)" onClick={() => player.seek(0)}><SkipBack /></button>
+    <button className="play" onClick={() => player.toggle()} title="Space">{playing ? <Pause /> : <Play />}{playing ? 'Pause' : 'Play'}</button>
+    <div className="loud"><button className="icon" aria-label={muted ? 'Turn sound on' : 'Turn sound off'} title={muted ? 'Turn sound on' : 'Turn sound off'} onClick={() => player.mute()}>{muted ? <VolumeX /> : loud < 0.5 ? <Volume1 /> : <Volume2 />}</button>
+      <span><input type="range" aria-label="Volume" min={0} max={1} step={0.01} value={loud} onChange={e => player.setVolume(+e.target.value)} /></span></div>
+    <span className="time"><span ref={time}>0:00.00</span><small>{clock(p.settings.duration)}</small></span>
+    {!full && <button className="icon" aria-label={big ? 'Make the player smaller' : 'Enlarge the player'} title={big ? 'Back to the editor (Escape)' : 'Enlarge the player'} onClick={() => enlarge(!big)}>{big ? <Minimize2 /> : <Maximize2 />}</button>}
+    <button className="icon" aria-label={full ? 'Leave full screen' : 'Full screen'} title={full ? 'Leave full screen (Escape)' : 'Full screen (F)'} onClick={fullscreen}>{full ? <Minimize2 /> : <Expand />}</button>
+  </div>
+}
+
+function ExportDialog({ close }: { close: () => void }) {
+  const { project: p, exporting: x } = useView()!, ref = useRef<HTMLDialogElement>(null), s = p.settings
+  const [o, set] = useState({ height: appSettings().exportHeight || s.height, format: appSettings().exportFormat as string, transparent: false, from: 0, to: s.duration, encoder: '' }), [list, setList] = useState<{ id: string; label: string }[]>([])
+  useEffect(() => { ref.current!.showModal(); fetch('/api/encoders').then(r => r.json()).then(setList).catch(() => {}) }, [])
+  const running = x.status === 'running', pct = x.total ? Math.round(x.done / x.total * 100) : 0
+  const name = x.file.split(/[\\/]/).at(-1) ?? ''
+  const sizes = [...new Set([720, 1080, 1440, 2160, s.height])].sort((a, b) => a - b)
+  return <dialog ref={ref} onClose={close} onClick={e => { if (e.target === ref.current) ref.current!.close() }}><div className="sheet">
+    <header><h2>Export video</h2><button className="icon" aria-label="Close" onClick={() => ref.current!.close()}><X /></button></header>
+    <fieldset disabled={running}>
+      <label className="field"><span>Format</span><select value={o.format} onChange={e => set({ ...o, format: e.target.value })}><option value="mp4">MP4, for sharing</option><option value="prores">ProRes, for editing apps</option></select></label>
+      <label className="field"><span>Size</span><select value={o.height} onChange={e => set({ ...o, height: +e.target.value })}>{sizes.map(h => <option key={h} value={h}>{Math.round(s.width * h / s.height / 2) * 2} × {h}</option>)}</select></label>
+      <label className="field"><span>From (s)</span><input type="number" min={0} max={s.duration} step={0.1} value={o.from} onChange={e => set({ ...o, from: +e.target.value })} /></label>
+      <label className="field"><span>To (s)</span><input type="number" min={0} max={s.duration} step={0.1} value={o.to} onChange={e => set({ ...o, to: +e.target.value })} /></label>
+      {o.format === 'mp4' ? <label className="field wide"><span>Encoder</span><select value={o.encoder} onChange={e => set({ ...o, encoder: e.target.value })}>{list.length ? list.map((e, i) => <option key={e.id} value={i ? e.id : ''}>{e.label}{i ? '' : ' (fastest here)'}</option>) : <option value="">Checking this computer</option>}</select></label>
+        : <label className="check"><input type="checkbox" checked={o.transparent} onChange={e => set({ ...o, transparent: e.target.checked })} />Leave out the wallpaper</label>}
+    </fieldset>
+    {running && <div className="progress" role="status"><progress value={x.done} max={x.total} /><span>{pct}% with {x.encoder}</span></div>}
+    {x.status === 'failed' && <p className="bad" role="alert">{x.error}</p>}
+    {x.status === 'done' && <div className="done" role="status"><video controls src={`/exports/${encodeURIComponent(name)}`} hidden={!name.endsWith('.mp4')} /><p>Exported {name} in {x.seconds.toFixed(1)} seconds.</p></div>}
+    <footer>{x.status === 'done' && <button onClick={() => post('/api/export/reveal')}><FolderOpen />Open folder</button>}
+      {running ? <button onClick={() => post('/api/export/cancel')}>Cancel export</button> : <button className="primary" onClick={() => post('/api/export', { ...o, encoder: o.encoder || undefined }).catch(e => notify(e.message, true))}>Export video</button>}</footer>
+  </div></dialog>
+}
+
+function App() {
+  const v = useView(), [exportOpen, setExport] = useState(false), [drop, setDrop] = useState(false), [soundTab, setSoundTab] = useState<SoundTab | null>(null), [settings, setSettings] = useState<SettingsPage | null>(null), app = useApp(), [browse, setBrowse] = useState(false), [drawing, setDrawing] = useState(false), [recording, setRecording] = useState(false), helper = app.assistant
+  useEffect(() => { const f = (e: Event) => setSoundTab((e as CustomEvent).detail), g = (e: Event) => { setSoundTab(null); setExport(false); setBrowse(false); setSettings((e as CustomEvent).detail) }, h = () => { setSettings(null); setExport(false); setSoundTab(null); setBrowse(true) }, i = () => setDrawing(true), j = () => { setSettings(null); setBrowse(false); setSoundTab(null); setRecording(true) }; addEventListener('record', j); addEventListener('image', i); addEventListener('sound', f); addEventListener('settings', g); addEventListener('projects', h); return () => { removeEventListener('sound', f); removeEventListener('settings', g); removeEventListener('projects', h); removeEventListener('image', i); removeEventListener('record', j) } }, [])
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement, v = current(), mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase()
+      if (mod && k === ',') { e.preventDefault(); return openSettings() }
+      if (mod && k === 'o') { e.preventDefault(); return openProjects() }
+      if (!v || el.closest('input:not([type=checkbox]),textarea,select,dialog')) return
+      const go = (f: () => void) => { e.preventDefault(); f() }
+      if (mod && k === 'z') return go(() => void (e.shiftKey ? redo() : undo()))
+      if (mod && k === 'y') return go(() => void redo())
+      if (mod && k === 'd') return go(duplicatePicked)
+      if (mod && k === 'a') return go(() => selectAll([...v.project.camera, ...v.project.layers, ...v.project.audio].map(x => x.id)))
+      if (mod || e.altKey) return
+      if (k === ' ') return go(() => player.toggle())
+      if (k === 'arrowleft' || k === 'arrowright') return go(() => player.step((k === 'arrowleft' ? -1 : 1) * (e.shiftKey ? 10 : 1)))
+      if (k === 'home') return go(() => player.seek(0))
+      if (k === 'end') return go(() => player.seek(v.project.settings.duration))
+      if (k === 's') return go(split)
+      if (k === 'm') return go(() => void edit([{ op: 'add_marker', marker: { at: Math.round(player.time * 100) / 100, name: 'Section' } }], 'Add section'))
+      if (k === 'f') return go(fullscreen)
+      if (k === 'escape') return v.tool ? setTool(null) : v.big ? enlarge(false) : select(null)
+      if ((k === 'delete' || k === 'backspace') && v.picks.length) return go(removePicked)
+    }
+    // A clicked button would otherwise also be pressed by Space.
+    const up = (e: KeyboardEvent) => { if (e.key === ' ' && (e.target as HTMLElement).closest('button')) e.preventDefault() }
+    addEventListener('keydown', key); addEventListener('keyup', up)
+    return () => { removeEventListener('keydown', key); removeEventListener('keyup', up) }
+  }, [])
+  const update = useUpdate()
+  if (!v) return <p className="boot">Connecting to Cuelight</p>
+  const last = v.log.at(-1)
+  return <div className={`app ${helper ? 'helped' : ''} ${v.big ? 'big' : ''}`} style={app.timeline ? { '--timeline': `${app.timeline}px` } as CSSProperties : undefined} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrop(true) } }} onDragLeave={e => { if (!e.relatedTarget) setDrop(false) }}
+    onDrop={async e => { e.preventDefault(); setDrop(false); const at = player.time; for (const a of await importFiles([...e.dataTransfer.files])) await placeAsset(a, at) }}>
+    <header className="top">
+      <strong><i />Cuelight</strong><button className="project" title={`All projects (${keyName('O')})`} onClick={openProjects}><LayoutGrid /><span>{v.project.settings.name}</span></button>
+      <button className="icon" aria-label="Undo" title={`Undo ${last?.label ?? ''} (${keyName('Z')})`} disabled={!v.canUndo} onClick={undo}><Undo2 /></button>
+      <button className="icon" aria-label="Redo" title={`Redo (${isRedo})`} disabled={!v.canRedo} onClick={redo}><Redo2 /></button>
+      <span className="last" role="status">{last?.source === 'claude' && <Sparkles />}{last ? `${last.source === 'claude' ? 'Assistant: ' : ''}${last.label}` : ''}</span>
+      <span className={v.connected && !v.saveError ? 'saved' : 'saved bad'}>{!v.connected ? 'Server stopped. Reconnecting' : v.saveError || 'Saved'}</span>
+      {update?.state === 'ready' && <button className="fresh" title={`Version ${update.version} is ready to install`} onClick={() => openSettings('updates')}><Download />Update</button>}
+      <button aria-pressed={helper} onClick={() => setApp({ assistant: !helper })}><Bot />Assistant</button>
+      <button className="icon" aria-label="Settings" title={`Settings (${keyName(',')})`} onClick={() => openSettings()}><Gear /></button>
+      <button className="primary" onClick={() => { player.pause(); setExport(true) }}>{v.exporting.status === 'running' ? `Exporting ${Math.round(v.exporting.done / v.exporting.total * 100)}%` : 'Export'}</button>
+    </header>
+    <Library /><main><Stage /><Transport /></main><Inspector /><Timeline />{helper && <AssistantPanel />}
+    {drop && <div className="drop">Drop to add at the playhead</div>}
+    {v.notice && <div className={v.notice.bad ? 'notice bad' : 'notice'} role={v.notice.bad ? 'alert' : 'status'}>{v.notice.text}<button className="icon" aria-label="Dismiss" onClick={dismiss}><X /></button></div>}
+    {recording && <RecordDialog close={() => setRecording(false)} />}
+    {drawing && <ImageDialog close={() => setDrawing(false)} />}
+    {browse && <ProjectBrowser close={() => setBrowse(false)} />}
+    {settings && <SettingsDialog page={settings} setPage={setSettings} close={() => setSettings(null)} />}
+    {soundTab && <SoundDialog tab={soundTab} setTab={setSoundTab} close={() => setSoundTab(null)} />}
+    {exportOpen && <ExportDialog close={() => setExport(false)} />}
+  </div>
+}
+const isRedo = keyName('Shift+Z')
+
+const root = createRoot(document.getElementById('root')!)
+if (location.hash === '#bar') root.render(<RecorderBar />)
+else { root.render(<p className="boot">Loading fonts</p>); loadFonts().catch(() => notify('Some fonts did not load, so text may look different in the export.', true)).finally(() => { connect(); root.render(<App />) }) }
+Object.assign(window, { cuelight: { player, current, subscribe, undo, redo, openSettings, openProjects, record: openRecorder, recording: command } })
