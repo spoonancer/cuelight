@@ -107,7 +107,7 @@ It draws pictures with code by default. With ChatGPT connected it can also gener
 
 Paste a link to a video in the chat, for example "make mine feel like this one", and the assistant studies it: every cut, the pacing, the text, what is said and the tempo. It works with YouTube and most other video sites, for videos up to an hour long.
 
-First press **Download** under Reference videos in Settings > Assistant. That gets [yt-dlp](https://github.com/yt-dlp/yt-dlp) (about 40 MB) from its own GitHub page, and Cuelight keeps it up to date. To read what is said, it uses the same model as captions.
+The first time, Cuelight gets [yt-dlp](https://github.com/yt-dlp/yt-dlp) (about 40 MB) from its own GitHub page, and keeps it up to date after that. You don't have to install anything. To read what is said, it uses the same model as captions.
 
 A reference is only for studying. It is kept apart from your projects, never becomes part of one, and only the latest 12 are kept. Cuelight never signs in to a site for you, so private videos don't work. Only download videos you're allowed to.
 

@@ -62,10 +62,9 @@ test('sites are found in what someone wrote', () => {
   assert.deepEqual(sitesIn('like https://youtu.be/abc?x=1, or www.tiktok.com/@a/video/1.'), ['youtube.com', 'tiktok.com']); assert.equal(site('m.youtube.com'), 'youtube.com'); assert.deepEqual(sitesIn('make it faster. Then stop'), [])
 })
 // The stand-in is a script, which Windows can't start as an .exe.
-test('yt-dlp is only used once downloaded and checked', { skip: WIN }, async () => {
-  assert.match((await use(other, 'watch_reference', { url: 'https://site.example/a' })).text, /press Download/)
-  honest = false; const bad = await post('/api/reference/get'); assert.equal(bad.status, 400); assert.match(bad.data.error, /did not match/); assert.ok(!(await readdir(path.join(dir, 'references/yt-dlp'))).some(f => f.startsWith('yt-dlp-') || f.endsWith('.part')))
-  honest = true; assert.equal((await post('/api/reference/get')).status, 200); assert.ok(existsSync(path.join(dir, 'references/yt-dlp/yt-dlp-2026.01.02')))
+test('yt-dlp is set up by itself, and only used once checked', { skip: WIN }, async () => {
+  honest = false; assert.match((await use(other, 'watch_reference', { url: 'https://site.example/a' })).text, /did not match/); const bad = await post('/api/reference/get'); assert.equal(bad.status, 400); assert.match(bad.data.error, /did not match/); assert.ok(!(await readdir(path.join(dir, 'references/yt-dlp'))).some(f => f.startsWith('yt-dlp-') || f.endsWith('.part')))
+  honest = true; const first = await use(other, 'watch_reference', { url: 'https://site.example/first' }); assert.ok(!first.error, first.text); assert.ok(existsSync(path.join(dir, 'references/yt-dlp/yt-dlp-2026.01.02')))
 })
 test('a reference is studied, kept, and never put in the project', { skip: WIN }, async () => {
   const url = 'https://site.example/a?v=1&t=2', r = await use(other, 'watch_reference', { url }), a = JSON.parse(r.text)
@@ -94,5 +93,5 @@ test('stopping ends the download, and turning it off or deleting it works', { sk
   const c = new AbortController(), job = post('/api/reference/watch', { url: 'https://site.example/slow' }, c.signal).catch(() => null); await until(() => existsSync(path.join(dir, 'pid'))); const pid = Number(await readFile(path.join(dir, 'pid'), 'utf8')); process.kill(pid, 0)
   c.abort(); await job; await until(() => { try { process.kill(pid, 0); return false } catch { return true } })
   await post('/api/settings', { references: false }); assert.match((await use(other, 'watch_reference', { url: 'https://site.example/a' })).text, /turned off/); await post('/api/settings', { references: true })
-  assert.equal((await post('/api/reference/remove')).status, 200); assert.ok(!existsSync(path.join(dir, 'references'))); assert.match((await use(other, 'watch_reference', { url: 'https://site.example/a' })).text, /press Download/)
+  assert.equal((await post('/api/reference/remove')).status, 200); assert.ok(!existsSync(path.join(dir, 'references'))); assert.ok(!(await use(other, 'watch_reference', { url: 'https://site.example/a' })).error, 'set up again when needed')
 })

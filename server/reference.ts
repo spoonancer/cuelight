@@ -20,7 +20,7 @@ const HOME = process.env.CUELIGHT_REFERENCES ?? path.join(path.dirname(SETTINGS)
 // Tests may swap in a stand-in on this computer.
 const TEST = /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.CUELIGHT_YTDLP_FROM ?? '') ? process.env.CUELIGHT_YTDLP_FROM! : '', FROM = TEST || 'https://github.com/yt-dlp/yt-dlp/releases'
 const WIN = process.platform === 'win32', ASSET = WIN ? 'yt-dlp.exe' : process.platform === 'darwin' ? 'yt-dlp_macos' : process.arch === 'arm64' ? 'yt-dlp_linux_aarch64' : 'yt-dlp_linux'
-const LONGEST = 3600, KEEP = 12, TAG = /^\d{4}\.\d{2}\.\d{2}(\.\d+)?$/, DAY = 86400000
+const LONGEST = 3600, KEEP = 12, GETTING = 'Getting yt-dlp, about 40 MB, the first time', TAG = /^\d{4}\.\d{2}\.\d{2}(\.\d+)?$/, DAY = 86400000
 
 type About = { id: string; url: string; title: string; by: string; site: string; license: string; description: string; chapters: { at: number; title: string }[]; file: string; seconds: number; width: number; height: number; fps: number; sound: boolean; cuts: number[]; tempo: number; said: Record<string, Word[]> }
 type Job = { done: Promise<About>; stop: AbortController }
@@ -72,7 +72,7 @@ export class References {
         const [sums, r] = await Promise.all([fetch(`${FROM}/download/${tag}/SHA2-256SUMS`, { signal: quiet.signal }).then(r => r.ok ? r.text() : ''), fetch(`${FROM}/download/${tag}/${ASSET}`, { signal: quiet.signal })]).catch(() => { throw new EditError(lost) })
         const want = sums.split('\n').map(l => l.trim().split(/\s+\*?/)).find(l => l[1] === ASSET)?.[0]
         if (!want || !r.ok || !r.body) throw new EditError(lost)
-        const size = Number(r.headers.get('content-length')) || 0, hash = createHash('sha256'), tell = (percent: number) => this.#set({ percent }); let got = 0, last = 0
+        const size = Number(r.headers.get('content-length')) || 0, hash = createHash('sha256'), tell = (percent: number) => this.#set({ percent, ...(this.state.job?.label === GETTING ? { job: { label: GETTING, percent } } : {}) }); let got = 0, last = 0
         await pipeline(r.body as unknown as AsyncIterable<Uint8Array>, async function* (from) { for await (const c of from) { clearTimeout(timer); timer = wait(); hash.update(c); got += c.length; const p = size ? Math.min(99, Math.floor(got / size * 100)) : 0; if (p !== last) tell(last = p); yield c } }, createWriteStream(part)).catch(() => { throw new EditError(lost) })
         if (hash.digest('hex') !== want) throw new EditError('The download did not match the original yt-dlp, so it was thrown away. Try again.')
         await chmod(part, 0o755); await rename(part, this.#exe(tag))
@@ -118,7 +118,11 @@ export class References {
     const dir = path.join(HOME, id), busy = (label: string) => this.#set({ job: { label, percent: null } })
     try {
       busy('Looking up a reference video')
-      if (Date.now() - this.#checked > 3 * DAY) await this.get().catch(() => {})
+      if (!this.state.version) {
+        // The first video sets it up by itself. Stopping doesn't have to wait for that.
+        busy(GETTING); await Promise.race([this.get(), new Promise((_, no) => { const off = () => no(new EditError('Stopped.')); signal.addEventListener('abort', off, { once: true }); if (signal.aborted) off() })])
+        busy('Looking up a reference video')
+      } else if (Date.now() - this.#checked > 3 * DAY) await this.get().catch(() => {})
       await rm(dir, { recursive: true, force: true }); await mkdir(dir, { recursive: true })
       try { await this.#fetch(url, dir, signal) } catch (e) {
         // Often a site has changed and a newer yt-dlp already knows about it.
@@ -154,7 +158,6 @@ export class References {
 
   /** Downloads a video once and says how it is made. Null when it isn't ready within the time given: asking again carries on waiting. */
   async watch(link: string, language: string, wait: number, signal: AbortSignal) {
-    if (!this.state.version) throw new EditError('yt-dlp is not downloaded yet. Ask the user to open Settings > Assistant and press Download under Reference videos, then try again.')
     const url = (await publicLink(link)).href, id = createHash('sha256').update(url).digest('hex').slice(0, 10)
     let j = this.#jobs.get(id)
     if (!j) {

@@ -18,8 +18,8 @@ const setPrefs = (p: Partial<SoundPrefs>) => post('/api/sound/prefs', p).catch(e
 
 /** Shortcuts beside the timeline's other building blocks. */
 export function SoundButtons() {
-  return <><h2>Sound</h2><div className="kinds two">
-    <label className="button"><Upload />Upload<input type="file" multiple hidden accept={AUDIO} onChange={e => { void uploadSound([...e.target.files ?? []]); e.target.value = '' }} /></label>
+  return <><h2>Media</h2><div className="kinds two">
+    <label className="button"><Upload />Upload<input type="file" multiple hidden accept="image/*,audio/*,video/*,.mkv,.glb,.cube" onChange={e => { void uploadSound([...e.target.files ?? []]); e.target.value = '' }} /></label>
     <button onClick={() => openSound('effect')}><AudioLines />Effect</button><button onClick={() => openSound('music')}><Music />Music</button><button onClick={() => openSound('speech')}><Mic />Voiceover</button>
     <button className="across" onClick={() => openSound('library')}><Library />Sound library</button>
   </div></>

@@ -75,6 +75,12 @@ function DeleteFile({ id, remove, close }: { id: string; remove: (a: Asset) => v
 /** The player, in whichever window it is. */
 let screenOf: HTMLElement | null = null
 const fullscreen = () => { const m = screenOf, d = m?.ownerDocument; if (!m || !d) return; if (d.fullscreenElement) void d.exitFullscreen(); else void m.requestFullscreen().catch(() => notify('Full screen is not available here.', true)) }
+const skip = (s: number) => player.seek(player.time + s)
+/** A round arrow with the number of seconds in it. */
+function Skip({ by }: { by: number }) {
+  const s = Math.abs(by), what = `Skip ${by < 0 ? 'back' : 'ahead'} ${s} seconds`
+  return <button className="icon skip" aria-label={what} title={what} onClick={() => skip(by)}><svg viewBox="0 0 24 24" aria-hidden><g transform={by > 0 ? 'matrix(-1 0 0 1 24 0)' : undefined}><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></g><text x="12" y="15.4">{s}</text></svg></button>
+}
 function Transport() {
   const { project: p, big, safe } = useView()!, [full, setFull] = useState(false), slide = useRef<HTMLInputElement>(null), bar = useRef<HTMLDivElement>(null), playing = usePlaying(), speed = useSpeed(), muted = useMuted(), loud = useVolume(), time = useRef<HTMLSpanElement>(null), here = useWindow(), own = here !== window, seek = big || full || own
   useEffect(() => { const f = () => { time.current!.textContent = clock(player.time); if (slide.current) slide.current.value = String(player.time) }; f(); return player.on(f) }, [seek])
@@ -90,7 +96,9 @@ function Transport() {
   return <div className="transport" ref={bar}>
     {seek && <input ref={slide} type="range" className="seek" aria-label="Playhead" min={0} max={p.settings.duration} step={0.01} defaultValue={player.time} onChange={e => player.seek(+e.target.value)} />}
     <button className="icon" aria-label="Go to the start" title="Go to the start (Home)" onClick={() => player.seek(0)}><SkipBack /></button>
+    <Skip by={-10} /><Skip by={-5} />
     <button className="play" onClick={() => player.toggle()} title="Space. J, K and L play backward, stop and play forward">{playing ? <Pause /> : <Play />}{playing ? speed === 1 ? 'Pause' : `${speed < 0 ? 'Back ' : ''}${Math.abs(speed)}×` : 'Play'}</button>
+    <Skip by={5} /><Skip by={10} />
     <div className="loud"><button className="icon" aria-label={muted ? 'Turn sound on' : 'Turn sound off'} title={muted ? 'Turn sound on' : 'Turn sound off'} onClick={() => player.mute()}>{muted ? <VolumeX /> : loud < 0.5 ? <Volume1 /> : <Volume2 />}</button>
       <span><span><input type="range" aria-label="Volume" min={0} max={1} step={0.01} value={loud} style={{ '--v': loud } as CSSProperties} onChange={e => player.setVolume(+e.target.value)} /></span></span></div>
     <span className="time"><span ref={time}>0:00.00</span><small>{clock(p.settings.duration)}</small></span>

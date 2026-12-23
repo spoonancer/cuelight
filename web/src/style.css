@@ -285,3 +285,5 @@ dialog.palette { width: min(560px, 94vw); margin-top: 12vh } .palette > label { 
 .group > .field + .item, .group > .hint + .item { margin-top: 9px }
 .said[aria-busy=true] { opacity: .55 } .transcript .acts > span { flex: 1; min-width: 120px }
 .pickstyle .check input { flex: none }
+.skip svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round } .skip text { fill: currentColor; stroke: none; font-size: 9px; font-weight: 700; text-anchor: middle }
+.field + .add, .fields + .add, .add + .add { margin-top: 8px }

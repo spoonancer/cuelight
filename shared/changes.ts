@@ -2,6 +2,9 @@
 export type Change = { version: string; date: string; added?: string[]; fixed?: string[]; notes?: string[] }
 
 export const CHANGES: Change[] = [
+  { version: '0.4.0-beta.3', date: '2026-12-23',
+    added: ['Buttons beside Play skip 5 or 10 seconds back or ahead. The left and right arrow keys still move one frame'],
+    fixed: ['Reference videos work right away: yt-dlp is set up by itself the first time an assistant studies a link', 'The Sound buttons on the left are now called Media, and Upload there takes videos and pictures too'] },
   { version: '0.4.0-beta.2', date: '2026-12-23',
     added: ['Reference videos: paste a link in the chat, and Claude or ChatGPT studies its cuts, pacing, text and sound to make yours feel like it. Get yt-dlp first in Settings > Assistant', 'Saved styles explain the video they came from in depth: every scene, size, timing, camera move and sound is measured, and Claude or ChatGPT writes how to recreate it, step by step', 'Styles can also be made from a reference video'] },
   { version: '0.4.0-beta.1', date: '2026-12-23',
