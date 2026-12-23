@@ -71,6 +71,8 @@ const STEPS: Record<number, (p: Saved) => Saved> = {
   },
   // Caption layers are new. Nothing else changes.
   4: p => p,
+  // Exports used to keep the loudness of the mix. A video made then goes on sounding the same.
+  5: p => ({ ...p, settings: { ...p.settings, loudness: 0 } }),
   // Before this, music had no way to know which sounds are speech. Sound separated from a video always was what someone filmed.
   3: p => ({ ...p, audio: ((p.audio ?? []) as { link?: string }[]).map(c => ({ ...c, voice: !!c.link, duck: 0 })) }),
 }

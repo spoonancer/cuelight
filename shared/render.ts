@@ -1,4 +1,8 @@
-import type { Layer, LayerOf, Project } from './schema.ts'
+import type { Grade, Layer, LayerOf, Project } from './schema.ts'
+import { drawCharacter, characterBox } from './character.ts'
+import { backTo, type Fx, type Lut } from './fx.ts'
+import { fileAt } from './ramp.ts'
+import { resolve } from './style.ts'
 import { alongPath, actionsOf, cameraAt, clamp, easing, hash, isLive, lerp, noise, poseAt, typed, valueAt, type CameraState, type Pose } from './motion.ts'
 
 import { between, groups, type Word } from './words.ts'
@@ -12,9 +16,17 @@ export type Env = {
   frame(layer: LayerOf<'video'>, time: number): Picture | null
   /** A cleared canvas for compositing. The slot lets the same one be reused every frame. */
   scratch(slot: string, w: number, h: number): Ctx
+  /** An imported color table, once it has been read. */
+  lut(assetId: string): Lut | null
+  /** Works on every pixel of a canvas. The result has its first pixel at x and y of the picture handed back, and lasts until the next call. */
+  fx(src: Ctx, fx: Fx): { source: CanvasImageSource; x: number; y: number }
+  /** A 3D scene, or null where it can't be drawn or isn't loaded yet. */
+  stage(layer: LayerOf<'stage'>, o: Pose, turn: { orbit: number; tilt: number }, w: number, h: number, flat: (id: string) => Flat | null): Picture | null
 }
+/** A layer drawn by itself for use on a surface, without its place on the stage. */
+export type Flat = { canvas: Ctx; w: number; h: number }
 
-const FAMILY = { sans: 'CL Sans', mono: 'CL Mono', serif: 'CL Serif', poster: 'CL Poster' }
+const FAMILY = { sans: 'CL Sans', mono: 'CL Mono', serif: 'CL Serif', poster: 'CL Poster', heading: 'CL Sans', body: 'CL Sans' }
 export function font(kind: keyof typeof FAMILY, size: number, weight: 400 | 600 | 800 = 400) {
   const w = kind === 'serif' || kind === 'poster' ? 400 : kind === 'mono' && weight === 600 ? 800 : weight
   return `${size}px "${FAMILY[kind]} ${w === 400 ? 'Regular' : w === 600 ? 'Semibold' : 'Heavy'}", system-ui, sans-serif`
@@ -68,10 +80,10 @@ function shadow(ctx: Ctx, blur: number, y: number, alpha: number) {
 }
 const noShadow = (ctx: Ctx) => { ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0 }
 
-function cover(ctx: Ctx, pic: Picture, x: number, y: number, w: number, h: number, mode: 'cover' | 'contain') {
+function cover(ctx: Ctx, pic: Picture, x: number, y: number, w: number, h: number, mode: 'cover' | 'contain', fx = 0.5, fy = 0.5) {
   const k = (mode === 'cover' ? Math.max : Math.min)(w / pic.width, h / pic.height)
   const dw = pic.width * k, dh = pic.height * k
-  ctx.drawImage(pic.source, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh)
+  ctx.drawImage(pic.source, x + (w - dw) * fx, y + (h - dh) * fy, dw, dh)
 }
 function missing(ctx: Ctx, w: number, h: number, label: string) {
   ctx.fillStyle = '#dfe4ee'; ctx.fillRect(-w / 2, -h / 2, w, h)
@@ -177,22 +189,26 @@ function captionAt(ctx: Ctx, l: LayerOf<'captions'>, t: number) {
   }
   return { lines, now: g.findLast(w => w.start <= t)!, w: Math.max(...lines.map(x => x.w)), h: lines.length * l.size * 1.22 }
 }
+const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '')
 function drawCaptions(ctx: Ctx, l: LayerOf<'captions'>, o: Pose) {
   const c = captionAt(ctx, l, o.time)
   if (!c) return
-  const lh = l.size * 1.22, pad = l.size * 0.32
+  const lh = l.size * 1.22, loud = new Set(l.emphasis.map(plain)), pad = l.size * 0.32
   if (l.background !== 'transparent') { ctx.fillStyle = l.background; box(ctx, -c.w / 2 - pad, -c.h / 2 - pad * 0.5, c.w + pad * 2, c.h + pad, l.size * 0.22); ctx.fill() }
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'
   c.lines.forEach((line, i) => {
     const y = -c.h / 2 + lh * (i + 0.5)
     // The word being said goes last, so a larger one or its box isn't covered by its neighbors.
     for (const w of [...line.words].sort((a, b) => +(a.word === c.now) - +(b.word === c.now))) {
-      const on = l.look !== 'plain' && w.word === c.now, x = -line.w / 2 + w.x + w.w / 2, q = easing('out', clamp((o.time - w.word.start) / 0.12))
+      const strong = loud.has(plain(w.word.text)), said = l.look !== 'plain' && w.word === c.now, on = said || strong, since = o.time - w.word.start, x = -line.w / 2 + w.x + w.w / 2, q = easing('out', clamp((o.time - w.word.start) / 0.12))
       ctx.save(); ctx.translate(x, y)
       if (on && l.look === 'pop') ctx.scale(1 + 0.12 * q, 1 + 0.12 * q)
-      if (on && l.look === 'box') { ctx.fillStyle = l.activeColor; box(ctx, -w.w / 2 - pad * 0.55, -lh * 0.47, w.w + pad * 1.1, lh * 0.94, l.size * 0.18); ctx.fill() }
+      if (said && l.look === 'spring') { const k = 1 + 0.16 * easing('spring', clamp(since / 0.42)); ctx.translate(0, -l.size * 0.05 * easing('spring', clamp(since / 0.42))); ctx.scale(k, k) }
+      if (said && l.look === 'shake') { const k = Math.max(0, 1 - since / 0.35), n = Math.floor(o.time * 30); ctx.translate(noise(7, n) * l.size * 0.07 * k, noise(8, n) * l.size * 0.07 * k); ctx.rotate(noise(9, n) * 0.07 * k); ctx.scale(1.12, 1.12) }
+      if (strong) { const k = 1 + 0.2 * easing('spring', clamp(since / 0.4)); ctx.scale(k, k) }
+      if (said && l.look === 'box') { ctx.fillStyle = l.activeColor; box(ctx, -w.w / 2 - pad * 0.55, -lh * 0.47, w.w + pad * 1.1, lh * 0.94, l.size * 0.18); ctx.fill() }
       if (l.outline) { ctx.strokeStyle = '#000000'; ctx.lineWidth = l.outline * 2; ctx.strokeText(w.text, 0, 0) }
-      ctx.fillStyle = on && l.look !== 'box' ? l.activeColor : l.color; ctx.fillText(w.text, 0, 0); ctx.restore()
+      ctx.fillStyle = on && (l.look !== 'box' || !said) ? l.activeColor : l.color; ctx.fillText(w.text, 0, 0); ctx.restore()
     }
   })
   ctx.textAlign = 'left'
@@ -209,14 +225,14 @@ function drawImage(ctx: Ctx, env: Env, _p: Project, l: LayerOf<'image'>, o: Pose
 }
 
 function drawVideo(ctx: Ctx, env: Env, p: Project, l: LayerOf<'video'>, o: Pose) {
-  const pic = env.frame(l, o.time * l.speed), framed = l.look === 'window'
+  const pic = env.frame(l, fileAt(l, o.time)), framed = l.look === 'window'
   if (framed) windowFrame(ctx, p, o.w, o.h, l.title, SKIN.dark)
   else {
-    ctx.save(); shadow(ctx, 60, 22, 0.4); ctx.fillStyle = '#000000'; box(ctx, -o.w / 2, -o.h / 2, o.w, o.h, l.radius); ctx.fill(); ctx.restore()
+    if (!l.key) { ctx.save(); shadow(ctx, 60, 22, 0.4); ctx.fillStyle = '#000000'; box(ctx, -o.w / 2, -o.h / 2, o.w, o.h, l.radius); ctx.fill(); ctx.restore() }
     box(ctx, -o.w / 2, -o.h / 2, o.w, o.h, l.radius); ctx.clip(); ctx.translate(-o.w / 2, -o.h / 2)
   }
   const h = o.h - (framed ? TITLE : 0)
-  if (pic) cover(ctx, pic, 0, 0, o.w, h, l.fit)
+  if (pic) { const c = l.fit === 'cover'; cover(ctx, pic, 0, 0, o.w, h, l.fit, c ? o.focusX : 0.5, c ? o.focusY : 0.5) }
   else { ctx.fillStyle = '#0d1018'; ctx.fillRect(0, 0, o.w, h); ctx.fillStyle = '#98a3b8'; ctx.font = font('sans', 26, 600); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(l.assetId ? 'Loading video' : 'No video chosen', o.w / 2, h / 2) }
   if (l.look === 'webcam') {
     const s = Math.floor(o.time), stamp = `REC ${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
@@ -489,9 +505,16 @@ function drawCursor(ctx: Ctx, p: Project, l: LayerOf<'cursor'>, o: Pose) {
 
 function drawLayer(ctx: Ctx, env: Env, p: Project, l: Layer, o: Pose) {
   if (l.type === 'cursor') return drawCursor(ctx, p, l, o)
+  put(ctx, o); drawHere(ctx, env, p, l, o)
+}
+function put(ctx: Ctx, o: Pose) {
   ctx.translate(o.x, o.y); ctx.rotate(o.rotation * Math.PI / 180)
   if (o.skew) ctx.transform(1, 0, o.skew, 1, 0, 0)
   ctx.scale(o.scaleX, o.scaleY)
+}
+/** Draws a layer around the origin. */
+function drawHere(ctx: Ctx, env: Env, p: Project, l: Layer, o: Pose) {
+  if (l.crop && !l.crop.feather) { const c = l.crop, s = sizeOf(ctx, env, l, o); ctx.beginPath(); ctx.rect(-s.w / 2 + s.w * c.left, -s.h / 2 + s.h * c.top, s.w * Math.max(0, 1 - c.left - c.right), s.h * Math.max(0, 1 - c.top - c.bottom)); ctx.clip() }
   switch (l.type) {
     case 'text': return drawText(ctx, env, p, l, o)
     case 'captions': return drawCaptions(ctx, l, o)
@@ -503,6 +526,8 @@ function drawLayer(ctx: Ctx, env: Env, p: Project, l: Layer, o: Pose) {
     case 'code': return drawCode(ctx, env, p, l, o)
     case 'notification': return drawNotification(ctx, env, p, l, o)
     case 'shape': return drawShape(ctx, env, p, l, o)
+    case 'character': return drawCharacter(ctx, env, p, l, o)
+    case 'stage': return drawStage(ctx, env, p, l, o)
   }
 }
 
@@ -538,25 +563,134 @@ function drawBar(ctx: Ctx, p: Project) {
   ctx.textAlign = 'left'
 }
 
+const BLEND: Record<Layer['blend'], GlobalCompositeOperation> = { normal: 'source-over', multiply: 'multiply', screen: 'screen', overlay: 'overlay', add: 'lighter', darken: 'darken', lighten: 'lighten', 'soft-light': 'soft-light', difference: 'difference' }
+/** What the frame being drawn right now has in common for all its layers. */
+let scene: { cam: CameraState; scale: number; flat: (id: string) => Flat | null } | null = null
+
+function drawStage(ctx: Ctx, env: Env, _p: Project, l: LayerOf<'stage'>, o: Pose) {
+  const s = scene!, m = ctx.getTransform(), k = Math.hypot(m.a, m.b), w = Math.max(2, Math.min(4096, Math.round(o.w * k))), h = Math.max(2, Math.round(w * o.h / o.w))
+  const pic = env.stage(l, o, l.shared ? { orbit: s.cam.orbit, tilt: s.cam.tilt } : { orbit: 0, tilt: 0 }, w, h, s.flat)
+  if (pic) { ctx.drawImage(pic.source, -o.w / 2, -o.h / 2, o.w, o.h); return }
+  ctx.globalAlpha *= 0.7; missing(ctx, o.w, o.h, '3D scene')
+}
+
+const rgb = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+const plainGrade = (g: Grade | null) => !g || !g.exposure && !g.contrast && !g.saturation && !g.temperature && !g.vignette && !g.grain && (!g.lut || !g.lutAmount)
+/** The size a layer has of its own, before it is scaled, turned or placed. */
+function sizeOf(ctx: Ctx, env: Env, l: Layer, o: Pose): { w: number; h: number } {
+  let { w, h } = o
+  ctx.save()
+  if (l.type === 'text') { const m = textLayout(ctx, l); w = m.w + l.padding * 2; h = m.h + l.padding * 2; ctx.letterSpacing = '0px' }
+  if (l.type === 'captions') { const c = captionAt(ctx, l, o.time); w = c?.w ?? Math.min(l.maxWidth, l.size * 8); h = c?.h ?? l.size * 1.22 }
+  if (l.type === 'notification') h = notificationLayout(ctx, l, w, h).h
+  if (l.type === 'image' && l.fit === 'contain') { const pic = env.picture(l.assetId); if (pic) { const k = Math.min(w / pic.width, h / pic.height); w = pic.width * k; h = pic.height * k } }
+  if (l.type === 'shape' && (l.shape === 'line' || l.shape === 'arrow')) h = l.strokeWidth * (l.shape === 'arrow' ? 6 : 1)
+  if (l.type === 'character') ({ w, h } = characterBox(l))
+  ctx.restore()
+  return { w, h }
+}
+
+/** Where a point sits in the picture once depth is taken into account. x and y count from the middle of the frame. */
+function through(p: Project, cam: CameraState, x: number, y: number, z: number) {
+  const far = p.settings.height / 2 / Math.tan(p.settings.fov * Math.PI / 360), a = -cam.orbit * Math.PI / 180, b = cam.tilt * Math.PI / 180
+  // The camera turns around whatever it looks at, which stays in the middle.
+  const x1 = x * Math.cos(a) + z * Math.sin(a), z1 = -x * Math.sin(a) + z * Math.cos(a), y1 = y * Math.cos(b) - z1 * Math.sin(b), z2 = y * Math.sin(b) + z1 * Math.cos(b)
+  const depth = far / cam.zoom - z2, k = depth > far * 0.02 ? far / depth : 0, r = cam.roll * Math.PI / 180
+  return { x: (x1 * Math.cos(r) - y1 * Math.sin(r)) * k, y: (x1 * Math.sin(r) + y1 * Math.cos(r)) * k, k }
+}
+const STILL = (p: Project): CameraState => ({ x: p.settings.width / 2, y: p.settings.height / 2, zoom: 1, orbit: 0, tilt: 0, roll: 0 })
+/** A point of a layer, in its own flat plane, as it lands in the picture. */
+function lands(p: Project, l: Layer, o: Pose, cam: CameraState, x: number, y: number) {
+  const c = l.space === 'screen' ? STILL(p) : cam, rx = o.rotateX * Math.PI / 180, ry = o.rotateY * Math.PI / 180, rz = o.rotation * Math.PI / 180
+  x *= o.scaleX; y *= o.scaleY
+  const y1 = y * Math.cos(rx), z1 = y * Math.sin(rx), x2 = x * Math.cos(ry) + z1 * Math.sin(ry), z2 = -x * Math.sin(ry) + z1 * Math.cos(ry)
+  const q = through(p, c, o.x + x2 * Math.cos(rz) - y1 * Math.sin(rz) - c.x, o.y + x2 * Math.sin(rz) + y1 * Math.cos(rz) - c.y, o.z + z2)
+  return { x: p.settings.width / 2 + q.x, y: p.settings.height / 2 + q.y, k: q.k }
+}
+
+/** Fades a canvas out along the soft edge of a layer's crop. */
+function soften(s: Ctx, env: Env, l: Layer, o: Pose, place: (c: Ctx) => void, w: number, h: number, scale: number) {
+  const c = l.crop!, size = sizeOf(s, env, l, o), m = env.scratch('mask', w, h), f = c.feather
+  m.save(); m.filter = `blur(${(f * scale / 2).toFixed(2)}px)`; place(m); m.fillStyle = '#000'
+  m.fillRect(-size.w / 2 + size.w * c.left + f / 2, -size.h / 2 + size.h * c.top + f / 2, Math.max(1, size.w * (1 - c.left - c.right) - f), Math.max(1, size.h * (1 - c.top - c.bottom) - f)); m.restore()
+  s.save(); s.setTransform(1, 0, 0, 1, 0, 0); s.globalCompositeOperation = 'destination-in'; s.drawImage(m.canvas, 0, 0); s.restore()
+}
+/** Draws a layer by itself, large enough for the way it will be seen. */
+function drawFlat(env: Env, p: Project, l: Layer, o: Pose, slot: string, density: number, margin: number): Flat {
+  const s = sizeOf(env.scratch('layer', 8, 8), env, l, o), w = s.w + margin * 2, h = s.h + margin * 2, k = Math.max(0.02, Math.min(density, 4096 / Math.max(w, h)))
+  const c = env.scratch(slot, Math.max(2, Math.ceil(w * k)), Math.max(2, Math.ceil(h * k))), mid = (x: Ctx) => { x.setTransform(k, 0, 0, k, w * k / 2, h * k / 2) }
+  c.save(); mid(c); drawHere(c, env, p, l, o); c.restore()
+  if (l.crop?.feather) soften(c, env, l, o, mid, c.canvas.width, c.canvas.height, k)
+  return { canvas: c, w, h }
+}
+function pixels(env: Env, src: Ctx, w: number, h: number, l: { grade: Grade | null; key?: Layer['key'] }, back: number[] | null, blocks: number, seed: number) {
+  const g = plainGrade(l.grade) ? null : l.grade, k = l.key ? rgb(l.key.color) : null
+  const done = env.fx(src, { w, h, back, blocks, seed, grade: g, lut: g?.lut ? env.lut(g.lut) : null, key: l.key && k ? { r: k[0], g: k[1], b: k[2], amount: l.key.amount, soft: l.key.soft } : null })
+  const out = env.scratch('worked', w, h); out.drawImage(done.source, done.x, done.y, w, h, 0, 0, w, h)
+  return out
+}
+/** Changes what has been drawn so far, inside the layer's own box. */
+function drawAdjust(ctx: Ctx, env: Env, l: LayerOf<'adjust'>, o: Pose, place: (c: Ctx) => void, pw: number, ph: number, k: number, seed: number, transparent: boolean) {
+  let s = env.scratch('under', pw, ph)
+  s.drawImage(ctx.canvas, 0, 0, pw, ph, 0, 0, pw, ph)
+  if (l.pixelate * k > 1 || !plainGrade(l.grade)) s = pixels(env, s, pw, ph, l, null, l.pixelate * k, seed)
+  if (o.blur * k > 0.3) {
+    // A blur is see-through at the edge of the picture. A tiny copy stretched out sits behind it, so nothing sharp shows there.
+    const w = Math.max(2, Math.ceil(pw / 24)), h = Math.max(2, Math.ceil(ph / 24)), tiny = env.scratch('tiny', w, h), b = env.scratch('blurred', pw, ph)
+    tiny.imageSmoothingQuality = 'high'; tiny.drawImage(s.canvas, 0, 0, w, h); b.drawImage(tiny.canvas, 0, 0, pw, ph)
+    b.filter = `blur(${(o.blur * k).toFixed(2)}px)`; b.drawImage(s.canvas, 0, 0); b.filter = 'none'; s = b
+  }
+  const m = env.scratch('mask', pw, ph), f = l.feather
+  m.save(); if (f) m.filter = `blur(${(f * k / 2).toFixed(2)}px)`
+  place(m); put(m, o); const w = Math.max(1, o.w - f), h = Math.max(1, o.h - f)
+  if (l.shape === 'ellipse') { m.beginPath(); m.ellipse(0, 0, w / 2, h / 2, 0, 0, 7) } else box(m, -w / 2, -h / 2, w, h, l.radius)
+  m.fillStyle = '#000'; m.fill(); m.restore()
+  s.save(); s.setTransform(1, 0, 0, 1, 0, 0); s.globalCompositeOperation = 'destination-in'; s.drawImage(m.canvas, 0, 0); s.restore()
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = o.opacity
+  if (transparent && l.blend === 'normal') { ctx.globalCompositeOperation = 'destination-out'; ctx.drawImage(m.canvas, 0, 0); ctx.globalCompositeOperation = 'lighter' } else ctx.globalCompositeOperation = BLEND[l.blend]
+  ctx.drawImage(s.canvas, 0, 0); ctx.restore()
+}
+
+/** The 2D layers shown inside 3D scenes, which leave the flat picture. */
+const heldBy = new WeakMap<Project, Set<string>>()
+export function held(p: Project) {
+  let s = heldBy.get(p)
+  if (!s) heldBy.set(p, s = new Set(p.layers.flatMap(l => l.type === 'stage' && !l.hidden ? l.items.flatMap(i => i.kind === 'layer' && i.layer !== l.id ? [i.layer] : []) : [])))
+  return s
+}
+
 /** Draws one complete frame. The result depends only on the project and the time. */
-export function renderAt(ctx: Ctx, env: Env, p: Project, t: number, scale = 1, transparent = false) {
-  const { width: W, height: H, seed } = p.settings, cam = cameraAt(p, t)
+export function renderAt(ctx: Ctx, env: Env, raw: Project, t: number, scale = 1, transparent = false) {
+  const p = resolve(raw), { width: W, height: H, seed } = p.settings, cam = cameraAt(p, t), pw = Math.round(W * scale), ph = Math.round(H * scale), inside = held(p)
   const screen = (c: Ctx) => c.setTransform(scale, 0, 0, scale, 0, 0)
-  const world = (c: Ctx) => { screen(c); c.translate(W / 2, H / 2); c.scale(cam.zoom, cam.zoom); c.translate(-cam.x, -cam.y) }
+  const world = (c: Ctx) => { screen(c); c.translate(W / 2, H / 2); if (cam.roll) c.rotate(cam.roll * Math.PI / 180); c.scale(cam.zoom, cam.zoom); c.translate(-cam.x, -cam.y) }
+  scene = { cam, scale, flat: id => { const l = p.layers.find(x => x.id === id); return l && l.type !== 'stage' && l.type !== 'cursor' && l.type !== 'adjust' && isLive(p, l, t) ? drawFlat(env, p, l, { ...poseAt(p, l, t), skew: 0 }, `flat-${id}`, 1.5, 0) : null } }
   ctx.save(); screen(ctx); ctx.globalAlpha = 1
   if (transparent) ctx.clearRect(0, 0, W, H); else drawBackground(ctx, env, p, cam)
   if (p.settings.desktop.bar) { ctx.save(); world(ctx); drawBar(ctx, p); ctx.restore() }
   for (const l of p.layers) {
-    if (!isLive(p, l, t)) continue
-    const o = poseAt(p, l, t)
+    if (!isLive(p, l, t) || inside.has(l.id)) continue
+    const o = poseAt(p, l, t), space = l.space === 'screen', place = space ? screen : world, k = scale * (space ? 1 : cam.zoom)
     if (o.opacity <= 0.001) continue
-    const place = l.space === 'screen' ? screen : world
-    if (o.opacity >= 0.999 && !o.glitch && !o.flash) { ctx.save(); place(ctx); drawLayer(ctx, env, p, l, o); ctx.restore(); continue }
-    // Fades and glitches treat the layer as one flat picture, so overlapping parts don't show through.
-    const pw = Math.round(W * scale), ph = Math.round(H * scale), s = env.scratch('layer', pw, ph)
-    s.save(); place(s); drawLayer(s, env, p, l, o); s.restore()
+    if (l.type === 'adjust') { drawAdjust(ctx, env, l, o, place, pw, ph, k, seed ^ Math.floor(t * p.settings.fps), transparent); continue }
+    const deep = l.is3D && l.type !== 'cursor' && (o.z !== 0 || o.rotateX !== 0 || o.rotateY !== 0 || !space && (cam.orbit !== 0 || cam.tilt !== 0)), work = !plainGrade(l.grade) || !!l.key, blur = o.blur * k
+    if (o.opacity >= 0.999 && !o.glitch && !o.flash && !deep && !work && blur < 0.3 && l.blend === 'normal' && !l.crop?.feather) { ctx.save(); place(ctx); drawLayer(ctx, env, p, l, o); ctx.restore(); continue }
+    // Everything else treats the layer as one flat picture, so overlapping parts don't show through a fade.
+    let s: Ctx
+    const noisy = seed ^ hash(l.id) ^ Math.floor(t * p.settings.fps)
+    if (deep) {
+      const margin = 90 / Math.max(0.05, o.scaleX), near = lands(p, l, o, cam, 0, 0).k, flat = drawFlat(env, p, l, o, 'flat', o.scaleX * Math.max(0.05, near) * scale * 1.25, margin), at = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => lands(p, l, o, cam, x * flat.w / 2, y * flat.h / 2))
+      // Part of it is behind the camera.
+      if (at.some(q => !q.k)) continue
+      s = pixels(env, flat.canvas, pw, ph, l, backTo(at.map(q => [q.x * scale, q.y * scale]), flat.canvas.canvas.width, flat.canvas.canvas.height), 0, noisy)
+    } else {
+      s = env.scratch('layer', pw, ph); s.save(); place(s); drawLayer(s, env, p, l, o); s.restore()
+      if (l.crop?.feather) soften(s, env, l, o, c => { place(c); put(c, o) }, pw, ph, k * o.scaleX)
+      if (work) s = pixels(env, s, pw, ph, l, null, 0, noisy)
+    }
     if (o.flash) { s.save(); s.setTransform(1, 0, 0, 1, 0, 0); s.globalCompositeOperation = 'source-atop'; s.fillStyle = `rgba(255,255,255,${o.flash})`; s.fillRect(0, 0, pw, ph); s.restore() }
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = o.opacity
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = o.opacity; ctx.globalCompositeOperation = BLEND[l.blend]
+    if (blur >= 0.3) ctx.filter = `blur(${blur.toFixed(2)}px)`
     if (o.glitch) {
       const tick = Math.floor(t * 18), bands = 14, salt = seed ^ hash(l.id)
       for (let i = 0; i < bands; i++) {
@@ -568,24 +702,23 @@ export function renderAt(ctx: Ctx, env: Env, p: Project, t: number, scale = 1, t
     } else ctx.drawImage(s.canvas, 0, 0)
     ctx.restore()
   }
-  ctx.restore()
+  if (!plainGrade(p.settings.look)) {
+    const s = env.scratch('under', pw, ph); s.drawImage(ctx.canvas, 0, 0, pw, ph, 0, 0, pw, ph)
+    const done = pixels(env, s, pw, ph, { grade: p.settings.look }, null, 0, seed ^ Math.floor(t * p.settings.fps))
+    ctx.setTransform(1, 0, 0, 1, 0, 0); if (transparent) ctx.clearRect(0, 0, pw, ph); ctx.drawImage(done.canvas, 0, 0)
+  }
+  ctx.restore(); scene = null
 }
 
 export type Bounds = { x: number; y: number; w: number; h: number; rotation: number }
 /** Where a layer appears in the finished frame, before rotation. x/y is its centre. */
-export function boundsAt(ctx: Ctx, env: Env, p: Project, l: Layer, t: number): Bounds {
-  const o = poseAt(p, l, t)
-  let { x, y, w, h } = o
-  ctx.save()
-  if (l.type === 'text') { const m = textLayout(ctx, l); w = m.w + l.padding * 2; h = m.h + l.padding * 2; ctx.letterSpacing = '0px' }
-  if (l.type === 'captions') { const c = captionAt(ctx, l, o.time); w = c?.w ?? Math.min(l.maxWidth, l.size * 8); h = c?.h ?? l.size * 1.22 }
-  if (l.type === 'notification') h = notificationLayout(ctx, l, w, h).h
-  if (l.type === 'image' && l.fit === 'contain') { const pic = env.picture(l.assetId); if (pic) { const k = Math.min(w / pic.width, h / pic.height); w = pic.width * k; h = pic.height * k } }
-  if (l.type === 'shape' && (l.shape === 'line' || l.shape === 'arrow')) h = l.strokeWidth * (l.shape === 'arrow' ? 6 : 1)
-  ctx.restore()
+export function boundsAt(ctx: Ctx, env: Env, raw: Project, plainLayer: Layer, t: number): Bounds {
+  const p = resolve(raw), l = p === raw ? plainLayer : p.layers.find(x => x.id === plainLayer.id) ?? plainLayer, o = poseAt(p, l, t)
+  let { x, y } = o, { w, h } = sizeOf(ctx, env, l, o)
   if (l.type === 'cursor') { const c = cursorAt(p, l, o); w = l.size * 0.62 * c.size; h = l.size * 0.92 * c.size; x = c.x + w / 2 * o.scaleX; y = c.y + h / 2 * o.scaleY }
+  if (l.is3D && l.type !== 'cursor') { const q = lands(p, l, o, cameraAt(p, t), 0, 0); if (q.k) return { x: q.x, y: q.y, w: w * o.scaleX * q.k, h: h * o.scaleY * q.k, rotation: o.rotation } }
   w *= o.scaleX; h *= o.scaleY
   if (l.space === 'screen') return { x, y, w, h, rotation: o.rotation }
-  const cam = cameraAt(p, t), { width: W, height: H } = p.settings
-  return { x: W / 2 + (x - cam.x) * cam.zoom, y: H / 2 + (y - cam.y) * cam.zoom, w: w * cam.zoom, h: h * cam.zoom, rotation: o.rotation }
+  const cam = cameraAt(p, t), { width: W, height: H } = p.settings, r = cam.roll * Math.PI / 180, dx = (x - cam.x) * cam.zoom, dy = (y - cam.y) * cam.zoom
+  return { x: W / 2 + dx * Math.cos(r) - dy * Math.sin(r), y: H / 2 + dx * Math.sin(r) + dy * Math.cos(r), w: w * cam.zoom, h: h * cam.zoom, rotation: o.rotation + cam.roll }
 }
