@@ -43,7 +43,9 @@ test('renaming the open project renames its folder at once, and undo does too', 
   await name('My own things'); await there('My own things 2'); assert.deepEqual(await readdir(at('My own things')), ['a.txt'])
   await name('CON'); await there('Untitled 3'); await name('..'); await name('Part 2'); await there('Part 2'); await name('Part'); await there('Part')
   await Promise.all(Array.from({ length: 25 }, (_, i) => name(`Quick ${i}`))); await there((await state()).project.settings.name); await name('Trip'); await there('Trip'); assert.equal((await folders()).length, 5)
-  assert.equal(JSON.parse(await readFile(at('Trip', 'project.json'), 'utf8')).settings.name, 'Trip')
+  // The folder may get its name a moment before the last save lands in it. The save must still land, and in that folder.
+  let saved = ''; for (let i = 0; i < 60 && saved !== 'Trip'; i++) { saved = JSON.parse(await readFile(at('Trip', 'project.json'), 'utf8')).settings.name; if (saved !== 'Trip') await new Promise(r => setTimeout(r, 50)) }
+  assert.equal(saved, 'Trip')
 })
 test('renaming from the projects window, new projects, copies and deleting use the name', async () => {
   await post('/api/projects/rename', { id: 'untitled-8d86c2', name: 'Birthday' }); assert.ok((await folders()).includes('Birthday'))

@@ -284,3 +284,4 @@ dialog.palette { width: min(560px, 94vw); margin-top: 12vh } .palette > label { 
 .clip.character, .clip.character:hover:not(:disabled) { background: #a3603a } .clip.scene3, .clip.scene3:hover:not(:disabled) { background: #55479c } .clip.adjust, .clip.adjust:hover:not(:disabled) { background: #5d6472 }
 .group > .field + .item, .group > .hint + .item { margin-top: 9px }
 .said[aria-busy=true] { opacity: .55 } .transcript .acts > span { flex: 1; min-width: 120px }
+.pickstyle .check input { flex: none }

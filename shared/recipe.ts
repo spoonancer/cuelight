@@ -42,7 +42,7 @@ function acts(l: Layer): string {
   if (l.type === 'cursor' && l.moves.length) out.push(`${l.moves.length} moves (${tally(l.moves.map(m => m.action))})`)
   if (l.type === 'video') { if (l.speed !== 1) out.push(`plays at ${l.speed} times speed`); if (l.ramp?.length) out.push('changes speed part-way'); if (l.freeze !== null) out.push('is a frozen frame') }
   if (l.type === 'character') { if (l.poses.length) out.push(`acts ${l.poses.length} times (${tally(l.poses.flatMap(q => [q.pose, q.face]).filter((x): x is NonNullable<typeof x> => !!x).map(String)) || 'looks and reaches'})`); if (l.voice) out.push('speaks, with its mouth moving') }
-  if (l.type === 'stage') out.push(`shows ${l.items.length} things in 3D${l.moves.length ? ` with ${l.moves.length} camera moves` : ''}`)
+  if (l.type === 'stage') out.push(`shows ${l.items.length} ${l.items.length === 1 ? 'thing' : 'things'} in 3D${l.moves.length ? ` with ${l.moves.length} camera ${l.moves.length === 1 ? 'move' : 'moves'}` : ''}`)
   if (l.pin) out.push('follows something in a video')
   if (l.is3D) out.push(`is tilted in depth (${r1(l.rotateX)}°, ${r1(l.rotateY)}°)`)
   if (l.blend !== 'normal') out.push(`is mixed with ${l.blend}`)
