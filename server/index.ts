@@ -10,8 +10,8 @@ import { WebSocketServer } from 'ws'
 import { EditError } from '../shared/edits.ts'
 import { isLive } from '../shared/motion.ts'
 import { boundsAt } from '../shared/render.ts'
-import { encoders } from './ffmpeg.ts'
-import { FONT_FILES, still } from './env.ts'
+import { encoders, fits } from './ffmpeg.ts'
+import { FONT_FILES, still, outputSize } from './env.ts'
 import { checkFolder, folderState, loadFolders, moveFolder, useFolder, type Kind } from './folders.ts'
 import { EXPORTS, FONTS, PORT, PROJECTS, ROOT, safeName, script } from './paths.ts'
 import { pathToFileURL } from 'node:url'
@@ -85,14 +85,15 @@ async function startExport(o: Record<string, unknown>) {
   exporting = { status: 'running', done: 0, total: 1, file: '', error: '', encoder: '', seconds: 0 }
   let job: Job
   try {
-    const list = await encoders(), encoder = list.find(e => e.id === o.encoder) ?? list[0]
+    const quality = Math.round(Math.min(4320, Math.max(16, num(o.quality, s.quality))) / 2) * 2, { W, H } = outputSize(p, quality)
+    const list = (await encoders()).filter(e => fits(e, W, H)), encoder = list.find(e => e.id === o.encoder) ?? list[0]
     if (!encoder) throw new EditError('No working video encoder was found. Run "npm run doctor".')
     const format = o.format === 'prores' ? 'prores' : 'mp4', ext = format === 'prores' ? '.mov' : '.mp4'
     await exportsReady()
     const stem = safeName(String(o.name || s.name))
     let output = path.join(EXPORTS, stem + ext)
     for (let n = 2; await access(output).then(() => true, () => false); n++) output = path.join(EXPORTS, `${stem} ${n}${ext}`)
-    job = { project: p, from, to, height: Math.min(4320, Math.max(144, num(o.height, s.height))), format, transparent: format === 'prores' && o.transparent === true, encoder, output }
+    job = { project: p, from, to, quality, format, transparent: format === 'prores' && o.transparent === true, encoder, output }
     exporting = { ...exporting, file: output, encoder: format === 'prores' ? 'ProRes' : encoder.label }
   } catch (e: unknown) { exporting = { ...exporting, status: 'failed', error: (e as Error).message }; throw e }
   // It may have been cancelled while the encoders were being tried.
@@ -147,7 +148,7 @@ function soundItem(v: Record<string, unknown>): Item {
     at: (Array.isArray(v.at) ? v.at.slice(0, 200) : []).map((a): Placement => ({ start: amount(a?.start, 0, 7200) ?? 0, volume: amount(a?.volume, 0, 4), fadeIn: amount(a?.fadeIn, 0, 60), fadeOut: amount(a?.fadeOut, 0, 60), duration: amount(a?.duration, 0.05, 7200) })) }
 }
 /** The person's own starting point for a new project. */
-function fresh() { const [width, height] = app.size.split('x').map(Number); return { width, height, fps: app.fps, duration: app.length, desktop: { style: app.style, bar: false, clock: '9:41', app: 'Finder' } } }
+function fresh() { const [width, height] = app.size.split('x').map(Number); return { width, height, quality: app.quality, fps: app.fps, duration: app.length, desktop: { style: app.style, bar: false, clock: '9:41', app: 'Finder' } } }
 /** Opening another project now would lose a sound that has already been paid for. */
 function settled() {
   if (sound.busy) throw new EditError('Wait for the sound to finish generating, then switch projects.')

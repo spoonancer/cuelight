@@ -10,7 +10,9 @@ export const section = (name: string) => file[name]
 
 export async function loadSettings() {
   try { const f = JSON.parse(await readFile(SETTINGS, 'utf8')); if (f && typeof f === 'object') file = f } catch { /* first run */ }
-  app = appSettingsSchema.parse(typeof file.app === 'object' && file.app ? file.app : {})
+  const saved = typeof file.app === 'object' && file.app ? file.app as Record<string, unknown> : {}
+  // 4K used to be a shape of its own.
+  app = appSettingsSchema.parse(saved.size === '3840x2160' ? { ...saved, size: '1920x1080', quality: 2160 } : saved)
 }
 export function saveSection(patch: Record<string, unknown>) {
   file = { ...file, ...patch }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Bot, Check, Download, Clapperboard, FolderOpen, Palette, Plug, SlidersHorizontal, AudioLines, X } from 'lucide-react'
-import { ACCENTS, SIZES, THEMES, type AppSettings } from '../../shared/settings.ts'
+import { ACCENTS, QUALITIES, SIZES, THEMES, type AppSettings } from '../../shared/settings.ts'
 import { ChatGPTSignIn, ModelPicker, ProviderSwitch } from './assistant.tsx'
 import { chat, keyName, notify, post, setApp, subscribe, useApp, useFolders, useUpdate, useView } from './client.ts'
 import { OtherApps } from './others.tsx'
@@ -79,12 +79,13 @@ export function SettingsDialog({ page, setPage, close }: { page: SettingsPage; s
       {page === 'video' && <>
         <h4>New projects</h4>
         <Pick k="size" label="Shape" options={Object.entries(SIZES) as [AppSettings['size'], string][]} />
+        <Pick k="quality" label="Quality" options={([1080, 1440, 2160] as const).map(q => [q, QUALITIES[q]])} />
         <Pick k="fps" label="Frame rate" options={[24, 25, 30, 50, 60].map(f => [f as AppSettings['fps'], `${f} fps`])} />
         <label className="setting"><span>Length in seconds</span><input type="number" min={1} max={7200} value={length} onChange={e => setLength(e.target.value)} onBlur={() => { const n = +length; if (n >= 1 && n <= 7200) setApp({ length: n }); else setLength(String(s.length)) }} /></label>
         <Pick k="style" label="Window style" options={[['mac', 'Mac'], ['windows', 'Windows']]} />
         <h4>Export</h4>
         <Pick k="exportFormat" label="Format" options={[['mp4', 'MP4, for sharing'], ['prores', 'ProRes, for editing apps']]} />
-        <Pick k="exportHeight" label="Size" options={[[0, 'Same as the project'], [720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '4K']]} />
+        <Pick k="exportHeight" label="Quality" options={[[0, 'Same as the project'], [720, '720p'], [1080, '1080p'], [1440, '2K (1440p)'], [2160, '4K (2160p)']]} />
         <Toggle k="reveal">Open the folder when an export finishes</Toggle>
       </>}
       {page === 'folders' && <><Folder kind="projects" title="Projects" /><Folder kind="exports" title="Exported videos" /></>}

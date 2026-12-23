@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
 import { copyFile, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
-import { applyEdits, EditError, newProject, parseProject } from '../shared/edits.ts'
-import type { Asset, Project } from '../shared/schema.ts'
-import { probe, run } from './ffmpeg.ts'
+import { applyEdits, EditError, formatOf, newProject, parseProject } from '../shared/edits.ts'
+import { FORMAT, type Asset, type Project } from '../shared/schema.ts'
+import { FROM_HDR, probe, run } from './ffmpeg.ts'
 import { PROJECTS, safeName } from './paths.ts'
 
 export type Source = 'you' | 'claude'
@@ -63,9 +64,15 @@ export class Store {
     try { text = await readFile(path.join(PROJECTS, id, 'project.json'), 'utf8') } catch { throw new EditError(`There is no project "${id}".`) }
     return { ...parseProject(JSON.parse(text)), id }
   }
+  /** Before an older project is saved in the current format, the file is kept as it was. */
+  async #keep(id: string) {
+    const file = path.join(this.dir(id), 'project.json'), v = formatOf(JSON.parse(await readFile(file, 'utf8')))
+    if (v > 0 && v < FORMAT) await copyFile(file, path.join(this.dir(id), `project.v${v}.json`), constants.COPYFILE_EXCL).catch(e => { if (e.code !== 'EEXIST') throw e })
+  }
   async rename(id: string, name: string) {
     if (id === this.project.id) return this.edit([{ op: 'set_project', patch: { name } }], 'Rename project', 'you')
     const p = await this.read(id)
+    await this.#keep(id)
     await writeSafely(path.join(this.dir(id), 'project.json'), JSON.stringify(applyEdits(p, [{ op: 'set_project', patch: { name } }]), null, 1))
   }
   async duplicate(id: string) {
@@ -79,6 +86,7 @@ export class Store {
     // The project may be the one that is open, with its last edit still on the way to the disk.
     await this.#saving
     const project = await this.read(id)
+    await this.#keep(id)
     await this.close()
     this.#reset({ ...project, id })
   }
@@ -169,10 +177,13 @@ export class Store {
       // Voice recordings arrive as .webm with no picture in them.
       const isAudio = AUDIO.has(ext) || !info.hasVideo
       if (isAudio && !info.hasAudio) throw new EditError(`"${name}" has no sound or picture that can be read.`)
+      const large = !isAudio && Math.max(info.width, info.height) > 1920, tone = info.hdr ? FROM_HDR + ',' : ''
+      // The rate given is an average. Unevenly filmed footage can average very little, and still have quick moments in it.
+      const rate = (info.fps ?? 30) < 23 ? 30 : Math.min(60, info.fps ?? 30)
       const out = path.join(dir, isAudio ? `${id}.flac` : `${id}.mp4`)
       const r = await run(['-v', 'error', '-y', '-i', file, ...(isAudio
         ? ['-vn', '-ac', '2', '-ar', '48000', '-c:a', 'flac', '-sample_fmt', 's16']
-        : ['-map', '0:v:0', '-map', '0:a:0?', '-vf', "scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p", '-fps_mode', 'cfr', '-r', String(Math.min(60, info.fps ?? 30)), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-g', '15', '-c:a', 'aac', '-b:a', '224k', '-ar', '48000', '-movflags', '+faststart']), out])
+        : ['-map', '0:v:0', '-map', '0:a:0?', '-vf', tone + "scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p", '-fps_mode', 'cfr', '-r', String(rate), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-g', '15', ...(info.hdr ? ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709'] : []), '-c:a', 'aac', '-b:a', '224k', '-ar', '48000', '-movflags', '+faststart']), out])
       if (r.code !== 0) { await rm(out, { force: true }); throw new EditError(`"${name}" could not be converted. ${r.stderr.trim().split('\n').at(-1) ?? ''}`) }
       const done = await probe(out)
       asset = { id, name, kind: isAudio ? 'audio' : 'video', file: path.basename(out), duration: done.duration ?? info.duration ?? 1 }
@@ -181,10 +192,23 @@ export class Store {
         const im = await loadImage(png.stdout)
         Object.assign(asset, { width: im.width, height: im.height, hasAudio: done.hasAudio })
         await writeFile(path.join(dir, `${id}.poster.png`), png.stdout)
+        if (large) asset.original = await this.#original(file, ext, dir, id, info.hdr)
       }
     }
     this.#add(project.id, [asset])
     return asset
+  }
+  /** Keeps footage that is larger than its editing copy exactly as it came, so 2K and 4K videos lose nothing. */
+  async #original(file: string, ext: string, dir: string, id: string, hdr: boolean): Promise<Asset['original']> {
+    // A browser's own recordings have no index, which makes jumping around in them slow and inexact. The picture itself is untouched.
+    const web = ext === '.webm', name = `${id}.original${web ? '.mkv' : ext}`, to = path.join(dir, name)
+    try {
+      if (web) { const r = await run(['-v', 'error', '-y', '-i', file, '-map', '0:v:0', '-c', 'copy', to]); if (r.code !== 0) throw new Error(r.stderr) }
+      else await copyFile(file, to, constants.COPYFILE_FICLONE)
+      // Measured from a frame, since phones store upright video on its side.
+      const png = await run(['-i', to, '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', '-pix_fmt', 'rgb24', '-']), im = await loadImage(png.stdout)
+      return { file: name, width: im.width, height: im.height, hdr }
+    } catch (e) { for (const f of await readdir(dir).catch(() => [])) if (f.startsWith(id + '.')) await rm(path.join(dir, f), { force: true }); throw new EditError(`The full-quality original could not be kept, so it was not imported. ${(e as { code?: string }).code === 'ENOSPC' ? 'The disk is full.' : ''}`.trim()) }
   }
   /** Copies files over from another project. The two stay separate, so deleting one later never affects the other. */
   async importFrom(id: string, ids: string[]): Promise<Asset[]> {
@@ -201,7 +225,7 @@ export class Store {
           const next = `${a.id.split('-')[0]}-${randomUUID().slice(0, 8)}`, own = names.filter(f => f.split('.')[0] === a.id), rename = (f: string) => next + f.slice(a.id.length)
           if (!own.includes(a.file)) throw new EditError(`"${a.name}" is missing from that project, so nothing was imported.`)
           for (const f of own) { copied.push(path.join(to, rename(f))); await copyFile(path.join(from, f), copied.at(-1)!) }
-          made.push({ ...a, id: next, file: rename(a.file) })
+          made.push({ ...a, id: next, file: rename(a.file), ...(a.original ? { original: { ...a.original, file: rename(a.original.file) } } : {}) })
         }
         this.#add(here, made)
       } catch (e) { for (const f of copied) await rm(f, { force: true }).catch(() => {}); throw e }

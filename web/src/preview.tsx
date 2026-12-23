@@ -11,7 +11,7 @@ export function PreviewDialog({ id, show, close }: { id: string; show: (id: stri
   useEffect(() => { if (!a) ref.current?.close() }, [a])
   if (!a) return null
   const step = (by: number) => { const n = p.assets[i + by]; if (n) show(n.id) }
-  const facts = [a.width && a.height ? `${a.width} × ${a.height}` : '', a.duration ? clock(a.duration) : '', a.kind === 'video' && a.hasAudio === false ? 'No sound' : ''].filter(Boolean).join(', ')
+  const facts = [a.width && a.height ? `${a.original?.width ?? a.width} × ${a.original?.height ?? a.height}` : '', a.duration ? clock(a.duration) : '', a.kind === 'video' && a.hasAudio === false ? 'No sound' : ''].filter(Boolean).join(', ')
   return <dialog ref={ref} className="preview" onClose={close} onClick={e => { if (e.target === ref.current) ref.current!.close() }}
     onKeyDown={e => { if ((e.target as HTMLElement).closest('video, audio')) return; if (e.key === 'ArrowLeft') step(-1); if (e.key === 'ArrowRight') step(1) }}><div className="sheet">
     <header><h2>{a.name}</h2><button className="icon" aria-label="Close" onClick={() => ref.current!.close()}><X /></button></header>

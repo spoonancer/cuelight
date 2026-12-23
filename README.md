@@ -34,6 +34,12 @@ You can turn automatic downloads off, or check by hand, in Settings > Updates.
 - **Camera:** press **Camera** and drag the frame over what you want to see. Pull a corner to zoom, or click a window to fill the picture with it.
 - **Record screen** captures a real screen or window, with your voice or the computer's sound if you want. On a Mac, the mouse is recorded separately and smoothed, so you can change or hide it later. On Windows, the recording shows your own mouse as it was. On a Mac, allow Cuelight under Privacy & Security > Screen & System Audio Recording first.
 
+## 2K and 4K
+
+Pick **1080p**, **2K** or **4K** under **Quality** with nothing selected, or when you export. Your layout stays the same: text, windows and shapes are redrawn sharp at the new size, and footage is read from the full-quality original.
+
+Footage larger than 1080p is kept in the project exactly as you filmed it, next to a smaller copy that keeps editing quick. HDR footage from phones is converted to normal color.
+
 ## The assistant
 
 Choose who to edit with at the top of the panel.

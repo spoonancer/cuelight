@@ -58,7 +58,7 @@ server.registerTool('get_project', {
 }, async ({ layerIds }) => {
   const s = await call<State>('/api/state'), p = s.project
   if (layerIds) return say(text(p.layers.filter(l => layerIds.includes(l.id))))
-  return say(text({ settings: p.settings, layers: p.layers.map(brief), camera: p.camera, audio: p.audio, markers: p.markers, assets: p.assets.map(({ file: _, ...a }) => a), recentChanges: s.log.slice(-10).map(l => `${l.source}: ${l.label}`) }))
+  return say(text({ settings: p.settings, layers: p.layers.map(brief), camera: p.camera, audio: p.audio, markers: p.markers, assets: p.assets.map(({ file: _, original: o, ...a }) => o ? { ...a, original: { width: o.width, height: o.height } } : a), recentChanges: s.log.slice(-10).map(l => `${l.source}: ${l.label}`) }))
 })
 
 server.registerTool('edit_project', {
@@ -139,7 +139,7 @@ server.registerTool('export_video', {
   title: 'Export the video', description: 'Starts an export and returns at once; the file goes in the exports folder and never replaces an older one. Call export_status for progress.',
   inputSchema: {
     name: z.string().max(80).optional(), from: z.number().min(0).optional(), to: z.number().min(0).optional(),
-    height: z.union([z.literal(720), z.literal(1080), z.literal(1440), z.literal(2160)]).optional(),
+    quality: z.union([z.literal(720), z.literal(1080), z.literal(1440), z.literal(2160)]).optional().describe('pixels on the short side: 1440 is 2K, 2160 is 4K. Leave out for the project\'s own quality'),
     format: z.enum(['mp4', 'prores']).default('mp4'), transparent: z.boolean().default(false).describe('ProRes only: leaves out the wallpaper'),
   }, annotations: write,
 }, async a => say(text(await call('/api/export', a))))

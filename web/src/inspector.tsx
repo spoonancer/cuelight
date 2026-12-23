@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AppWindow, Camera, ChevronDown, ChevronUp, Circle, Copy, Eye, EyeOff, Hand, Maximize, MousePointerClick, Move, Play, Plus, RotateCw, Scaling, SquareX, Sun, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { ANIMATABLE, EASES, EFFECTS, FONTS, MOTIONS, REVEALS, type CameraMove, type Layer, type LayerOf, type Project } from '../../shared/schema.ts'
 import type { Edit } from '../../shared/edits.ts'
+import { QUALITIES } from '../../shared/settings.ts'
 import { cameraAt, isLive } from '../../shared/motion.ts'
 import { setAt, type Perform } from '../../shared/record.ts'
 import { framing } from './stage.tsx'
@@ -198,13 +199,14 @@ function CameraPanel({ m, p }: { m: CameraMove; p: Project }) {
 const SIZES = [{ v: '1920x1080', label: 'Landscape 16:9' }, { v: '1080x1920', label: 'Phone 9:16' }, { v: '1080x1080', label: 'Square 1:1' }, { v: '2560x1080', label: 'Wide 21:9' }]
 const LOOKS: Record<string, string[]> = { Dusk: ['#1b2a52', '#3b5b8c', '#d98f6c'], Lagoon: ['#0c3b4a', '#1f8a8a', '#bfe3c0'], Orchid: ['#2b1b4d', '#8a4f9e', '#f2b8a0'], Meadow: ['#24452f', '#6f9f54', '#f0dc92'], Slate: ['#2a3140', '#525d73'], Paper: ['#d9dee8', '#f4f6fa'] }
 
+const QUALITY = [1080, 1440, 2160].map(v => ({ v, label: QUALITIES[v as keyof typeof QUALITIES] }))
 function ProjectPanel({ p }: { p: Project }) {
   const s = p.settings, set = (patch: Row) => void edit([{ op: 'set_project', patch }], 'Change project settings'), size = `${s.width}x${s.height}`
   const desk = (patch: Row) => set({ desktop: patch }), bg = (patch: Row) => set({ background: patch })
   return <>
     <header><h2>Desktop</h2></header>
-    <Fields row={{ name: s.name, size, fps: s.fps, duration: s.duration }} set={x => { if ('size' in x) { const [width, height] = String(x.size).split('x').map(Number); set({ width, height }) } else set(x) }}
-      list={[t('name', 'Project name'), { ...pick('size', 'Shape', SIZES.some(o => o.v === size) ? SIZES : [...SIZES, { v: size, label: `${s.width} × ${s.height}` }]), wide: true }, pick('fps', 'Frame rate', [24, 25, 30, 50, 60]), n('duration', 'Length (s)', 1, 0.1, 7200)]} />
+    <Fields row={{ name: s.name, size, quality: s.quality, fps: s.fps, duration: s.duration }} set={x => { if ('size' in x) { const [width, height] = String(x.size).split('x').map(Number); set({ width, height }) } else set(x) }}
+      list={[t('name', 'Project name'), { ...pick('size', 'Shape', SIZES.some(o => o.v === size) ? SIZES : [...SIZES, { v: size, label: `${s.width} × ${s.height}` }]), wide: true }, { ...pick('quality', 'Quality', QUALITY.some(o => o.v === s.quality) ? QUALITY : [{ v: s.quality, label: `${s.quality}p` }, ...QUALITY]), wide: true }, pick('fps', 'Frame rate', [24, 25, 30, 50, 60]), n('duration', 'Length (s)', 1, 0.1, 7200)]} />
     <details className="group" open><summary>Wallpaper</summary>
       <div className="swatches">{Object.entries(LOOKS).map(([name, colors]) => <button key={name} title={name} aria-label={name} className={String(colors) === String(s.background.colors) ? 'on' : ''} style={{ background: `linear-gradient(120deg,${colors.join(',')})` }} onClick={() => bg({ colors, assetId: '' })} />)}</div>
       <Fields row={s.background} set={bg} list={[pick('assetId', 'Picture', [{ v: '', label: 'None' }, ...p.assets.filter(a => a.kind === 'image').map(a => ({ v: a.id, label: a.name }))]), n('angle', 'Angle', 5), n('dim', 'Darken', 0.05, 0, 1)]} /></details>

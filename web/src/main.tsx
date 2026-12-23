@@ -86,16 +86,17 @@ function Transport() {
 
 function ExportDialog({ close }: { close: () => void }) {
   const { project: p, exporting: x } = useView()!, ref = useRef<HTMLDialogElement>(null), s = p.settings
-  const [o, set] = useState({ height: appSettings().exportHeight || s.height, format: appSettings().exportFormat as string, transparent: false, from: 0, to: s.duration, encoder: '' }), [list, setList] = useState<{ id: string; label: string }[]>([])
+  const [o, set] = useState({ quality: appSettings().exportHeight || s.quality, format: appSettings().exportFormat as string, transparent: false, from: 0, to: s.duration, encoder: '' }), [list, setList] = useState<{ id: string; label: string }[]>([])
   useEffect(() => { ref.current!.showModal(); fetch('/api/encoders').then(r => r.json()).then(setList).catch(() => {}) }, [])
   const running = x.status === 'running', pct = x.total ? Math.round(x.done / x.total * 100) : 0
   const name = x.file.split(/[\\/]/).at(-1) ?? ''
-  const sizes = [...new Set([720, 1080, 1440, 2160, s.height])].sort((a, b) => a - b)
+  const sizes = [...new Set([720, 1080, 1440, 2160, s.quality])].sort((a, b) => a - b), short = Math.min(s.width, s.height), px = (n: number, q: number) => Math.round(n * q / short / 2) * 2
+  const names: Record<number, string> = { 720: '720p', 1080: '1080p', 1440: '2K', 2160: '4K' }
   return <dialog ref={ref} onClose={close} onClick={e => { if (e.target === ref.current) ref.current!.close() }}><div className="sheet">
     <header><h2>Export video</h2><button className="icon" aria-label="Close" onClick={() => ref.current!.close()}><X /></button></header>
     <fieldset disabled={running}>
       <label className="field"><span>Format</span><select value={o.format} onChange={e => set({ ...o, format: e.target.value })}><option value="mp4">MP4, for sharing</option><option value="prores">ProRes, for editing apps</option></select></label>
-      <label className="field"><span>Size</span><select value={o.height} onChange={e => set({ ...o, height: +e.target.value })}>{sizes.map(h => <option key={h} value={h}>{Math.round(s.width * h / s.height / 2) * 2} × {h}</option>)}</select></label>
+      <label className="field"><span>Quality</span><select value={o.quality} onChange={e => set({ ...o, quality: +e.target.value })}>{sizes.map(q => <option key={q} value={q}>{names[q] ? `${names[q]}, ` : ''}{px(s.width, q)} × {px(s.height, q)}</option>)}</select></label>
       <label className="field"><span>From (s)</span><input type="number" min={0} max={s.duration} step={0.1} value={o.from} onChange={e => set({ ...o, from: +e.target.value })} /></label>
       <label className="field"><span>To (s)</span><input type="number" min={0} max={s.duration} step={0.1} value={o.to} onChange={e => set({ ...o, to: +e.target.value })} /></label>
       {o.format === 'mp4' ? <label className="field wide"><span>Encoder</span><select value={o.encoder} onChange={e => set({ ...o, encoder: e.target.value })}>{list.length ? list.map((e, i) => <option key={e.id} value={i ? e.id : ''}>{e.label}{i ? '' : ' (fastest here)'}</option>) : <option value="">Checking this computer</option>}</select></label>

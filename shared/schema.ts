@@ -206,6 +206,8 @@ export const assetSchema = z.strictObject({
   id, name: z.string(), kind: z.enum(['image', 'audio', 'video']), file: z.string(),
   width: num.optional(), height: num.optional(), duration: num.optional(),
   hasAudio: z.boolean().optional(),
+  /** The untouched footage behind a smaller editing copy. Exports read this one whenever the extra detail would show. */
+  original: z.strictObject({ file: z.string(), width: num, height: num, hdr: z.boolean().default(false) }).optional(),
 })
 
 const evenDim = z.number().int().min(16).max(7680).refine(n => n % 2 === 0, 'must be an even number')
@@ -213,6 +215,7 @@ export const settingsSchema = z.strictObject({
   name: z.string().min(1).max(120).default('Untitled'),
   width: evenDim.default(1920),
   height: evenDim.default(1080),
+  quality: evenDim.max(4320).default(1080).describe('pixels on the short side of the finished video: 1080, 1440 for 2K, 2160 for 4K. Everything is redrawn sharp at that size, so layouts never change'),
   fps: z.union([z.literal(24), z.literal(25), z.literal(30), z.literal(50), z.literal(60)]).default(60),
   duration: num.min(0.1).max(7200).default(30),
   seed: z.number().int().default(1),
@@ -230,8 +233,10 @@ export const settingsSchema = z.strictObject({
   }).default({ style: 'mac', bar: false, clock: '9:41', app: 'Finder' }),
 })
 
+/** Raise this when saved projects change shape, and add the step to `upgrade` in edits.ts. */
+export const FORMAT = 2
 export const projectSchema = z.strictObject({
-  version: z.literal(1),
+  version: z.literal(FORMAT),
   id,
   settings: settingsSchema,
   layers: z.array(layerSchema).describe('drawn first to last, so the last one is on top'),

@@ -35,3 +35,7 @@ test('Claude Code is downloaded once, and only used when it matches', async () =
     assert.ok(body.equals(await readFile(f))); if (process.platform !== 'win32') assert.ok((await stat(f)).mode & 0o100)
   } finally { server.close(); await rm(dir, { recursive: true, force: true }) }
 })
+
+test('a test version is offered the finished one, and nothing older', () => {
+  assert.ok(newer('0.3.0', '0.3.0-beta.1')); assert.ok(newer('0.3.1', '0.3.0-beta.1')); assert.ok(!newer('0.2.2', '0.3.0-beta.1')); assert.ok(!newer('0.3.0-beta.2', '0.3.0-beta.1')); assert.ok(!newer('0.3.0', '0.3.0'))
+})

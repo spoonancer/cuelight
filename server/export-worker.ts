@@ -8,10 +8,10 @@ import { createCanvas } from '@napi-rs/canvas'
 import type { LayerOf, Project } from '../shared/schema.ts'
 import { endOf, isLive } from '../shared/motion.ts'
 import { renderAt } from '../shared/render.ts'
-import { assetPath, canRead, NodeEnv, VideoReader } from './env.ts'
+import { assetPath, canRead, NodeEnv, outputSize, VideoReader } from './env.ts'
 import { FFMPEG, type Encoder } from './ffmpeg.ts'
 
-export type Job = { project: Project; from: number; to: number; height: number; format: 'mp4' | 'prores'; transparent: boolean; encoder: Encoder; output: string }
+export type Job = { project: Project; from: number; to: number; quality: number; format: 'mp4' | 'prores'; transparent: boolean; encoder: Encoder; output: string }
 
 /** Every sound on the timeline, mixed into one filter graph and then cut to the exported section. */
 function sound(p: Project, from: number, length: number) {
@@ -37,9 +37,9 @@ function sound(p: Project, from: number, length: number) {
 export async function exportVideo(job: Job, progress: (done: number, total: number) => void) {
   const { project: p, from } = job, { fps } = p.settings
   const total = Math.max(1, Math.round((job.to - from) * fps))
-  const scale = job.height / p.settings.height, W = Math.round(p.settings.width * scale / 2) * 2, H = Math.round(job.height / 2) * 2
+  const { scale, W, H } = outputSize(p, job.quality)
   const env = new NodeEnv(p)
-  await env.loadImages()
+  await env.loadImages(scale)
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'cuelight-'))
   const readers = new Map<string, VideoReader>()
   try {
@@ -67,7 +67,7 @@ export async function exportVideo(job: Job, progress: (done: number, total: numb
       for (const l of videos) {
         const r = readers.get(l.id)
         if (isLive(p, l, t)) {
-          const reader = r ?? new VideoReader(p, l, t)
+          const reader = r ?? new VideoReader(p, l, t, scale)
           readers.set(l.id, reader); env.setFrame(l.id, await reader.next())
         } else if (r) { r.close(); readers.delete(l.id) }
       }

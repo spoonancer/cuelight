@@ -1,12 +1,12 @@
 /** What the desktop app knows about newer versions of itself. manual: this system leaves the last step to the person. */
 export type Update = { current: string; state: 'idle' | 'checking' | 'latest' | 'loading' | 'ready' | 'failed'; version: string; percent: number; detail: string; manual: boolean }
 
-/** Whether version a is newer than b. Anything that isn't a plain version number is never newer. */
+/** Whether version a is newer than b. Anything that isn't a plain version number is never newer. A test version, such as 0.3.0-beta.1, comes before the real one. */
 export function newer(a: string, b: string) {
-  const read = (v: string) => /^(\d{1,6})\.(\d{1,6})\.(\d{1,6})$/.exec(v)?.slice(1).map(Number), x = read(a), y = read(b)
+  const read = (v: string) => /^(\d{1,6})\.(\d{1,6})\.(\d{1,6})$/.exec(v)?.slice(1).map(Number), test = /-beta\.\d+$/, x = read(a), y = read(b.replace(test, ''))
   if (!x || !y) return false
   for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]
-  return false
+  return test.test(b)
 }
 
 /** Reads the small list published beside the installers: the version, and each file's name, SHA-512 and size. */

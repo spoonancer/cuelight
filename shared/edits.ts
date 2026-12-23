@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import {
-  audioSchema, cameraMoveSchema, layerSchema, LAYER_TYPES, markerSchema, projectSchema, settingsSchema,
+  audioSchema, cameraMoveSchema, FORMAT, layerSchema, LAYER_TYPES, markerSchema, projectSchema, settingsSchema,
   type Layer, type LayerOf, type Project,
 } from './schema.ts'
 import { draggedBy, endOf } from './motion.ts'
@@ -10,7 +10,7 @@ const ref = z.string()
 
 /** The only way a project changes. The editor and Claude both go through applyEdits. */
 export const editSchema = z.discriminatedUnion('op', [
-  z.strictObject({ op: z.literal('set_project'), patch: rec.describe('any of name, width, height, fps, duration, background, desktop, seed') }),
+  z.strictObject({ op: z.literal('set_project'), patch: rec.describe('any of name, width, height, quality, fps, duration, background, desktop, seed') }),
   z.strictObject({ op: z.literal('add_layer'), layer: rec.describe('needs type; give an id if later edits refer to it'), index: z.number().int().min(0).optional().describe('stacking position; default is on top') }),
   z.strictObject({ op: z.literal('update_layer'), id: ref, patch: rec.describe('only the properties to change; lists are replaced whole') }),
   z.strictObject({ op: z.literal('remove_layer'), id: ref }),
@@ -43,11 +43,25 @@ function parse<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
 const round = (n: number) => Math.round(n * 1e4) / 1e4
 
 export function newProject(id: string, name = 'Untitled'): Project {
-  return { version: 1, id, settings: settingsSchema.parse({ name }), layers: [], camera: [], audio: [], markers: [], assets: [] }
+  return { version: FORMAT, id, settings: settingsSchema.parse({ name }), layers: [], camera: [], audio: [], markers: [], assets: [] }
+}
+
+type Saved = Record<string, unknown> & { version?: unknown; settings?: Record<string, unknown> }
+/** What each format needs to become the next one. A project made long ago goes through all of them in turn. */
+const STEPS: Record<number, (p: Saved) => Saved> = {
+  // Before this, a project was always as large as its own coordinates.
+  1: p => { const s = p.settings ?? {}, w = Number(s.width ?? 1920), h = Number(s.height ?? 1080); return { ...p, settings: { ...s, quality: Math.min(w, h, 4320) } } },
+}
+export const formatOf = (value: unknown) => { const v = (value as Saved | null)?.version; return typeof v === 'number' ? v : 0 }
+export function upgrade(value: unknown): unknown {
+  let p = value as Saved
+  if (formatOf(p) > FORMAT) throw new EditError('This project was made with a newer version of Cuelight. Update Cuelight to open it.')
+  for (let v = formatOf(p); v < FORMAT && STEPS[v]; v++) p = { ...STEPS[v](p), version: v + 1 }
+  return p
 }
 
 export function parseProject(value: unknown): Project {
-  return parse(projectSchema, value, 'This project file is not valid')
+  return parse(projectSchema, upgrade(value), 'This project file is not valid')
 }
 
 function freeId(p: Project, stem: string) {
@@ -106,6 +120,9 @@ function applyOne(p: Project, e: Edit): Project {
       const patch = { ...e.patch } as Record<string, unknown>
       for (const k of ['background', 'desktop'] as const)
         if (patch[k] && typeof patch[k] === 'object') patch[k] = { ...p.settings[k], ...patch[k] as object }
+      // Asking for a canvas of 3840 x 2160 has to give a 4K video, while turning a 4K project on its side has to keep it one.
+      const short = (s: Record<string, unknown>) => Math.min(Number(s.width), Number(s.height)), next = { ...p.settings, ...patch }
+      if (patch.quality === undefined && short(next) !== short(p.settings)) patch.quality = Math.min(4320, short(next))
       const settings = parse(settingsSchema, { ...p.settings, ...patch }, 'project settings')
       const bg = settings.background.assetId
       if (bg && !p.assets.some(a => a.id === bg && a.kind === 'image')) throw new EditError(`there is no image asset "${bg}"`)

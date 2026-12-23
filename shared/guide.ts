@@ -68,7 +68,8 @@ LAYERS
 WHOLE PROJECT (set_project)
 - background: 1 to 5 gradient colors with an angle, or assetId for a picture as wallpaper, and dim (0 to 1) to darken it so windows stand out.
 - desktop: style mac or windows changes every window's buttons. bar shows the menu bar (top 38 pixels) or taskbar (bottom 60 pixels), with clock and, on mac, app.
-- width, height (even numbers up to 7680), fps (24, 25, 30, 50, 60), duration, name, and seed, which varies the shakes and typing rhythm. Changing the shape doesn't move layers, so place them again.
+- quality: how sharp the finished video is, as pixels on its short side. 1080 is normal, 1440 is 2K, 2160 is 4K. Everything is redrawn or read from the original footage at that size, so no layer needs changing. Never raise width and height to get 2K or 4K: that only makes everything on the stage smaller.
+- width, height (the canvas you place things on, even numbers up to 7680), fps (24, 25, 30, 50, 60), duration, name, and seed, which varies the shakes and typing rhythm. Changing the shape doesn't move layers, so place them again.
 
 TIMING AND CUTTING
 - shift_time opens a gap (by above 0) or closes one (by below 0): everything starting at or after "from" moves, later mouse jobs in a spanning cursor layer too, and the project length changes. To cut a part out, split at both ends, remove the middle, then shift_time by minus its length.
@@ -87,7 +88,7 @@ SOUND
 FILES
 - assets in get_project lists every file with its id, size and length. The user adds more by dropping them in the window, with Import (from this computer or another project), Record screen or Record voice.
 - remove_asset deletes a file and every clip using it. Only do that when the user asks.
-- export_video makes MP4, or ProRes for editing apps. transparent (ProRes only) leaves out the wallpaper, for laying the video over something else. from and to export a part, height 720 to 2160 changes the size.
+- export_video makes MP4, or ProRes for editing apps. transparent (ProRes only) leaves out the wallpaper, for laying the video over something else. from and to export a part. quality (720, 1080, 1440, 2160) overrides the project's own.
 
 WHAT THE USER CAN DO BY HAND (point them there when it is easier, or when only they can do it)
 - Left panel: add any layer, a camera move or sound at the playhead; Record screen (a window or the whole screen, with their voice and the computer's sound if wanted, and on a Mac a separate, smoothed mouse that can be edited); Create an image; Import files.

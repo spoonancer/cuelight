@@ -41,7 +41,9 @@ async function record(source: Source | null, clean: boolean, o: Options, tell: (
   // The picture's own detail matters more than motion for text on a screen.
   for (const t of screen.getVideoTracks()) t.contentHint = 'detail'
   const type = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'].find(t => MediaRecorder.isTypeSupported(t))
-  const rec = new MediaRecorder(new MediaStream(tracks), { mimeType: type, videoBitsPerSecond: 24_000_000 }), parts: Blob[] = []
+  // A sharp screen has several times the pixels of an ordinary one, and needs more room to stay sharp.
+  const { width = 1920, height = 1080 } = screen.getVideoTracks()[0].getSettings()
+  const rec = new MediaRecorder(new MediaStream(tracks), { mimeType: type, videoBitsPerSecond: Math.round(24e6 * Math.min(3, Math.max(1, width * height / 2.1e6))) }), parts: Blob[] = []
   rec.ondataavailable = e => { if (e.data.size) parts.push(e.data) }
   /** Stretches of real time that are in the recording, as clock times. */
   const spans: [number, number][] = []

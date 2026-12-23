@@ -22,12 +22,17 @@ export async function probe(file: string) {
   const { stderr } = await run(['-i', file])
   const d = stderr.match(/Duration: (\d+):(\d+):([\d.]+)/)
   const video = stderr.split('\n').find(l => /Stream .*Video:/.test(l) && !/attached pic/.test(l))
+  const size = video?.match(/, (\d{2,5})x(\d{2,5})/)
   return {
+    width: size ? +size[1] : 0, height: size ? +size[2] : 0, hdr: /arib-std-b67|smpte2084/.test(video ?? ''),
     duration: d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : undefined,
     fps: Number(video?.match(/([\d.]+) fps/)?.[1]) || undefined,
     hasVideo: !!video, hasAudio: /Stream .*Audio:/.test(stderr),
   }
 }
+
+/** Turns the wide brightness range of phone and camera footage into the ordinary one, which would otherwise look gray. */
+export const FROM_HDR = 'zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv'
 
 export type Encoder = { id: string; label: string; args: string[] }
 const ENCODERS: Encoder[] = [
@@ -41,5 +46,8 @@ export const encoders = () => found ??= Promise.all(ENCODERS.map(async e => {
   const r = await run(['-f', 'lavfi', '-i', 'color=c=red:s=640x360:r=30:d=0.2', ...e.args, '-pix_fmt', 'yuv420p', '-f', 'null', '-'], 15000).catch(() => null)
   return r?.code === 0 ? e : null
 })).then(list => list.filter(e => e !== null))
+
+/** Graphics cards only make this kind of file up to 4096 pixels across. The processor can go further. */
+export const fits = (e: Encoder, w: number, h: number) => e.id === 'libx264' || Math.max(w, h) <= 4096
 
 export const stop = (c: ChildProcess) => { try { c.stdin?.destroy(); c.kill() } catch { /* already gone */ } }

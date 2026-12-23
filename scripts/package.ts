@@ -97,7 +97,7 @@ const config: Configuration = {
   appId: 'app.cuelight.editor', productName: 'Cuelight', copyright: '', electronVersion: v('electron'), npmRebuild: false, asar: false,
   directories: { app: OUT, output: at('release'), buildResources: at('build') }, files: ['**/*', '!node_modules/**/*'],
   // The packager drops folders with this name, so the drawing library is copied on its own.
-  extraResources: [{ from: NATIVE, to: 'app/server/node_modules' }], icon: at('build', target + '-icon.png'), publish: { provider: 'generic', url: 'https://github.com/spoonancer/cuelight/releases/latest/download/' }, compression: 'normal',
+  extraResources: [{ from: NATIVE, to: 'app/server/node_modules' }], icon: at('build', target + '-icon.png'), publish: { provider: 'generic', url: 'https://github.com/spoonancer/cuelight/releases/latest/download/' }, compression: 'normal', detectUpdateChannel: false,
   mac: { target: ['dmg'], category: 'public.app-category.video', identity: '-', hardenedRuntime: false, gatekeeperAssess: false,
     // Codex has to stay exactly as OpenAI signed and published it.
     signIgnore: ['/bin/codex/'], extendInfo: { NSMicrophoneUsageDescription: 'Cuelight records your voice for voiceovers and screen recordings.', NSAudioCaptureUsageDescription: 'Cuelight records the computer\'s sound when you turn that on for a screen recording.' } },
