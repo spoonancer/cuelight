@@ -124,6 +124,7 @@ if (process.env.CUELIGHT_HOME) app.setPath('userData', path.join(process.env.CUE
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => { if (win?.isMinimized()) win.restore(); win?.focus() })
+  app.on('activate', () => { if (win && !recorder.recording()) { if (win.isMinimized()) win.restore(); win.show() } })
   app.on('window-all-closed', () => app.quit())
   app.on('before-quit', e => {
     if (quitting) return
@@ -155,6 +156,7 @@ async function ready() {
     if (!mine || permission !== 'media' || ('mediaTypes' in d && d.mediaTypes?.includes('video'))) return ok(permission === 'fullscreen' && mine)
     if (mac) void systemPreferences.askForMediaAccess('microphone').then(ok); else ok(true)
   })
+  if (mac) recorder.hidePointer(path.join(HERE, 'desktop', 'pointer.node'))
   recorder.serveCapture(origin)
   menu()
   try { await startServer(); openWindow() }

@@ -32,7 +32,7 @@ You can turn automatic downloads off, or check by hand, in Settings > Updates.
 - **Animate:** select something, then use the buttons under **Animate from the playhead**. Or press **Moving it**, **Resizing it** or **Turning it** and act it out: hold the mouse button and move, and Cuelight plays back exactly what you did.
 - **Mouse:** choose **Click on**, **Move to**, **Drag a window** or **Close a window**, then point at the picture.
 - **Camera:** press **Camera** and drag the frame over what you want to see. Pull a corner to zoom, or click a window to fill the picture with it.
-- **Record screen** captures a real screen or window, with your voice or the computer's sound if you want. In the app, the mouse is recorded separately, so you can smooth or hide it later. On a Mac, allow Cuelight under Privacy & Security > Screen & System Audio Recording first.
+- **Record screen** captures a real screen or window, with your voice or the computer's sound if you want. On a Mac, the mouse is recorded separately and smoothed, so you can change or hide it later. On Windows, the recording shows your own mouse as it was. On a Mac, allow Cuelight under Privacy & Security > Screen & System Audio Recording first.
 
 ## The assistant
 

@@ -1,9 +1,10 @@
 /**
  * Everything a screen recording needs from the system: what can be recorded, a small bar to control it, and what the
- * mouse did. The picture is taken without the pointer, so the editor can draw its own and every move stays editable.
+ * mouse did. On a Mac the picture is taken without the pointer, so the editor can draw its own and every move stays editable.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
@@ -14,6 +15,10 @@ type Area = { t: number; x: number; y: number; w: number; h: number }
 let chosen = '', bar: BrowserWindow | null = null, timer: NodeJS.Timeout | undefined, helper: ChildProcess | null = null
 let mouse: [number, number, number, number][] = [], areas: Area[] = [], pressed = 0
 
+/** Whether the real pointer can be kept out of the picture. Where it can't, a second one is never drawn on top. */
+let clean = false
+export function hidePointer(file: string) { try { createRequire(import.meta.url)(file); clean = true } catch (e) { console.error('The pointer cannot be left out of recordings:', (e as Error).message) } }
+
 const allowed = () => !mac || systemPreferences.getMediaAccessStatus('screen') === 'granted'
 const list = (size = { width: 0, height: 0 }) => desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: size, fetchWindowIcons: size.width > 0 })
 
@@ -22,7 +27,7 @@ export async function sources(win: BrowserWindow | null) {
   // Asking for the list is also what makes a Mac show its permission question the first time.
   const got = await list({ width: 320, height: 200 }).catch(() => [])
   if (!allowed()) return { desktop: true, blocked: true, sources: [] }
-  return { desktop: true, blocked: false, sources: got.filter(s => s.id !== own && s.name && !s.thumbnail.isEmpty()).map((s, i) => ({ id: s.id, kind: s.id.startsWith('screen') ? 'screen' : 'window', name: s.id.startsWith('screen') ? (/^Entire/i.test(s.name) ? 'Whole screen' : s.name || `Screen ${i + 1}`) : s.name, thumb: s.thumbnail.toDataURL(), icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : '' })) }
+  return { desktop: true, blocked: false, pointer: clean, sources: got.filter(s => s.id !== own && s.name && !s.thumbnail.isEmpty()).map((s, i) => ({ id: s.id, kind: s.id.startsWith('screen') ? 'screen' : 'window', name: s.id.startsWith('screen') ? (/^Entire/i.test(s.name) ? 'Whole screen' : s.name || `Screen ${i + 1}`) : s.name, thumb: s.thumbnail.toDataURL(), icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : '' })) }
 }
 export const screenSettings = () => shell.openExternal(mac ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture' : 'ms-settings:privacy').then(() => true, () => false)
 
@@ -89,9 +94,10 @@ export async function start(id: string, origin: string, win: BrowserWindow | nul
   globalShortcut.register('Control+Alt+R', tell('stop')); globalShortcut.register('Control+Alt+P', tell('pause'))
   const area = display.workArea, w = 308, h = 60
   bar?.destroy()
-  const b = bar = new BrowserWindow({ width: w, height: h, x: Math.round(area.x + (area.width - w) / 2), y: Math.round(area.y + area.height - h - 18), frame: false, resizable: false, maximizable: false, minimizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, show: false, transparent: true, hasShadow: false, title: 'Cuelight recording', webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
+  // A panel can float over full-screen apps by itself. Any other window needs the whole app to leave the Dock for that.
+  const b = bar = new BrowserWindow({ ...(mac ? { type: 'panel' } : {}), width: w, height: h, x: Math.round(area.x + (area.width - w) / 2), y: Math.round(area.y + area.height - h - 18), frame: false, resizable: false, maximizable: false, minimizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, show: false, transparent: true, hasShadow: false, title: 'Cuelight recording', webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   // Kept out of the recording itself.
-  b.setContentProtection(true); b.setAlwaysOnTop(true, 'screen-saver'); b.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  b.setContentProtection(true); b.setAlwaysOnTop(true, 'screen-saver'); b.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
   b.on('closed', () => { if (bar === b) bar = null })
   b.once('ready-to-show', () => { b.showInactive(); win?.minimize() })
   void b.loadURL(`${origin}/#bar`)

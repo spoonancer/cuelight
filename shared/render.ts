@@ -1,5 +1,5 @@
 import type { Layer, LayerOf, Project } from './schema.ts'
-import { actionsOf, cameraAt, clamp, easing, hash, isLive, lerp, noise, poseAt, typed, valueAt, type CameraState, type Pose } from './motion.ts'
+import { alongPath, actionsOf, cameraAt, clamp, easing, hash, isLive, lerp, noise, poseAt, typed, valueAt, type CameraState, type Pose } from './motion.ts'
 
 type Ctx = CanvasRenderingContext2D
 export type Picture = { source: CanvasImageSource; width: number; height: number }
@@ -410,6 +410,8 @@ function cursorAt(p: Project, l: LayerOf<'cursor'>, o: Pose) {
   const shift = l.start - l.trim, moves = (actionsOf(p).legs.get(l.id) ?? []).map(m => ({ ...m, at: m.at - shift }))
   const steps = (k: 'x' | 'y') => moves.map(m => ({ at: m.at, duration: m.duration, to: m[k], ease: m.even ? 'linear' as const : 'inOut' as const }))
   let x = valueAt(o.x, steps('x'), o.time), y = valueAt(o.y, steps('y'), o.time), press = 0
+  const curve = alongPath({ x: o.x, y: o.y }, moves, o.time)
+  if (curve) { x = curve.x; y = curve.y }
   let px = o.x, py = o.y
   const rings: { x: number; y: number; q: number }[] = []
   for (const m of moves) {

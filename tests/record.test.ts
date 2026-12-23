@@ -6,7 +6,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { createCanvas } from '@napi-rs/canvas'
 import { applyEdits, newProject } from '../shared/edits.ts'
-import { cameraAt, poseAt } from '../shared/motion.ts'
+import { alongPath, cameraAt, poseAt } from '../shared/motion.ts'
 import { boundsAt } from '../shared/render.ts'
 import { followClicks, onPicture, performed, pointer, thin, within, type Sample } from '../shared/record.ts'
 
@@ -48,6 +48,32 @@ test('a recorded pointer lands on the same spot of the picture, with every click
     // Shrinking the recording to half and moving it takes the pointer along.
     const small = tip(applyEdits(p, [{ op: 'update_layer', id: 'v', patch: { x: 500, y: 300, w: 800, h: 600 } }])); assert.ok(Math.hypot(small[0] - 500, small[1] - 320) < 3, `${small}`)
   }
+})
+test('a mouse that never moves is still on the recording', () => {
+  const still = onPicture({ mouse: [[500, 400, 300, 0]], areas: log.areas }, box, when)
+  assert.deepEqual(still, [[0, 960, 540, 0]]); assert.deepEqual(pointer(still, 'clean').start, [960, 540])
+  assert.deepEqual(onPicture({ mouse: [[500, 400, 300, 0], [1500, 800, 600, 0]], areas: log.areas }, box, when).map(s => s[0]), [0, 0.5])
+})
+test('a smoothed pointer is fluid, rests without trembling and still lands on its clicks', () => {
+  // Quick travel between places, with a tremble, whole-pixel positions and a click at each.
+  const s: Sample[] = [], places = [[200, 200], [900, 300], [700, 800], [300, 600]]; let t = 0
+  for (let i = 1; i < places.length; i++) {
+    const [a, b] = [places[i - 1], places[i]]
+    for (let k = 0; k <= 50; k++, t += 0.0125) { const q = k / 50, e = q * q * (3 - 2 * q); s.push([t, ...[0, 1].map(c => Math.round(a[c] + (b[c] - a[c]) * e + 3 * Math.sin(k * 2.4 + c))), 0]) }
+    s.push([t += 0.3, ...b, 1], [t += 0.1, ...b, 0]); t += 0.4
+  }
+  const rough = (at: (t: number) => number[]) => { let n = 0; for (let u = 0.1; u < t - 0.1; u += 1 / 60) { const [p, q, r] = [at(u - 1 / 60), at(u), at(u + 1 / 60)]; n += Math.hypot(p[0] - 2 * q[0] + r[0], p[1] - 2 * q[1] + r[1]) } return n }
+  const raw = (u: number) => { let i = 0; while (i < s.length - 1 && s[i + 1][0] <= u) i++; return s[i].slice(1, 3) }
+  const m = pointer(s, 'clean'), legs = m.moves.map(v => ({ ...v, click: false, even: v.straight })), last = legs.at(-1)!
+  const at = (u: number) => { const c = alongPath({ x: m.start[0], y: m.start[1] }, legs, u) ?? last; return [c.x, c.y] }
+  assert.ok(rough(at) < rough(raw) / 5, `${rough(at)} against ${rough(raw)}`)
+  for (const p of s.filter(p => p[3])) assert.ok(Math.hypot(at(p[0])[0] - p[1], at(p[0])[1] - p[2]) < 3)
+  assert.equal(m.moves.filter(v => v.action === 'click').length, 3); assert.ok(m.moves.every(v => v.duration > 0))
+})
+test('a straight move on its own keeps an even speed', () => {
+  const leg = { at: 1, duration: 2, x: 100, y: 0, click: false, straight: true, even: true }
+  assert.equal(alongPath({ x: 0, y: 0 }, [leg], 2), null)
+  const joined = [leg, { ...leg, at: 3, x: 200 }]; assert.deepEqual(alongPath({ x: 0, y: 0 }, joined, 2), { x: 50, y: 0 })
 })
 test('the camera leans in for clicks and stays on the stage', () => {
   const p = newProject('t'), q = applyEdits(p, followClicks(p, [[2, 100, 100], [3, 140, 120], [12, 1800, 900]], 1)); assert.deepEqual(q.camera.map(c => c.zoom), [1.6, 1, 1.6, 1])

@@ -8,7 +8,7 @@ import { clock } from './timeline.tsx'
 
 export const openRecorder = () => dispatchEvent(new Event('record'))
 type Source = { id: string; kind: 'screen' | 'window'; name: string; thumb: string; icon: string }
-type Found = { desktop: boolean; blocked?: boolean; sources: Source[] }
+type Found = { desktop: boolean; blocked?: boolean; pointer?: boolean; sources: Source[] }
 type Look = 'clean' | 'exact'
 type Options = { mic: boolean; sound: boolean; pointer: Look; follow: boolean }
 type State = { phase: 'count' | 'on' | 'paused' | 'saving'; count: number; seconds: number }
@@ -19,14 +19,14 @@ const line = new BroadcastChannel('cuelight-recorder')
 line.onmessage = e => { if (e.data?.say) command(e.data.say) }
 export function command(what: string) { if (!live) { if (what === 'open') openRecorder(); return } if (what === 'pause') live.pause(); else live.stop(what !== 'cancel') }
 
-async function record(source: Source | null, o: Options, tell: (s: State | null) => void) {
+async function record(source: Source | null, clean: boolean, o: Options, tell: (s: State | null) => void) {
   const at = player.time, desktop = !!source
   let screen: MediaStream | null = null, mic: MediaStream | null = null, audio: AudioContext | null = null
   const release = () => { for (const s of [screen, mic]) s?.getTracks().forEach(t => t.stop()); void audio?.close() }
   const say = (s: State | null) => { tell(s); line.postMessage({ state: s }) }
   try {
     if (desktop && !(await post<{ ok: boolean }>('/api/record/start', { id: source.id })).ok) throw new Error('That window has been closed. Choose another one.')
-    const want = (sound: boolean) => navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 60, max: 60 }, ...(desktop ? { cursor: 'never' } : {}) } as MediaTrackConstraints, audio: sound })
+    const want = (sound: boolean) => navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 60, max: 60 } }, audio: sound })
     screen = await want(o.sound).catch(e => { if (!desktop || !o.sound) throw e; notify('The computer\'s sound could not be recorded, so this recording has none.', true); return want(false) })
     if (o.mic) mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true } }).catch(() => { notify('The microphone is blocked, so your voice is not being recorded.', true); return null })
   } catch (e) {
@@ -58,7 +58,7 @@ async function record(source: Source | null, o: Options, tell: (s: State | null)
     await finished; release()
     const log = desktop ? await post<Log>('/api/record/stop').catch((): Log => ({ mouse: [], areas: [] })) : { mouse: [], areas: [] }
     line.postMessage({ state: null })
-    if (keep && parts.length && spans.length) await place(new File(parts, `${name(source)}.${rec.mimeType.includes('mp4') ? 'mp4' : 'webm'}`), log, when, at, o)
+    if (keep && parts.length && spans.length) await place(new File(parts, `${name(source)}.${rec.mimeType.includes('mp4') ? 'mp4' : 'webm'}`), log, when, at, clean, o)
     tell(null)
   }
   live = { stop: k => void stop(k), pause: () => {
@@ -75,7 +75,7 @@ async function record(source: Source | null, o: Options, tell: (s: State | null)
 const name = (s: Source | null) => (s ? s.name : 'Screen recording').replace(/[\\/:*?"<>|]/g, ' ').trim().slice(0, 60) || 'Screen recording'
 
 /** Puts the recording on the timeline with its own mouse on top, each move of which can be changed. */
-async function place(file: File, log: Log, when: (t: number) => number | null, at: number, o: Options) {
+async function place(file: File, log: Log, when: (t: number) => number | null, at: number, clean: boolean, o: Options) {
   const [a] = await importFiles([file]), p = current()?.project
   if (!a || !p) return
   const start = Math.round(at * 100) / 100, { width: W, height: H } = p.settings, k = Math.min(W * 0.86 / (a.width ?? 1920), H * 0.86 / (a.height ?? 1080)), box = { x: W / 2, y: H / 2, w: Math.round((a.width ?? 1920) * k), h: Math.round((a.height ?? 1080) * k) }
@@ -84,12 +84,12 @@ async function place(file: File, log: Log, when: (t: number) => number | null, a
   const samples = onPicture(log, box, when).filter(s => s[0] <= long)
   if (samples.length) {
     const m = pointer(samples, o.pointer)
-    edits.push({ op: 'add_layer', layer: { id: `mouse-${tag}`, type: 'cursor', name: 'Recorded mouse', start, duration: long, x: m.start[0], y: m.start[1], moves: m.moves, over: { id, ...box } } })
+    if (clean) edits.push({ op: 'add_layer', layer: { id: `mouse-${tag}`, type: 'cursor', name: 'Recorded mouse', start, duration: long, x: m.start[0], y: m.start[1], moves: m.moves, over: { id, ...box } } })
     if (o.follow) edits.push(...followClicks(p, m.clicks, start))
   }
   if (start + long > p.settings.duration) edits.push({ op: 'set_project', patch: { duration: Math.ceil((start + long) * 10) / 10 } })
   await edit(edits, 'Add screen recording'); player.seek(start); select(id)
-  notify(samples.length ? 'Recording added, with its mouse on a layer of its own.' : 'Recording added.')
+  notify(samples.length && clean ? 'Recording added, with its mouse on a layer of its own.' : 'Recording added.')
 }
 
 const saved = (): Options => { const d = { mic: false, sound: false, pointer: 'clean' as Look, follow: false }; try { return { ...d, ...JSON.parse(localStorage.getItem('recorder') ?? '{}') } } catch { return d } }
@@ -99,7 +99,7 @@ export function RecordDialog({ close }: { close: () => void }) {
   const look = () => { setFound(null); void post<Found>('/api/record/sources').then(f => { setFound(f); setPick(x => f.sources.some(s => s.id === x) ? x : f.sources[0]?.id ?? '') }).catch(e => { notify(e.message, true); ref.current?.close() }) }
   useEffect(() => { player.pause(); ref.current!.showModal(); look() }, [])
   useEffect(() => localStorage.setItem('recorder', JSON.stringify(o)), [o])
-  const go = () => { setStarting(true); void record(found!.desktop ? found!.sources.find(s => s.id === pick)! : null, o, s => { setState(s); if (!s) { setStarting(false); ref.current?.close() } }) }
+  const go = () => { setStarting(true); void record(found!.desktop ? found!.sources.find(s => s.id === pick)! : null, !!found!.pointer, o, s => { setState(s); if (!s) { setStarting(false); ref.current?.close() } }) }
   const check = (k: 'mic' | 'sound' | 'follow', text: string) => <label className="check"><input type="checkbox" checked={o[k]} onChange={e => set({ ...o, [k]: e.target.checked })} />{text}</label>
   const group = (kind: Source['kind'], title: string) => { const list = found!.sources.filter(s => s.kind === kind); return !!list.length && <><h3>{title}</h3><div className="shelf" role="radiogroup" aria-label={title}>{list.map(s => <button key={s.id} role="radio" aria-checked={pick === s.id} title={s.name} onClick={() => setPick(s.id)} onDoubleClick={go}><span className="pic"><img alt="" src={s.thumb} /></span><span className="what">{s.icon ? <img alt="" src={s.icon} /> : s.kind === 'screen' ? <Monitor /> : <AppWindow />}{s.name}</span></button>)}</div></> }
   return <dialog ref={ref} className="record" onClose={close} onCancel={e => { if (starting) e.preventDefault() }}><div className="sheet">
@@ -108,10 +108,10 @@ export function RecordDialog({ close }: { close: () => void }) {
       : !found ? <p className="hint" role="status"><LoaderCircle className="spin" /> Looking for windows</p>
         : found.blocked ? <><p>Your Mac hasn't allowed Cuelight to record the screen yet. Turn on Cuelight under Screen Recording in System Settings, then quit Cuelight and open it again.</p><footer><button onClick={look}>Check again</button><button className="primary" onClick={() => post('/api/record/settings').catch(e => notify(e.message, true))}>Open System Settings</button></footer></>
           : <>
-            {found.desktop ? <div className="sources">{group('window', 'Windows')}{group('screen', 'Screens')}{!found.sources.length && <p className="hint">No windows are open. Open one, then look again.</p>}</div> : <p>Your browser will ask what to record. In the Cuelight app, the mouse is recorded separately so you can change it afterward.</p>}
+            {found.desktop ? <div className="sources">{group('window', 'Windows')}{group('screen', 'Screens')}{!found.sources.length && <p className="hint">No windows are open. Open one, then look again.</p>}</div> : <p>Your browser will ask what to record. In the Cuelight app for Mac, the mouse is recorded separately so you can change it afterward.</p>}
             <div className="options">{check('mic', 'Record my voice')}{check('sound', 'Record the computer\'s sound')}
               {found.desktop && <>{check('follow', 'Zoom in where I click')}
-                <label className="field"><span>Mouse</span><select value={o.pointer} onChange={e => set({ ...o, pointer: e.target.value as Look })}><option value="clean">Smooth, gliding between clicks</option><option value="exact">Exactly as I moved it</option></select></label></>}</div>
+                {found.pointer && <label className="field"><span>Mouse</span><select value={o.pointer} onChange={e => set({ ...o, pointer: e.target.value as Look })}><option value="clean">Smooth</option><option value="exact">Exactly as I moved it</option></select></label>}</>}</div>
             {found.desktop && <p className="hint">Cuelight steps aside while you record. Stop from the small bar, or with Control+Alt+R. Control+Alt+P pauses.</p>}
             <footer>{found.desktop && <button onClick={look}><RotateCcw />Look again</button>}<button className="primary" disabled={found.desktop && !pick} onClick={go}><Circle />Start recording</button></footer>
           </>}

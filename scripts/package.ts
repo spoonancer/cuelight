@@ -90,6 +90,9 @@ await Promise.all([
   writeFile(path.join(OUT, 'package.json'), JSON.stringify({ name: 'cuelight', productName: 'Cuelight', version: pkg.version, description: pkg.description, author: 'Cuelight', type: 'module', main: 'desktop/main.mjs' })),
 ])
 
+// Compiled here because it only exists to be loaded by the Mac app.
+if (target === 'mac') execFileSync('clang', ['-bundle', '-fobjc-arc', '-O2', '-arch', arch, '-mmacosx-version-min=12.3', '-undefined', 'dynamic_lookup', '-framework', 'ScreenCaptureKit', '-framework', 'Foundation', at('desktop', 'pointer.m'), '-o', path.join(OUT, 'desktop', 'pointer.node')], { stdio: 'inherit' })
+
 const config: Configuration = {
   appId: 'app.cuelight.editor', productName: 'Cuelight', copyright: '', electronVersion: v('electron'), npmRebuild: false, asar: false,
   directories: { app: OUT, output: at('release'), buildResources: at('build') }, files: ['**/*', '!node_modules/**/*'],

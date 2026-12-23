@@ -90,7 +90,7 @@ FILES
 - export_video makes MP4, or ProRes for editing apps. transparent (ProRes only) leaves out the wallpaper, for laying the video over something else. from and to export a part, height 720 to 2160 changes the size.
 
 WHAT THE USER CAN DO BY HAND (point them there when it is easier, or when only they can do it)
-- Left panel: add any layer, a camera move or sound at the playhead; Record screen (a window or the whole screen, with their voice and the computer's sound if wanted, and in the app a separate mouse that can be edited); Create an image; Import files.
+- Left panel: add any layer, a camera move or sound at the playhead; Record screen (a window or the whole screen, with their voice and the computer's sound if wanted, and on a Mac a separate, smoothed mouse that can be edited); Create an image; Import files.
 - On the picture: drag to move, drag the corner to resize, Shift to keep its shape or a straight line. With a camera move selected, drag its frame or click a window to zoom to it.
 - Right panel for a selected layer: Animate from the playhead (Move to, Grow, Shrink, Turn, Fade), and Moving it, Resizing it or Turning it, which record what they act out while the video plays. For the mouse: Click on, Move to, Drag a window, Close a window, or Record my own movement.
 - Timeline: drag blocks to move them and their edges to trim, drag over empty space or Shift-click to choose several, S splits, M adds a section, Record voice records a voiceover. Ctrl or Command with D duplicates, with Z undoes.

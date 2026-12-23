@@ -72,6 +72,29 @@ export type Leg = { at: number; duration: number; x: number; y: number; click: b
 type Actions = { drags: Map<string, { x: Step[]; y: Step[] }>; closes: Map<string, number>; legs: Map<string, Leg[]> }
 const cache = new WeakMap<Project, Actions>()
 
+/**
+ * Even moves that follow straight on from each other are one recorded path, so they are played as a single curve
+ * through all their points instead of changing direction at each. A move on its own still goes at an even speed.
+ */
+export function alongPath(from: { x: number; y: number }, legs: Leg[], t: number): { x: number; y: number } | null {
+  let i = legs.length - 1
+  while (i >= 0 && legs[i].at > t) i--
+  const m = legs[i], end = (l: Leg) => l.at + l.duration
+  if (!m?.even || t >= end(m)) return null
+  const joined = (k: number) => k > 0 && k < legs.length && !!legs[k].even && Math.abs(end(legs[k - 1]) - legs[k].at) < 0.002
+  if (i > 0 && !joined(i)) return null
+  const point = (k: number) => k < 0 ? from : legs[k], before = joined(i) && legs[i - 1].even ? legs[i - 1] : null, after = joined(i + 1) ? legs[i + 1] : null
+  if (!before && !after) return null
+  const q = (t - m.at) / m.duration, h = m.duration, one = (c: 'x' | 'y') => {
+    const a = point(i - 1)[c], b = m[c], d = (b - a) / h
+    // At a shared point the speed is the average of both sides, and nothing where the pointer rests, so it never swings past a stop.
+    const slope = (d0: number, h0: number, d1: number, h1: number) => d0 && d1 ? (d0 * h1 + d1 * h0) / (h0 + h1) : 0
+    const s0 = before ? slope((a - point(i - 2)[c]) / before.duration, before.duration, d, h) : d, s1 = after ? slope(d, h, (after[c] - b) / after.duration, after.duration) : d
+    return a + (b - a) * q * q * (3 - 2 * q) + h * q * (1 - q) * (s0 * (1 - q) - s1 * q)
+  }
+  return { x: one('x'), y: one('y') }
+}
+
 /** Works out what the mouse does to the windows. Handled in time order, since one drag changes where the next begins. */
 export function actionsOf(p: Project): Actions {
   const known = cache.get(p)

@@ -25,20 +25,20 @@ export function steady(s: Sample[], span = 0.05): Sample[] {
     return [p[0], ...p.slice(1).map((_, c) => { let v = 0, tv = 0; for (const [q, d, k] of near) { v += k * q[c + 1]; tv += k * d * q[c + 1] } return (v * tt - tv * tw) / det })]
   })
 }
-/** Keeps only the moments needed to stay within `off` of the original at every point in time, and at most `most`. */
-export function thin(s: Sample[], off: number, most = 200): Sample[] {
+/** Keeps only the moments needed to stay within `off` of the original at every point in time, and at most `most`. Those in `must` always stay. */
+export function thin(s: Sample[], off: number, most = 200, must: number[] = []): Sample[] {
   if (s.length < 3) return s
   for (let limit = off; ; limit *= 1.6) {
-    const keep = new Uint8Array(s.length), todo = [[0, s.length - 1]]
-    keep[0] = keep[s.length - 1] = 1
-    let n = 2
+    const keep = new Uint8Array(s.length), ends = [...new Set([0, ...must, s.length - 1])].sort((a, b) => a - b), todo = ends.slice(1).map((e, i) => [ends[i], e])
+    for (const e of ends) keep[e] = 1
+    let n = ends.length
     while (todo.length) {
       const [i, j] = todo.pop()!, a = s[i], b = s[j], span = b[0] - a[0] || 1e-9
       let worst = limit, at = -1
       for (let k = i + 1; k < j; k++) { const q = (s[k][0] - a[0]) / span, d = Math.hypot(...s[k].slice(1).map((v, c) => v - a[c + 1] - (b[c + 1] - a[c + 1]) * q)); if (d > worst) { worst = d; at = k } }
       if (at > 0) { keep[at] = 1; n++; todo.push([i, at], [at, j]) }
     }
-    if (n <= most) return s.filter((_, i) => keep[i])
+    if (n <= Math.max(most, ends.length)) return s.filter((_, i) => keep[i])
   }
 }
 
@@ -63,54 +63,84 @@ export type Log = { mouse: [number, number, number, number][]; areas: (Box & { t
 /** Puts the pointer onto the recorded picture. `when` turns a clock time into seconds of the recording, or null while it was paused. */
 export function onPicture(log: Log, box: Box, when: (t: number) => number | null): Sample[] {
   const out: Sample[] = []
-  let a = 0
+  let a = 0, before: Sample | null = null
   for (const [t, x, y, down] of log.mouse.sort((p, q) => p[0] - q[0])) {
     while (a < log.areas.length - 1 && log.areas[a + 1].t <= t) a++
     const s = when(t), f = log.areas[a]
-    if (s === null || !f?.w || !f.h) continue
-    out.push([s, box.x + (clamp((x - f.x) / f.w) - 0.5) * box.w, box.y + (clamp((y - f.y) / f.h) - 0.5) * box.h, down])
+    if (!f?.w || !f.h) continue
+    const p = [s ?? 0, box.x + (clamp((x - f.x) / f.w) - 0.5) * box.w, box.y + (clamp((y - f.y) / f.h) - 0.5) * box.h, down]
+    if (s !== null) out.push(p); else if (!out.length) before = [0, p[1], p[2], 0]
+  }
+  // Where the mouse was waiting when the recording began, which is all there is if it never moved.
+  return before && !(out[0]?.[0] <= 0) ? [before, ...out] : out
+}
+type Move = LayerOf<'cursor'>['moves'][number]
+const STEP = 1 / 60
+/** The hand's position at an even rate. The mouse is only heard from when it moves, so a gap means it was resting. */
+function evenly(s: Sample[]): Sample[] {
+  const out: Sample[] = [], from = s[0][0], n = Math.max(1, Math.ceil((s.at(-1)![0] - from) / STEP))
+  for (let k = 0, i = 0; k <= n; k++) {
+    const t = Math.min(from + k * STEP, s.at(-1)![0])
+    while (i < s.length - 1 && s[i + 1][0] <= t) i++
+    const a = s[i], b = s[i + 1], q = b && b[0] - a[0] < 0.05 ? (t - a[0]) / (b[0] - a[0] || 1) : 0
+    out.push([t, a[1] + (b ? (b[1] - a[1]) * q : 0), a[2] + (b ? (b[2] - a[2]) * q : 0), a[3] ?? 0])
   }
   return out
 }
-type Move = LayerOf<'cursor'>['moves'][number]
-/** Pointer moves from a recording. "Clean" glides between the places where the hand stopped or pressed; "exact" follows the hand. */
-export function pointer(s: Sample[], style: 'clean' | 'exact'): { start: [number, number]; moves: Move[]; clicks: Sample[] } {
-  if (!s.length) return { start: [0, 0], moves: [], clicks: [] }
-  const presses = s.filter((p, i) => p[3] && !(s[i - 1]?.[3])), moves: Move[] = []
-  const add = (at: number, end: number, p: Sample, click: boolean, straight: boolean) => moves.push({ at: r3(Math.max(0, at)), duration: r3(Math.max(0.02, end - Math.max(0, at))), x: r2(p[1]), y: r2(p[2]), action: click ? 'click' : 'move', target: '', straight })
-  const follow = (part: Sample[], most: number) => { const k = thin(steady(part.map(p => p.slice(0, 3))), 1.5, most); for (let i = 1; i < k.length; i++) add(k[i - 1][0], k[i][0], k[i], false, true) }
-  const room = Math.max(60, 480 - presses.length)
-  if (style === 'exact') {
-    follow(s, room)
-    // A press is its own very short step, so it lands exactly where and when it happened.
-    for (const p of presses) add(p[0] - 0.02, p[0], p, true, true)
-  } else {
-    // Places worth stopping at: presses, releases after a drag, and anywhere the hand rested.
-    const stops: { from: number; to: number; p: Sample; click: boolean; held: boolean }[] = [{ from: s[0][0], to: s[0][0], p: s[0], click: false, held: false }]
-    let i = 0
-    while (i < s.length) {
-      const p = s[i]
-      if (p[3] && !(s[i - 1]?.[3])) {
-        let j = i; while (j < s.length - 1 && s[j + 1][3]) j++
-        const end = s[Math.min(s.length - 1, j + 1)], far = s.slice(i, j + 1).some(q => Math.hypot(q[1] - p[1], q[2] - p[2]) > 12)
-        stops.push({ from: p[0], to: p[0], p, click: true, held: false })
-        if (far) stops.push({ from: end[0], to: end[0], p: end, click: false, held: true })
-        i = j + 1; continue
-      }
-      let j = i; while (j < s.length - 1 && !s[j + 1][3] && Math.hypot(s[j + 1][1] - p[1], s[j + 1][2] - p[2]) < 5) j++
-      const until = s[j + 1]?.[0] ?? s[j][0]
-      if (until - p[0] > 0.14) { stops.push({ from: p[0], to: until, p, click: false, held: false }); i = j + 1 } else i++
-    }
-    if (Math.hypot(s.at(-1)![1] - stops.at(-1)!.p[1], s.at(-1)![2] - stops.at(-1)!.p[2]) > 5) stops.push({ from: s.at(-1)![0], to: s.at(-1)![0], p: s.at(-1)!, click: false, held: false })
-    for (let k = 1; k < stops.length; k++) {
-      const a = stops[k - 1], b = stops[k], near = Math.hypot(b.p[1] - a.p[1], b.p[2] - a.p[2]) < 3
-      if (near && !b.click) continue
-      // Even a slow wander arrives in good time, so nothing seems to drift.
-      add(near ? b.from - 0.05 : b.held ? a.to : Math.max(a.to, b.from - 1.1), b.from, b.p, b.click, b.held)
-    }
+/** Holds still wherever the hand only trembled. */
+function settle(s: Sample[], reach: number): Sample[] {
+  const out = s.slice()
+  for (let i = 0; i < s.length;) {
+    let j = i; while (j < s.length - 1 && Math.hypot(s[j + 1][1] - s[i][1], s[j + 1][2] - s[i][2]) < reach) j++
+    if (s[j][0] - s[i][0] < 0.2) { i++; continue }
+    let x = 0, y = 0; for (let k = i; k <= j; k++) { x += s[k][1]; y += s[k][2] }
+    for (let k = i; k <= j; k++) out[k] = [s[k][0], x / (j - i + 1), y / (j - i + 1), s[k][3]]
+    i = j + 1
   }
-  const sorted = moves.sort((a, b) => a.at - b.at)
-  return { start: [r2(s[0][1]), r2(s[0][2])], moves: sorted.length > 500 ? [...sorted.filter(m => m.action === 'click'), ...sorted.filter(m => m.action !== 'click')].slice(0, 500).sort((a, b) => a.at - b.at) : sorted, clicks: presses }
+  return out
+}
+/** Averages each moment with those around it, as far on both sides, so the result never lags behind. */
+function soften(s: Sample[], spread: number): Sample[] {
+  const n = Math.ceil(spread * 3 / STEP), k = Array.from({ length: n + 1 }, (_, i) => Math.exp(-0.5 * (i * STEP / spread) ** 2)), sum = k[0] + 2 * k.slice(1).reduce((a, b) => a + b, 0), last = s.length - 1
+  return s.map((p, i) => { let x = 0, y = 0; for (let d = -n; d <= n; d++) { const q = s[Math.min(last, Math.max(0, i + d))], w = k[Math.abs(d)]; x += q[1] * w; y += q[2] * w } return [p[0], x / sum, y / sum, p[3]] })
+}
+const ease = (q: number) => q <= 0 ? 0 : q >= 1 ? 1 : q * q * q * (q * (q * 6 - 15) + 10)
+/** Seconds of movement that are blended together: a lot while travelling, little while dragging, since the picture shows what is being dragged. */
+const SOFT = 0.16, HELD = 0.06
+/** Seconds over which the path eases onto a press. */
+const NEAR = 0.6
+
+/** Pointer moves from a recording. "Clean" is the hand's path made fluid; "exact" only loses its tremble. Both land on every press. */
+export function pointer(raw: Sample[], style: 'clean' | 'exact'): { start: [number, number]; moves: Move[]; clicks: Sample[] } {
+  if (!raw.length) return { start: [0, 0], moves: [], clicks: [] }
+  const presses = raw.filter((p, i) => p[3] && !raw[i - 1]?.[3]), lifts = raw.filter((p, i) => !p[3] && raw[i - 1]?.[3])
+  const s = evenly(raw), index = (t: number) => Math.min(s.length - 1, Math.max(0, Math.round((t - s[0][0]) / STEP)))
+  const dragged = (p: Sample, until: number) => s.slice(index(p[0]), index(until) + 1).some(q => Math.hypot(q[1] - p[1], q[2] - p[2]) > 12)
+  let path = soften(s, 0.02)
+  if (style === 'clean') {
+    const calm = settle(s, 6), far = soften(calm, SOFT), close = soften(s, HELD), held = new Float64Array(s.length)
+    for (const p of presses) { const up = lifts.find(l => l[0] >= p[0])?.[0] ?? s.at(-1)![0], a = index(p[0]), b = index(up); if (dragged(p, up)) for (let i = 0; i < s.length; i++) { const d = i < a ? a - i : i > b ? i - b : 0; held[i] = Math.max(held[i], 1 - ease(d * STEP / 0.3)) } }
+    path = far.map((p, i) => [p[0], p[1] + (close[i][1] - p[1]) * held[i], p[2] + (close[i][2] - p[2]) * held[i], p[3]])
+  }
+  // Blending pulls the path off the exact spots that were pressed, so it is eased back onto each one.
+  const spots = presses.flatMap((p, n) => {
+    const up = lifts.find(l => l[0] > p[0] && l[0] <= (presses[n + 1]?.[0] ?? Infinity))
+    // A plain click holds still until the button is up. A drag ends where it was let go.
+    return up ? [p, dragged(p, up[0]) ? up : [up[0], p[1], p[2], 0]] : [p]
+  })
+  const pins = spots.map(p => ({ i: index(p[0]), p })).filter((q, n, all) => q.i !== all[n - 1]?.i), base = path
+  path = base.map(p => p.slice(0, 3))
+  pins.forEach(({ i, p }, n) => {
+    const dx = p[1] - base[i][1], dy = p[2] - base[i][2], side = (o?: { i: number }) => Math.min((style === 'clean' ? NEAR : 0.2) / STEP, o ? Math.abs(o.i - i) : Infinity), l = side(pins[n - 1]), r = side(pins[n + 1])
+    for (let k = Math.max(0, Math.ceil(i - l)); k <= Math.min(s.length - 1, i + r); k++) { const w = 1 - ease(Math.abs(k - i) / ((k < i ? l : r) || 1)); path[k][1] += dx * w; path[k][2] += dy * w }
+  })
+  const clicks = new Set(presses.map(p => index(p[0])).map(i => path[i][0]))
+  const keys = thin(path, style === 'clean' ? 2 : 1.5, 480, pins.map(p => p.i)), moves: Move[] = []
+  const add = (at: number, end: number, p: Sample, click: boolean) => moves.push({ at: r3(at), duration: r3(r3(end) - r3(at)), x: r2(p[1]), y: r2(p[2]), action: click ? 'click' : 'move', target: '', straight: true })
+  // A press in the very first instant has no journey to end.
+  if (clicks.has(keys[0][0])) add(keys[0][0], keys[0][0] + 0.02, keys[0], true)
+  for (let i = 1; i < keys.length; i++) add(moves.length && i === 1 ? keys[0][0] + 0.02 : keys[i - 1][0], Math.max(keys[i][0], keys[i - 1][0] + 0.021), keys[i], clicks.has(keys[i][0]))
+  return { start: [r2(path[0][1]), r2(path[0][2])], moves: moves.length > 500 ? [...moves.filter(m => m.action === 'click'), ...moves.filter(m => m.action !== 'click')].slice(0, 500).sort((a, b) => a.at - b.at) : moves, clicks: presses }
 }
 
 /** The middle of a camera view, kept where the view stays on the stage. */
