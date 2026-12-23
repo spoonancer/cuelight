@@ -36,7 +36,7 @@ You can turn automatic downloads off, or check by hand, in Settings > Updates. T
 
 ## Arrange the window
 
-Every part of the editor is a panel: Media, Player, Properties, Timeline and Assistant.
+Every part of the editor is a panel: Media, Player, Properties, Timeline and Assistant. **Transcript** and **Characters** open from the layout button.
 
 - **Move** a panel by dragging its name. Drop it at an edge of another panel to put it beside it, in the middle to stack the two as tabs, or at the edge of the window to use the full width or height.
 - **Resize** by dragging the space between panels.
@@ -45,6 +45,29 @@ Every part of the editor is a panel: Media, Player, Properties, Timeline and Ass
 - **Layout**, at the top, has ready-made layouts, saves your own, brings back hidden panels and resets everything.
 
 Cuelight remembers your layout, including the windows.
+
+## Edit by text
+
+Open the **Transcript** panel and press **Listen to the video**. Select words and press **Delete** to cut that part of the whole video, or **Move** to put it somewhere else. Pauses and words like "um" are marked for you: click a pause to keep it, then cut the rest in one press. This uses the same model as captions. Without it, only pauses are found.
+
+## Styles
+
+A style holds colors, letters, captions, motion, sounds and written rules for the assistant. Choose one with nothing selected, under **Style**, or press **Styles** to see them all. Colors named after the style, such as Style accent, change with it. Save the look of a finished video as a style of your own and use it again.
+
+## Characters
+
+Press **Character** to add one at the playhead, then change its hair, clothes, props and body in the **Characters** panel. Save it, or save another outfit of it, for other videos. In **Properties** you choose poses and faces from the playhead, where it looks and what it reaches for, and which voice recording moves its mouth.
+
+## Color, speed, following and 3D
+
+Select something to find these in **Properties**:
+
+- **Color:** brightness, contrast, warmth, dark corners, grain, or an imported `.cube` color table. With nothing selected, it changes the whole video.
+- **Crop and mix:** crop, blur, blend, or remove a green screen.
+- **Speed:** freeze a frame, or slow down or speed up around the playhead.
+- **Follow something:** stick a label, or an **Adjust** layer that blurs or pixelates, to something that moves in a video.
+- **Keep someone in view:** turns a wide video into one that fills a tall or square picture.
+- **Tilt in 3D:** turns flat windows in depth. For real 3D, add a **3D scene** and put shapes, `.glb` models or your own layers in it.
 
 ## 2K and 4K
 
@@ -120,7 +143,9 @@ Each project is one folder, media included. The folder has the project's name, a
 | ← → | One frame (ten with Shift) |
 | F | Full screen |
 | ⌘/Ctrl J | Show or hide the assistant |
-| S | Split at the playhead |
+| ⌘/Ctrl K | Find any command by typing |
+| S or C | Split at the playhead |
+| I, O | Mark the start and end of a part, to cut out or export. X clears it |
 | M | Add a section |
 | Shift while resizing | Keep the shape |
 | Shift while moving | Move in a straight line |
@@ -170,4 +195,4 @@ Installers are saved in `release`. Run `npm install` on each computer instead of
 
 ## Other people's work
 
-Cuelight is not made or endorsed by Anthropic, OpenAI or ElevenLabs. The installers include [FFmpeg](https://ffmpeg.org) (GPL 3, built by [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static)) and OpenAI Codex (Apache 2.0), [whisper.node](https://github.com/whisper-node/whisper.node) and [node-llama-cpp](https://github.com/withcatai/node-llama-cpp) (MIT), unchanged and with their licenses. Claude Code is not included and has [its own terms](https://code.claude.com/docs/en/legal-and-compliance).
+Cuelight is not made or endorsed by Anthropic, OpenAI or ElevenLabs. The installers include [FFmpeg](https://ffmpeg.org) (GPL 3, built by [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static)) and OpenAI Codex (Apache 2.0), [whisper.node](https://github.com/whisper-node/whisper.node) and [node-llama-cpp](https://github.com/withcatai/node-llama-cpp) (MIT), [three.js](https://threejs.org) (MIT) and [Dockview](https://dockview.dev) (MIT), unchanged and with their licenses. Claude Code is not included and has [its own terms](https://code.claude.com/docs/en/legal-and-compliance).

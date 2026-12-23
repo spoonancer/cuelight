@@ -15,10 +15,13 @@ const r = (n: number) => Math.round(n * 1000) / 1000
 export function Transcript() {
   const { project: p } = useView()!, app = useApp(), s = useLocal(), ready = !!s && !!modelFor(s, 'listen', app.localListener), best = bestModel(s, 'listen')
   const [said, setSaid] = useState<Said | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState(''), [pick, setPick] = useState<[number, number] | null>(null), [moving, setMoving] = useState(false), [least, setLeast] = useState(0.6), [fillers, setFillers] = useState(true), [spare, setSpare] = useState<Set<string>>(new Set()), [on, setOn] = useState(false)
-  const list = useRef<HTMLDivElement>(null), from = useRef<number | null>(null), turn = useRef(0), key = `${p.id} ${p.settings.duration} ${spokenKey(p, sounds()?.library ?? [])}`
+  const list = useRef<HTMLDivElement>(null), from = useRef<number | null>(null), turn = useRef(0), words = useRef(''), key = `${p.id} ${p.settings.duration} ${spokenKey(p, sounds()?.library ?? [])}`
   const listen = async () => {
     const mine = ++turn.current; setBusy(true); setError('')
-    try { const got = await post<Said>('/api/words', { least, keep: Math.min(0.08, least / 3), fillers }); if (mine === turn.current) { setSaid(got); setPick(null); setMoving(false) } }
+    try { const got = await post<Said>('/api/words', { least, keep: Math.min(0.08, least / 3), fillers }); if (mine !== turn.current) return
+      // The same words again, for example after a sound was moved: what you selected stays selected.
+      const same = got.words.map(w => w.text).join(' ') === words.current; words.current = got.words.map(w => w.text).join(' ')
+      setSaid(got); if (!same) { from.current = null; setPick(null); setMoving(false) } }
     catch (e) { if (mine === turn.current) { setSaid(null); setError((e as Error).message) } } finally { if (mine === turn.current) setBusy(false) }
   }
   useEffect(() => { turn.current++; setSaid(null); setOn(false); setBusy(false); setError(''); setSpare(new Set()) }, [p.id])

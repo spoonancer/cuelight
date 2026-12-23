@@ -2,6 +2,11 @@
 export type Change = { version: string; date: string; added?: string[]; fixed?: string[]; notes?: string[] }
 
 export const CHANGES: Change[] = [
+  { version: '0.4.0-beta.1', date: '2026-12-23',
+    added: ['Edit by text: the Transcript panel shows what is said. Delete or move words to cut or move that part of the video, and cut pauses and "um"s in one press', 'Characters: add one, change its clothes and body, choose poses and faces, and let a voice recording move its mouth. Save characters and outfits for other videos', 'Styles: colors, letters, captions, motion and rules for the assistant in one place. Five are included, and you can save the look of a video as your own', '3D: tilt any window in depth, or build a 3D scene with shapes, .glb models and your own layers',
+      'Color controls for one layer or the whole video, .cube color tables, blending, cropping, blur and green screen removal', 'Follow something: a label, blur or pixelated patch sticks to what moves in a video. Keep someone in view turns wide videos into tall ones', 'Freeze a frame, slow down or speed up around the playhead, and drag the cut between two clips', 'Find any command with ⌘K, or Ctrl K on Windows. I and O mark a part to cut out or export', 'Export checks your video first, for missing files, text off the picture and more. The safe areas button shows what phone apps cover', 'Sound: bass and treble, background noise removal, finding the beat, and new videos exported at the loudness YouTube and TikTok use', 'Claude, ChatGPT and other AI apps can use nearly all of this'],
+    fixed: ['The timeline gets its old height back after the player and timeline were both in their own windows', 'If one panel runs into a problem, the rest of the editor keeps working'],
+    notes: ["Projects you open in this beta can't be opened in 0.3.2 afterwards. Make a copy first if you need both", '3D scenes have not been tried on a Windows PC yet'] },
   { version: '0.3.2', date: '2026-12-23',
     added: ["A project's folder has the project's name, and is renamed as soon as you rename the project. Folders you already have are renamed the first time you open this version"],
     fixed: ['No more large gaps between the lines of a reply in the chat'],
