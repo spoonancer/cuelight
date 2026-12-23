@@ -10,7 +10,7 @@ import { after, before, test } from 'node:test'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { run } from '../server/ffmpeg.ts'
-import { beatsIn, mouthsIn } from '../server/listen.ts'
+import { beatsIn } from '../server/listen.ts'
 import { ROOT } from '../server/paths.ts'
 import { follow } from '../server/track.ts'
 import type { LayerOf, Project } from '../shared/schema.ts'
@@ -41,10 +41,8 @@ test('something moving is followed in both directions', async () => {
   assert.ok(got.from < 0.1 && got.to > 3.85, `${got.from} to ${got.to}`)
   for (const [t, x, y] of got.points) { assert.ok(Math.abs(x * 640 - (112 + 100 * t)) < 6, `x ${x * 640} at ${t}`); assert.ok(Math.abs(y * 360 - (182 + 20 * Math.sin(t * 2))) < 6, `y at ${t}`) }
 })
-test('the beat and the mouth are heard', async () => {
+test('the beat is heard', async () => {
   const b = await beatsIn(beat); assert.ok(Math.abs(b.tempo - 120) < 2, `${b.tempo}`); for (const t of b.beats.slice(1, -1)) assert.ok(Math.abs(t * 2 - Math.round(t * 2)) < 0.12, `beat at ${t}`)
-  const cues = await mouthsIn(talk, []), at = (t: number) => cues.filter(c => c[0] <= t).at(-1)?.[1] ?? 'closed'
-  assert.equal(at(1.6), 'closed'); assert.notEqual(at(0.55), 'closed'); assert.ok(cues.length > 6)
 })
 test('the assistant pins, reframes, finds beats and cuts pauses', async () => {
   const [v, s, w] = [await bring(clip), await bring(beat), await bring(talk)]
@@ -80,16 +78,6 @@ test('styles are applied, saved, changed and deleted', async () => {
   assert.notEqual((await post('/api/styles/delete', { id: 'arcade' })).status, 200); assert.equal((await post('/api/styles/delete', { id })).status, 200)
   assert.ok(!(await use('apply_style', { style_id: '' })).error); p = await project(); assert.equal(p.settings.style, null)
 })
-test('a character is added, dressed, animated, given a voice and saved with an outfit', async () => {
-  const made = await use('spawn_character', { character_id: 'host', start: 0 }), id = JSON.parse(made.text).id, who = async () => (await project()).layers.find(l => l.id === id) as LayerOf<'character'>
-  assert.ok(!(await use('equip_character', { layer_id: id, wear: { head_top: { item: 'crown', color: '#ffcc00' }, torso_front: null } })).error); let c = await who(); assert.equal(c.cast.wear.head_top?.item, 'crown'); assert.ok(!c.cast.wear.torso_front && c.cast.wear.hair)
-  assert.match((await use('equip_character', { layer_id: id, wear: { head_top: { item: 'nothing' } } })).text, /It has:/)
-  assert.ok(!(await use('animate_character', { layer_id: id, steps: [{ t: 1, pose: 'wave', expression: 'happy' }, { t: 2, look_at: { x: 10, y: 10 }, hand_left: { x: 100, y: 500 } }] })).error); c = await who(); assert.equal(c.poses.length, 2)
-  const voice = (await project()).audio[0].id, lips = await use('bind_character_lipsync', { layer_id: id, audio_clip_id: voice }); assert.ok(!lips.error, lips.text); assert.ok((await who()).voice!.cues.length > 2)
-  const base = await post('/api/characters/save', { layer: id, name: 'Sam', outfit: false }); assert.equal(base.status, 200, JSON.stringify(base.data))
-  await use('equip_character', { layer_id: id, wear: { head_top: { item: 'beanie' } } }); const fit = await post('/api/characters/save', { layer: id, name: 'Sam in winter', outfit: true }); assert.equal(fit.data.base, base.data.id)
-  await post('/api/characters/delete', { id: base.data.id }); const left = (await (await fetch(`${BASE}/api/characters`)).json()).find((x: { name: string }) => x.name === 'Sam in winter'); assert.equal(left.cast.wear.head_top.item, 'beanie'); assert.ok(left.cast.wear.hair)
-})
 test('a 3D scene is built and moved, and the check says it needs the app', async () => {
   const id = JSON.parse((await use('create_3d_stage', { start: 0, duration: 3 })).text).id
   for (const [t, a] of [['spawn_3d_asset', { stage_id: id, kind: 'box', item_id: 'cube', x: 1 }], ['place_2d_in_3d', { stage_id: id, layer_id: 'tag' }], ['animate_3d_camera', { stage_id: id, preset: 'orbit', target: 'cube' }]] as const) { const r = await use(t, a); assert.ok(!r.error, r.text) }
@@ -99,7 +87,7 @@ test('a 3D scene is built and moved, and the check says it needs the app', async
   await writeFile(path.join(dir, 'ok.cube'), `LUT_3D_SIZE 2\n${[0, 1].flatMap(b => [0, 1].flatMap(g => [0, 1].map(r => `${1 - r} ${1 - g} ${1 - b}`))).join('\n')}\n`)
   const lut = await bring(path.join(dir, 'ok.cube')); assert.equal(lut.kind, 'lut', JSON.stringify(lut))
 })
-test('color tables, ramps, green screens and characters come out in the exported picture', async () => {
+test('color tables, ramps, and green screens come out in the exported picture', async () => {
   const lut = (await project()).assets.find(a => a.kind === 'lut')!, stage = (await project()).layers.map(l => ({ op: 'remove_layer', id: l.id }))
   const e = await post('/api/edit', { label: 'x', edits: [...stage, { op: 'set_project', patch: { width: 640, height: 360, duration: 1, fps: 30, look: { lut: lut.id }, background: { colors: ['#ffffff'] } } }, { op: 'add_layer', layer: { type: 'shape', id: 'red', shape: 'rect', fill: '#ff0000', strokeWidth: 0, w: 200, h: 200, x: 320, y: 180, duration: 1 } }] }); assert.equal(e.status, 200, JSON.stringify(e.data))
   await post('/api/export', {}); let x; for (;;) { x = (await (await fetch(`${BASE}/api/state`)).json()).exporting; if (x.status !== 'running') break; await new Promise(r => setTimeout(r, 100)) } assert.equal(x.status, 'done', x.error)

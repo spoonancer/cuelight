@@ -1,0 +1,11 @@
+{
+  "cuelight": 1,
+  "id": "newest-screenshot",
+  "name": "Newest screenshot",
+  "version": "1.0.0",
+  "about": "Adds the screenshot you just took to your video, without looking for the file.",
+  "author": "Cuelight",
+  "background": "background.js",
+  "commands": [{ "id": "add", "name": "Add my newest screenshot" }],
+  "access": { "edit": true, "why": "It looks for the newest screenshot on your desktop and in your pictures, and adds that one file to your project." }
+}

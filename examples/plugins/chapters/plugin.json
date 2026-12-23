@@ -1,0 +1,24 @@
+{
+  "cuelight": 1,
+  "id": "chapters",
+  "name": "YouTube chapters",
+  "version": "1.0.0",
+  "about": "Turns the sections on your timeline into chapters to paste under a YouTube video.",
+  "author": "Cuelight",
+  "script": "script.js",
+  "panels": [{ "id": "list", "name": "Chapters", "file": "panel.html", "width": 300, "height": 360 }],
+  "commands": [
+    { "id": "open", "name": "Show YouTube chapters", "panel": "list" },
+    { "id": "save", "name": "Save YouTube chapters as a text file" }
+  ],
+  "tools": [
+    {
+      "id": "get",
+      "name": "Get YouTube chapters",
+      "about": "Reads the sections of the open project as YouTube chapters, one on each line, and says what YouTube would refuse. Use it when the user wants chapters or a description for YouTube. Add sections with add_marker first if there are none.",
+      "input": [],
+      "changes": false
+    }
+  ],
+  "access": { "project": true, "save": true, "why": "It reads the names and times of your sections, and saves them as a text file when you ask." }
+}

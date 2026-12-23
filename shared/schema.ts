@@ -8,7 +8,7 @@ export const EFFECTS = ['pulse', 'shake', 'bounce', 'wiggle', 'glitch', 'flash']
 export const REVEALS = ['none', 'type', 'words', 'letters', 'lines'] as const
 export const FONTS = ['sans', 'mono', 'serif', 'poster', 'heading', 'body'] as const
 export const ANIMATABLE = ['x', 'y', 'scale', 'rotation', 'opacity', 'w', 'h', 'scroll', 'z', 'rotateX', 'rotateY', 'focusX', 'focusY', 'blur'] as const
-export const LAYER_TYPES = ['text', 'image', 'video', 'terminal', 'browser', 'chat', 'code', 'notification', 'shape', 'cursor', 'captions', 'adjust', 'character', 'stage'] as const
+export const LAYER_TYPES = ['text', 'image', 'video', 'terminal', 'browser', 'chat', 'code', 'notification', 'shape', 'cursor', 'captions', 'adjust', 'plugin', 'stage'] as const
 export const BLENDS = ['normal', 'multiply', 'screen', 'overlay', 'add', 'darken', 'lighten', 'soft-light', 'difference'] as const
 /** Names a style gives its own values to, used in place of a color. */
 export const TOKENS = ['primary', 'accent', 'bg', 'text'] as const
@@ -51,6 +51,14 @@ const pinSchema = z.strictObject({
   points: z.array(z.tuple([num, num, num, num])).max(30000).describe('[second of the file, x, y, size]; x and y are 0 to 1 across the picture'),
 })
 
+/** Made by a plugin. Its settings are kept as they are even while the plugin is missing, so nothing is lost. */
+const use = z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}\/[a-z0-9][a-z0-9-]{0,40}$/, 'use the name of the plugin, a slash, and what it adds, such as confetti/burst')
+const propsSchema = z.record(z.string().max(60), z.union([z.string().max(400000), num, z.boolean()])).default({}).describe('settings the plugin asks for')
+const filterSchema = z.strictObject({
+  use, props: propsSchema,
+  when: z.enum(['always', 'enter', 'exit']).default('always').describe('enter and exit only run while it arrives or leaves'),
+  duration: num.min(0.05).max(30).default(0.6).describe('for enter and exit'),
+})
 const base = {
   id,
   name: z.string().max(120).default(''),
@@ -77,6 +85,7 @@ const base = {
   is3D: z.boolean().default(false).describe('lets it tilt and sit nearer or farther with rotateX, rotateY and z, and follow the camera\'s orbit and tilt'),
   z: num.min(-20000).max(20000).default(0).describe('stage pixels toward the viewer, with is3D'),
   rotateX: num.default(0).describe('degrees, with is3D'), rotateY: num.default(0).describe('degrees, with is3D'),
+  filters: z.array(filterSchema).max(12).default([]).describe('effects of plugins, one after another'),
   pin: pinSchema.nullable().default(null).describe('made by track_and_pin: follows something moving in a video'),
 }
 const size = (w: number, h: number) => ({ w: num.min(1).max(20000).default(w), h: num.min(1).max(20000).default(h) })
@@ -229,38 +238,7 @@ const adjust = z.strictObject({
   pixelate: num.min(0).max(400).default(0).describe('size of the blocks in stage pixels; hides what is under it'),
 }).describe('changes everything below it, inside its own box: blur, pixelate and grade')
 
-export const SLOTS = ['hair', 'head_top', 'face_eyes', 'face_mouth', 'neck', 'torso_front', 'back', 'hand_L', 'hand_R'] as const
-export const POSES = ['stand', 'wave', 'think', 'shocked', 'shrug', 'typing', 'point_right', 'point_left', 'arms_crossed', 'cheer', 'hands_on_hips', 'facepalm', 'sit', 'walk', 'run'] as const
-export const FACES = ['neutral', 'happy', 'angry', 'skeptical', 'wide', 'sad', 'sleepy'] as const
-export const MOUTHS = ['closed', 'A', 'E', 'O', 'M'] as const
-const wearSchema = z.strictObject({
-  item: z.string().max(60).default('').describe('id from list_characters'), assetId: z.string().default('').describe('an image of the project worn instead of an item'),
-  color: color.default('$primary'), color2: color.default('$accent'),
-  x: num.default(0), y: num.default(0), scale: num.min(0.01).max(20).default(1), rotation: num.default(0),
-})
-const part = num.min(0.3).max(3).default(1)
-export const castSchema = z.strictObject({
-  name: z.string().max(80).default('Host'), rig: z.enum(['person', 'bean']).default('person').describe('bean has a round body and floating hands'),
-  skin: color.default('#e8b48c'), top: color.default('$primary'), bottom: color.default('#2f3a55'), shoes: color.default('#1c2130'), outline: color.default('#1a1e2b'),
-  line: num.min(0).max(30).default(7).describe('outline width'),
-  eyes: z.enum(['round', 'dot']).default('round'), hands: z.enum(['open', 'point', 'fist', 'hold']).default('open'),
-  head: part, body: part, arms: part, legs: part, width: part,
-  wear: z.partialRecord(z.enum(SLOTS), wearSchema).default({}),
-})
-const spot = z.strictObject({ x: num, y: num }).describe('stage position')
-const character = z.strictObject({
-  ...base, type: z.literal('character'), y: num.default(620),
-  cast: castSchema.default(castSchema.parse({})), from: z.string().default('').describe('id of the saved character it came from'),
-  flip: z.boolean().default(false).describe('faces the other way'),
-  poses: z.array(z.strictObject({
-    at: pos.describe('seconds after the layer starts'), duration: pos.default(0.45), ease: ease.default('spring'),
-    pose: z.enum(POSES).optional(), face: z.enum(FACES).optional(), hands: z.enum(['open', 'point', 'fist', 'hold']).optional(),
-    look: spot.nullable().optional().describe('where the eyes go; null looks ahead'),
-    handL: spot.nullable().optional().describe('where that hand reaches; the elbow follows. null lets go'), handR: spot.nullable().optional(),
-  })).max(500).default([]).describe('each one changes only what it names and holds the rest'),
-  idle: z.boolean().default(true).describe('breathing'), blink: z.boolean().default(true),
-  voice: z.strictObject({ clip: z.string(), cues: z.array(z.tuple([num, z.enum(MOUTHS)])).max(30000) }).nullable().default(null).describe('made by bind_character_lipsync: the audio clip its mouth follows'),
-})
+const plugin = z.strictObject({ ...base, type: z.literal('plugin'), ...size(1920, 1080), use, props: propsSchema }).describe('drawn by a plugin')
 
 const place3 = { x: num.optional(), y: num.optional(), z: num.optional() }
 const stage = z.strictObject({
@@ -282,8 +260,8 @@ const stage = z.strictObject({
   })).max(60).default([]),
   moves: z.array(z.strictObject({ at: pos, duration: pos.default(1.5), ease: ease.default('inOut'), orbit: num.optional(), tilt: num.min(-89).max(89).optional(), distance: num.min(0.1).max(500).optional(), lookX: num.optional(), lookY: num.optional(), lookZ: num.optional(), fov: num.min(5).max(120).optional() })).max(200).default([]).describe('camera moves, each changing only what it names'),
 }).describe('a 3D scene. Distances are about meters, y is up, and the floor is at 0')
-export const layerSchemas = { adjust, character, stage, text, image, video, terminal, browser, chat, code, notification, shape, cursor, captions }
-export const layerSchema = z.discriminatedUnion('type', [text, image, video, terminal, browser, chat, code, notification, shape, cursor, captions, adjust, character, stage])
+export const layerSchemas = { adjust, plugin, stage, text, image, video, terminal, browser, chat, code, notification, shape, cursor, captions }
+export const layerSchema = z.discriminatedUnion('type', [text, image, video, terminal, browser, chat, code, notification, shape, cursor, captions, adjust, plugin, stage])
 
 export const cameraMoveSchema = z.strictObject({
   id,
@@ -373,7 +351,7 @@ export const settingsSchema = z.strictObject({
 })
 
 /** Raise this when saved projects change shape, and add the step to `upgrade` in edits.ts. */
-export const FORMAT = 6
+export const FORMAT = 7
 export const projectSchema = z.strictObject({
   version: z.literal(FORMAT),
   id,
@@ -400,8 +378,5 @@ export type Ease = (typeof EASES)[number]
 export type Grade = z.infer<typeof gradeSchema>
 export type Tokens = z.infer<typeof tokensSchema>
 export type Style = z.infer<typeof styleSchema>
-export type Cast = z.infer<typeof castSchema>
-export type Slot = (typeof SLOTS)[number]
-export type Wear = z.infer<typeof wearSchema>
-export type Mouth = (typeof MOUTHS)[number]
+export type Filter = Layer['filters'][number]
 export type Item3 = LayerOf<'stage'>['items'][number]

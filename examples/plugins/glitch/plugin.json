@@ -1,0 +1,37 @@
+{
+  "cuelight": 1,
+  "id": "glitch",
+  "name": "Glitch and pixels",
+  "version": "1.0.0",
+  "about": "Three effects: a broken signal, a picture that arrives in pixels, and an old television.",
+  "author": "Cuelight",
+  "visuals": "visuals.js",
+  "effects": [
+    {
+      "id": "signal",
+      "name": "Broken signal",
+      "about": "Slices jump sideways and the colors come apart, in short bursts",
+      "fields": [
+        { "key": "strength", "kind": "number", "label": "Strength", "min": 0, "max": 3, "default": 1 },
+        { "key": "often", "kind": "number", "label": "How often", "min": 0, "max": 1, "default": 0.45 }
+      ]
+    },
+    {
+      "id": "pixels",
+      "name": "Out of pixels",
+      "about": "Large blocks that get smaller until the picture is sharp",
+      "when": "enter",
+      "duration": 0.8,
+      "fields": [{ "key": "size", "kind": "number", "label": "Largest block", "min": 8, "max": 200, "step": 1, "default": 90 }]
+    },
+    {
+      "id": "television",
+      "name": "Old television",
+      "about": "A bulging screen with scan lines and soft color edges",
+      "fields": [
+        { "key": "bulge", "kind": "number", "label": "Bulge", "min": 0, "max": 1, "default": 0.35 },
+        { "key": "lines", "kind": "number", "label": "Scan lines", "min": 0, "max": 1, "default": 0.35 }
+      ]
+    }
+  ]
+}

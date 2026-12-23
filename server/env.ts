@@ -75,6 +75,8 @@ export class NodeEnv implements Env {
   }
   /** 3D needs a graphics card. A window of the app draws every picture that has some. */
   stage() { return null }
+  /** Plugins are only ever run inside a window, where they are shut off from the computer. */
+  plugin() { return 'waiting' as const }
   /** Drawings made as code are redrawn larger for a 2K or 4K export instead of being stretched. */
   async loadImages(scale = 1) {
     await Promise.all(this.project.assets.filter(a => a.kind === 'image' || a.kind === 'lut').map(async a => {

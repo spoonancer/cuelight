@@ -2,18 +2,20 @@ import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { spawn } from 'node:child_process'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { access, mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Worker } from 'node:worker_threads'
 import { createCanvas, ImageData } from '@napi-rs/canvas'
-import { WebSocketServer } from 'ws'
-import { EditError } from '../shared/edits.ts'
+import { WebSocketServer, type WebSocket } from 'ws'
+import { EditError, type Edit } from '../shared/edits.ts'
 import type { Project } from '../shared/schema.ts'
 import { isLive } from '../shared/motion.ts'
-import { boundsAt } from '../shared/render.ts'
+import { boundsAt, usesPlugins } from '../shared/render.ts'
+import { visualOf } from '../shared/plugins.ts'
+import { Plugins } from './plugins.ts'
 import { encoders, fits } from './ffmpeg.ts'
 import { assetPath, FONT_FILES, still, outputSize, sendFrames, sharpImage } from './env.ts'
 import { checkFolder, folderState, loadFolders, moveFolder, useFolder, type Kind } from './folders.ts'
@@ -44,7 +46,7 @@ import { WindowExport, WindowFailed } from './window-export.ts'
 import { Studio } from './studio.ts'
 import { inspect, safeZone, textMoments, type Finding } from '../shared/check.ts'
 import { styleSoundSchema } from '../shared/presets.ts'
-import { castSchema, tokensSchema } from '../shared/schema.ts'
+import { tokensSchema } from '../shared/schema.ts'
 
 const store = new Store()
 const assistant = new Assistant(() => tell())
@@ -99,6 +101,26 @@ function useModels() {
 }
 const sound = new Sound(store, () => tellSound()), composer = new Composer(assistant, gpt, local, sound)
 const attached = new Attachments(store)
+/** Things only the window with the editor in it can do, such as running a plugin's sandboxed script. The newest window answers. */
+const waiting = new Map<number, { ok: (v: unknown) => void; no: (e: Error) => void }>(), editors = new Set<WebSocket>()
+let requests = 0
+function inWindow(plugin: string, kind: string, name: string, input: unknown) {
+  const ws = [...editors].filter(w => w.readyState === 1).at(-1)
+  if (!ws) throw new EditError('The Cuelight window has to be open for this.')
+  return new Promise<unknown>((ok, no) => {
+    const n = ++requests, end = () => { clearTimeout(timer); ws.off('close', gone); waiting.delete(n) }, gone = () => { end(); no(new EditError('The Cuelight window was closed.')) }
+    const timer = setTimeout(() => { end(); no(new EditError('The plugin took too long to answer.')) }, 11 * 60e3)
+    waiting.set(n, { ok: v => { end(); ok(v) }, no: e => { end(); no(e) } }); ws.on('close', gone); ws.send(JSON.stringify({ asked: { n, plugin, kind, name, input } }))
+  })
+}
+const plugins: Plugins = new Plugins(() => { const s = JSON.stringify({ plugins: plugins.list }); for (const c of sockets.clients) if (c.readyState === 1) c.send(s) }, {
+  project: () => store.project, edit: (edits, label, from) => store.edit(edits, label, from), window: async (...a) => inWindow(...a), exportsReady,
+  frame: async (t, width) => `data:image/jpeg;base64,${(await frames([t], width))[0].image}`,
+  importFile: async (name, data) => { const dir = await mkdtemp(path.join(os.tmpdir(), 'cuelight-')); try { const f = path.join(dir, `file${path.extname(name).toLowerCase()}`); await writeFile(f, data); return await store.importFile(f, name) } finally { await rm(dir, { recursive: true, force: true }).catch(() => {}) } },
+  exportVideo: async o => { await startExport(o); while (exporting.status === 'running') await new Promise(r => setTimeout(r, 300)); if (exporting.status !== 'done') throw new EditError(exporting.error || 'The export was cancelled.'); return path.basename(exporting.file) },
+})
+/** Plugins a video needs that aren't there. */
+const lacking = (p: Project, from = 0, to = p.settings.duration) => [...new Set(p.layers.filter(l => !l.hidden && l.start < to && l.start + l.duration > from).flatMap(l => [...(l.type === 'plugin' && !visualOf(plugins.list, l.use) ? [l.use] : []), ...l.filters.filter(f => !visualOf(plugins.list, f.use)).map(f => f.use)]).map(u => u.split('/')[0]))]
 const DIST = path.join(ROOT, 'web', 'dist')
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif', '.svg': 'image/svg+xml', '.flac': 'audio/flac', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.mov': 'video/quicktime' }
 
@@ -107,7 +129,8 @@ let exporting: ExportState = { status: 'idle', done: 0, total: 0, file: '', erro
 type Running = { cancel(): Promise<void> }
 let running: Running | null = null
 const films = new Map<string, WindowExport>()
-const hasScene = (p: Project, t?: number) => p.layers.some(l => l.type === 'stage' && !l.hidden && (t === undefined || isLive(p, l, t)))
+/** 3D scenes and plugins are only drawn in a window. */
+const hasScene = (p: Project, t?: number) => usesPlugins(p, t) || p.layers.some(l => l.type === 'stage' && !l.hidden && (t === undefined || isLive(p, l, t)))
 /** Hands a job to a hidden window of the desktop app. */
 function shoot(f: WindowExport) {
   films.set(f.id, f)
@@ -132,7 +155,8 @@ async function pictures(p: Project, times: number[], width: number) {
 async function startExport(o: Record<string, unknown>) {
   if (exporting.status === 'running') throw new EditError('An export is already running.')
   const p = store.project, s = p.settings, num = (v: unknown, d: number) => typeof v === 'number' && Number.isFinite(v) ? v : d
-  const from = Math.max(0, num(o.from, 0)), to = Math.min(s.duration, num(o.to, s.duration))
+  const from = Math.max(0, num(o.from, 0)), to = Math.min(s.duration, num(o.to, s.duration)), gone = lacking(p, from, to)
+  if (gone.length) throw new EditError(`This video uses ${gone.length === 1 ? 'a plugin' : 'plugins'} that ${gone.length === 1 ? 'is' : 'are'} turned off or not installed: ${gone.join(', ')}. Look in Settings > Plugins, or hide what uses ${gone.length === 1 ? 'it' : 'them'}.`)
   if (to - from < 1 / s.fps) throw new EditError('The section to export is empty.')
   exporting = { status: 'running', done: 0, total: 1, file: '', error: '', encoder: '', seconds: 0 }
   let job: Job
@@ -166,7 +190,7 @@ async function startExport(o: Record<string, unknown>) {
     w.on('error', (e: Error) => finish(r, { status: 'failed', error: e.message }))
     w.on('exit', () => finish(r, { status: 'failed', error: 'The export stopped unexpectedly.' }))
   }
-  const deep = hasScene(p), NEEDS = 'This video has a 3D scene, which only the Cuelight app can export, with a working graphics card. Update the graphics driver, or hide the 3D scene and try again.'
+  const deep = hasScene(p), NEEDS = 'This video has a 3D scene or something made by a plugin, which only the Cuelight app can export, with a working graphics card. Update the graphics driver, or hide it and try again.'
   if (!process.env.CUELIGHT_DESKTOP || process.env.CUELIGHT_PLAIN_EXPORT) { if (deep) { exporting = { ...exporting, status: 'failed', error: NEEDS }; throw new EditError(NEEDS) } onProcessor() }
   else {
     const f = new WindowExport(made, done => { if (f.card && running === r && !exporting.encoder.includes(f.card)) exporting = { ...exporting, encoder: made.format === 'mp4' && made.encoder.id !== 'libx264' ? f.card : `${f.card} and ${exporting.encoder}` }; step(r, done, countFrames(made)) }), r: Running = running = { cancel: async () => f.cancel() }
@@ -206,7 +230,8 @@ async function drawFrames(times: number[], width: number) {
 const check = (from: number, to: number) => store.using(async (): Promise<Finding[]> => {
   const p = store.project, out = inspect(p, from, to), { width: W, height: H } = p.settings, z = safeZone(W, H), known = new Set<string>()
   for (const a of await studio.missing(p)) out.unshift({ level: 'stop', text: `The file of ${a.name} is missing from the project folder.` })
-  if (hasScene(p) && !process.env.CUELIGHT_DESKTOP) out.unshift({ level: 'stop', text: 'The 3D scene can only be exported from the Cuelight app.' })
+  if (hasScene(p) && !process.env.CUELIGHT_DESKTOP) out.unshift({ level: 'stop', text: `${p.layers.some(l => l.type === 'stage' && !l.hidden) ? 'The 3D scene' : 'What plugins draw'} can only be exported from the Cuelight app.` })
+  for (const id of lacking(p, from, to)) out.unshift({ level: 'stop', text: `The plugin "${id}" is turned off or not installed. Look in Settings > Plugins, or hide what uses it.` })
   for (const t of textMoments(p, from, to)) {
     const { canvas, env } = await still({ ...p, layers: p.layers.filter(l => (l.type === 'text' || l.type === 'captions') && isLive(p, l, t)) }, t, 64), ctx = canvas.getContext('2d') as unknown as CanvasRenderingContext2D
     for (const l of p.layers) {
@@ -313,6 +338,8 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, root: string,
   const info = await stat(file).catch(() => null)
   if (!info?.isFile()) return send(res, 404, { error: 'Not found' })
   const head: http.OutgoingHttpHeaders = { 'Content-Type': TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream', 'Cache-Control': cache, 'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff' }
+  // Frames only ever hold plugins, and those are handed over as text. None of them may load a page, which could carry something out.
+  if (path.extname(file) === '.html') head['Content-Security-Policy'] = "frame-src 'none'; object-src 'none'; base-uri 'self'"
   const m = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/)
   let start = 0, end = info.size - 1
   if (m && (m[1] || m[2])) {
@@ -333,6 +360,8 @@ function trusted(req: IncomingMessage) {
   return hosts.includes(req.headers.host ?? '') && (!req.headers.origin || hosts.some(h => req.headers.origin === `http://${h}`))
 }
 
+/** Something only the person decides, by pressing a button in the editor. No tool of an assistant can do it. */
+function pressed(req: IncomingMessage) { if (!req.headers.origin) throw new EditError('Only the person using Cuelight can do this, in Settings > Plugins.') }
 async function upload(req: IncomingMessage, name: string) {
   if (!isMedia(name)) throw new EditError(`"${name}" is not a supported image, sound or video file.`)
   const dir = await mkdtemp(path.join(os.tmpdir(), 'cuelight-'))
@@ -349,6 +378,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     if (url.pathname.startsWith('/style/')) { const [id, file] = url.pathname.slice(7).split('/').map(decodeURIComponent), f = studio.styles.picture(id, file ?? ''); return f ? sendFile(req, res, f.dir, f.name) : send(res, 404, { error: 'Not found' }) }
     if (url.pathname.startsWith('/library/')) { const f = sound.savedFile(decodeURIComponent(url.pathname.slice(9))); return f ? sendFile(req, res, SOUNDS, f, 'max-age=31536000') : send(res, 404, { error: 'Not found' }) }
     if (url.pathname.startsWith('/sound/')) { const f = await store.soundOf(decodeURIComponent(url.pathname.slice(7)), Math.min(1, Math.max(0, Number(url.searchParams.get('clean')) || 0))); return f ? sendFile(req, res, path.dirname(f), path.basename(f), 'max-age=31536000') : send(res, 404, { error: 'Not found' }) }
+    if (url.pathname.startsWith('/plugin/')) { const [id, ...rest] = url.pathname.slice(8).split('/').map(decodeURIComponent), f = await plugins.file(id, rest.join('/')); if (!f) return send(res, 404, { error: 'Not found' }); res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox"); return sendFile(req, res, f.dir, f.name) }
     if (url.pathname.startsWith('/exports/')) return sendFile(req, res, EXPORTS, decodeURIComponent(url.pathname.slice(9)))
     if (url.pathname.startsWith('/font/')) { const f = FONT_FILES[decodeURIComponent(url.pathname.slice(6))]; return f ? sendFile(req, res, FONTS, f, 'max-age=31536000') : send(res, 404, {}) }
     if (url.pathname.startsWith('/film/')) {
@@ -366,8 +396,11 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   switch (at) {
     case 'GET /api/state': return send(res, 200, { ...store.state(), exporting, working: working() })
     case 'GET /api/apps': return send(res, 200, { apps: await listApps(entry()), entry: entry() })
+    case 'GET /api/plugins': return send(res, 200, plugins.list)
+    case 'GET /api/plugins/assets': return send(res, 200, { files: await plugins.assets(url.searchParams.get('id') ?? '') })
+    case 'GET /api/plugins/tools': return send(res, 200, plugins.tools())
+    case 'POST /api/plugins/file': { pressed(req); const parts: Buffer[] = []; let n = 0; for await (const d of req) { n += d.length; if (n > 80e6) throw new EditError('That file is too large to be a plugin.'); parts.push(d) } return send(res, 200, await plugins.stage({ packed: Buffer.concat(parts), name: url.searchParams.get('name') ?? '' })) }
     case 'GET /api/styles': return send(res, 200, await studio.styles.load())
-    case 'GET /api/characters': return send(res, 200, await studio.characters.load())
     case 'GET /api/sound': return send(res, 200, sound.state)
     case 'GET /api/projects': return send(res, 200, await store.list())
     case 'GET /api/projects/thumb': { const jpg = await thumb(url.searchParams.get('id') ?? ''); res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=31536000' }); return res.end(jpg) }
@@ -386,10 +419,25 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   switch (at) {
     case 'POST /api/edit':
       if (!Array.isArray(b.edits)) throw new EditError('"edits" must be a list.')
-      store.edit(b.edits, String(b.label ?? '').slice(0, 120), source(b.source)); return send(res, 200, { revision: store.revision })
+      if (source(b.source) === 'claude') b.edits = plugins.dress(b.edits as Edit[], store.project.settings)
+      store.edit(b.edits as Edit[], String(b.label ?? '').slice(0, 120), source(b.source)); return send(res, 200, { revision: store.revision })
     case 'POST /api/attach/asset': return send(res, 200, await attached.fromProject(b.id))
     case 'POST /api/attach/frame': { const t = Math.min(store.project.settings.duration, Math.max(0, Number(b.t) || 0)), [{ canvas }] = await pictures(store.project, [t], Math.min(1920, store.project.settings.width)); return send(res, 200, await attached.add(Readable.from([await canvas.encode('png')]), `The video at ${t.toFixed(2)}s.png`)) }
     case 'POST /api/attach/use': return send(res, 200, await attached.use(b.id))
+    case 'POST /api/plugins/stage': pressed(req); return send(res, 200, await plugins.stage(typeof b.folder === 'string' ? { folder: b.folder } : { link: String(b.link ?? '').slice(0, 500) }))
+    case 'POST /api/plugins/pick': { pressed(req); const got = await askDesktop('folder', os.homedir()); return send(res, 200, { path: typeof got === 'string' ? got : null, picker: !!process.env.CUELIGHT_DESKTOP }) }
+    case 'POST /api/plugins/accept': pressed(req); return send(res, 200, { id: await plugins.accept(b.token) })
+    case 'POST /api/plugins/turn': pressed(req); await plugins.turn(b.id, b.on === true); return send(res, 200, {})
+    case 'POST /api/plugins/allow': pressed(req); await plugins.allow(b.id); return send(res, 200, {})
+    case 'POST /api/plugins/remove': pressed(req); await plugins.remove(b.id); return send(res, 200, {})
+    case 'POST /api/plugins/update': pressed(req); return send(res, 200, await plugins.update(b.id))
+    case 'POST /api/plugins/look': await plugins.look(); return send(res, 200, {})
+    case 'POST /api/plugins/show': pressed(req); openIt(plugins.folder(plugins.find(b.id).id)); return send(res, 200, {})
+    case 'POST /api/plugins/problem': await plugins.problem(b.id, String(b.problem ?? ''), b.off === true); return send(res, 200, {})
+    case 'POST /api/plugins/ask': pressed(req); return send(res, 200, { value: await plugins.ask(String(b.id), String(b.what), Array.isArray(b.args) ? b.args : []) ?? null })
+    case 'POST /api/plugins/run': pressed(req); return send(res, 200, { value: await plugins.run(b.id, String(b.kind), String(b.name), b.input) ?? null })
+    case 'POST /api/plugins/tool': return send(res, 200, { text: await plugins.tool(String(b.name), b.input && typeof b.input === 'object' ? b.input as Record<string, unknown> : {}) })
+    case 'POST /api/plugins/answer': { pressed(req); const w = waiting.get(Number(b.n)); if (typeof b.error === 'string') w?.no(new EditError(b.error)); else w?.ok(b.value); return send(res, 200, {}) }
     case 'POST /api/undo': return send(res, 200, { entry: store.undo(b.one === true) })
     case 'POST /api/redo': return send(res, 200, { entry: store.redo(b.one === true) })
     case 'POST /api/projects/create': settled(); await store.create(String(b.name || 'Untitled').slice(0, 120), fresh()); return send(res, 200, { id: store.project.id })
@@ -439,7 +487,6 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     case 'POST /api/track': return send(res, 200, await studio.pin({ ...spot(b), layer: String(b.layer ?? ''), grow: b.grow === true }, source(b.source), gone(res)))
     case 'POST /api/reframe': return send(res, 200, await studio.reframe({ ...spot(b), fill: b.fill !== false }, source(b.source), gone(res)))
     case 'POST /api/beats': return send(res, 200, await studio.beats(String(b.asset ?? '')))
-    case 'POST /api/lipsync': return send(res, 200, await studio.lipsync(String(b.layer ?? ''), String(b.clip ?? ''), source(b.source)))
     case 'POST /api/styles/apply': { const s = await studio.applyStyle(b.id ? String(b.id) : null, b.restyle === true, source(b.source)); return send(res, 200, s ?? {}) }
     case 'POST /api/recipe': {
       const p = store.project, tall = p.settings.height > p.settings.width, d = p.settings.duration
@@ -458,9 +505,6 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       return send(res, 200, s)
     }
     case 'POST /api/styles/delete': await studio.styles.remove(b.id); return send(res, 200, {})
-    case 'POST /api/characters/spawn': return send(res, 200, await studio.spawn({ id: typeof b.id === 'string' ? b.id : undefined, cast: b.cast ? shaped(castSchema, b.cast) : undefined, at: amount(b.at, 0, 7200) ?? 0, layer: b.layer && typeof b.layer === 'object' ? b.layer as Record<string, unknown> : {} }, source(b.source)))
-    case 'POST /api/characters/save': { const name = String(b.name ?? '').trim().slice(0, 80); if (!name) throw new EditError('Give the character a name.'); return send(res, 200, await studio.saveCharacter({ layer: String(b.layer ?? ''), name, id: typeof b.id === 'string' ? b.id : undefined, outfit: b.outfit === true })) }
-    case 'POST /api/characters/delete': await studio.characters.remove(b.id); return send(res, 200, {})
     case 'POST /api/transcript': return send(res, 200, { lines: await speech.lines(String(b.language ?? '')) })
     case 'POST /api/captions': return send(res, 200, await speech.caption(String(b.language ?? ''), looks(b.look), source(b.source)))
     case 'POST /api/sound/key': {
@@ -602,7 +646,7 @@ server.on('upgrade', (req, socket, head) => {
     if (!f) return socket.destroy()
     return filming.handleUpgrade(req, socket, head, ws => { ws.on('error', () => {}); void f.connect(ws).catch(() => f.fail()) })
   }
-  sockets.handleUpgrade(req, socket, head, ws => { ws.on('error', () => {}); ws.send(JSON.stringify({ settings: app })); if (update) ws.send(JSON.stringify({ update })); ws.send(JSON.stringify({ folders: folderState() })); ws.send(snapshot()); ws.send(talk()); ws.send(JSON.stringify({ sound: sound.state })); ws.send(JSON.stringify({ local: local.state })); ws.send(JSON.stringify({ reference: references.state })) })
+  sockets.handleUpgrade(req, socket, head, ws => { ws.on('error', () => {}); ws.on('message', d => { if (String(d) === 'editor') editors.add(ws) }); ws.on('close', () => editors.delete(ws)); ws.send(JSON.stringify({ plugins: plugins.list })); ws.send(JSON.stringify({ settings: app })); if (update) ws.send(JSON.stringify({ update })); ws.send(JSON.stringify({ folders: folderState() })); ws.send(snapshot()); ws.send(talk()); ws.send(JSON.stringify({ sound: sound.state })); ws.send(JSON.stringify({ local: local.state })); ws.send(JSON.stringify({ reference: references.state })) })
 })
 const snapshot = () => JSON.stringify({ ...store.state(), exporting })
 const talk = () => JSON.stringify({ assistant: { ...helper().state, busy: working(), tasks: work.tasks, group: working() ? '' : reply, question: work.question, unfinished: !working() && !!work.request && work.left.length > 0, provider: app.provider, visitors: [...visitors.values()].filter(v => Date.now() - v.at < 75000).sort((a, b) => b.at - a.at) }, chatgpt: { ...gpt.state, messages: [] } })
@@ -643,7 +687,7 @@ store.onChange = () => {
 
 await loadSettings(); await loadFolders(); sound.loadPrefs(); await sound.loadLibrary(); await attached.clear(); useModels(); void local.look(); void references.look()
 store.held = () => exporting.status === 'running'
-await store.openLatest(); await store.tidyAll()
+await plugins.load(); await store.openLatest(); await store.tidyAll()
 let update: Update | null = null
 // Looks shortly after opening, then a few times a day.
 const look = () => { if (app.updates) void askDesktop('update', channel()) }
@@ -672,4 +716,4 @@ for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, quit)
 // The desktop app starts this server, and closing the app must close it too.
 process.on('disconnect', quit)
 setInterval(() => { if ([...visitors.values()].some(v => Date.now() - v.at > 70000 && Date.now() - v.at < 120000)) tell() }, 20000).unref()
-function quit() { halt(); assistant.close(); gpt.close(); local.close(); references.close(); cancelExport(); void Promise.all([store.close(), settingsSaved()]).finally(() => process.exit(0)) }
+function quit() { halt(); assistant.close(); gpt.close(); local.close(); references.close(); plugins.close(); cancelExport(); void Promise.all([store.close(), settingsSaved()]).finally(() => process.exit(0)) }

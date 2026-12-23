@@ -11,8 +11,8 @@ import { duplicatePicked, edit, notify, removals, removePicked, select, setTool,
 import { player } from './player.ts'
 import { CaptionLines, CAPTION_STYLES } from './local.tsx'
 import { area, c, check, Control, Fields, List, n, nice, Num, pick, slide, t, Text, THEME, type Field, type Row } from './fields.tsx'
+import { PluginEffects, PluginFields } from './plugin/ui.tsx'
 import { ColorGroup, SoundGroup, DepthGroup, FollowGroup, MixGroup, SceneGroup, SpeedGroup, StyleGroup } from './looks.tsx'
-import { ActingGroup } from './characters.tsx'
 
 const FONT = pick('font', 'Font', FONTS.map(v => ({ v, label: { sans: 'Sans', mono: 'Mono', serif: 'Serif', poster: 'Poster', heading: 'Style heading', body: 'Style body' }[v] })))
 const ROLE = pick('role', 'Follows the style as', [{ v: '', label: 'Nothing, its own look' }, { v: 'heading', label: 'Heading' }, { v: 'body', label: 'Body text' }, { v: 'callout', label: 'Callout' }, { v: 'label', label: 'Label' }])
@@ -31,7 +31,7 @@ function own(l: Layer, p: Project): Field[] {
     case 'captions': return [pick('look', 'Word being said', CAPTION_STYLES), FONT, pick('weight', 'Weight', [{ v: 400, label: 'Regular' }, { v: 600, label: 'Semibold' }, { v: 800, label: 'Heavy' }]), n('size', 'Size', 2, 8, 600), c('color', 'Color'), c('activeColor', 'Highlight'), n('perCaption', 'Letters at once', 2, 1, 120), n('maxWidth', 'Wrap at', 10, 50), n('outline', 'Outline', 1, 0, 60), c('background', 'Box color'), check('uppercase', 'All capitals'), { ...t('emphasis', 'Words to stress, with commas between') }, check('styled', 'Follow the style of the project')]
     case 'cursor': return [pick('style', 'Pointer', ['arrow', 'hand']), n('size', 'Size', 2, 8, 400)]
     case 'adjust': return [slide('blur', 'Blur', 0, 80, 1, 0, 400), slide('pixelate', 'Pixelate', 0, 80, 1, 0, 400), pick('shape', 'Shape', [{ v: 'rect', label: 'Rectangle' }, { v: 'ellipse', label: 'Ellipse' }]), n('radius', 'Corners', 2, 0, 1000), slide('feather', 'Soft edge', 0, 200, 2, 0, 1000)]
-    case 'character': return [check('flip', 'Face the other way'), check('idle', 'Breathe'), check('blink', 'Blink')]
+    case 'plugin': return []
     case 'stage': return [pick('light', 'Light', ['studio', 'sunset', 'night', 'neon', 'flat']), pick('shading', 'Look', [{ v: 'real', label: 'Realistic' }, { v: 'toon', label: 'Cartoon' }, { v: 'retro', label: 'Retro' }, { v: 'style', label: 'From the style' }]), c('background', 'Background'), check('floor', 'Floor with shadows'), slide('orbit', 'Around', -180, 180, 1, -3600, 3600), slide('tilt', 'Above', -20, 85, 1, -89, 89), slide('distance', 'Distance', 1, 30, 0.1, 0.1, 500), n('fov', 'Lens angle', 1, 5, 120), n('lookX', 'Look at x', 0.1), n('lookY', 'Look at height', 0.1), n('lookZ', 'Look at z', 0.1), check('shared', 'Turn with the main camera')]
   }
 }
@@ -39,7 +39,7 @@ const now = (l: Layer) => Math.max(0, r2(player.time - l.start + l.trim))
 const r2 = (v: number) => Math.round(v * 100) / 100
 const EASE = EASES.map(v => ({ v, label: v === 'style' ? 'From the style' : nice(v) })), ARRIVE = MOTIONS.map(v => ({ v, label: v === 'style' ? 'From the style' : nice(v) }))
 /** The settings most people want. The rest wait under "More options". */
-const MAIN: Record<Layer['type'], string[]> = { text: ['text', 'font', 'size', 'color', 'align', 'reveal'], image: ['assetId', 'radius', 'shadow'], video: ['assetId', 'volume', 'speed'], terminal: ['title', 'fontSize', 'theme'], browser: ['url', 'tab', 'theme'], chat: ['contact', 'theme'], code: ['filename', 'code', 'theme'], notification: ['app', 'title', 'body'], shape: ['shape', 'fill', 'stroke'], cursor: ['style', 'size'], captions: ['look', 'size', 'color', 'activeColor', 'perCaption', 'styled'], adjust: ['blur', 'pixelate', 'shape', 'feather'], character: ['flip'], stage: ['light', 'shading', 'orbit', 'tilt', 'distance'] }
+const MAIN: Record<Layer['type'], string[]> = { text: ['text', 'font', 'size', 'color', 'align', 'reveal'], image: ['assetId', 'radius', 'shadow'], video: ['assetId', 'volume', 'speed'], terminal: ['title', 'fontSize', 'theme'], browser: ['url', 'tab', 'theme'], chat: ['contact', 'theme'], code: ['filename', 'code', 'theme'], notification: ['app', 'title', 'body'], shape: ['shape', 'fill', 'stroke'], cursor: ['style', 'size'], captions: ['look', 'size', 'color', 'activeColor', 'perCaption', 'styled'], adjust: ['blur', 'pixelate', 'shape', 'feather'], plugin: [], stage: ['light', 'shading', 'orbit', 'tilt', 'distance'] }
 
 const PERFORM: [Perform, string, typeof Move][] = [['move', 'Moving it', Move], ['size', 'Resizing it', Scaling], ['spin', 'Turning it', RotateCw]]
 /** One press makes a common animation, starting at the playhead. */
@@ -98,7 +98,7 @@ function LayerPanel({ l, p }: { l: Layer; p: Project }) {
       <button className="icon" aria-label="Duplicate" title="Duplicate" onClick={() => edit([{ op: 'duplicate_layer', id: l.id }], 'Duplicate')}><Copy /></button>
       <button className="icon" aria-label="Delete" title="Delete" onClick={() => { select(null); void edit(removals(p, [l.id]), `Delete ${l.name || l.id}`) }}><Trash2 /></button></header>
     <Fields list={fields.filter(f => main.includes(f.key))} row={row} set={put} />
-    {l.type === 'character' && <ActingGroup l={l} p={p} set={set} />}
+    {l.type === 'plugin' && <PluginFields l={l} p={p} set={set} />}
     {l.type === 'stage' && <SceneGroup l={l} p={p} set={set} />}
     {l.type === 'video' && p.assets.find(a => a.id === l.assetId)?.hasAudio && (p.audio.some(c => c.link === l.id) ? <button className="wide" onClick={() => edit([{ op: 'attach_audio', id: l.id }], 'Put sound back')}><Link2 />Put its sound back</button>
       : <button className="wide" disabled={l.speed !== 1 || !!l.ramp.length || l.freeze !== null} title={l.speed !== 1 || l.ramp.length ? 'Set the speed to 1 first' : 'Trim or change the sound separately from the picture'} onClick={() => edit([{ op: 'detach_audio', id: l.id }], 'Separate sound')}><Volume2 />Separate its sound</button>)}
@@ -116,7 +116,7 @@ function LayerPanel({ l, p }: { l: Layer; p: Project }) {
         <button className="icon" aria-label={k === 'enter' ? 'Watch it arrive' : 'Watch it leave'} title={k === 'enter' ? 'Watch it arrive' : 'Watch it leave'} onClick={() => k === 'enter' ? show(l.start - 0.2, l.start + l.enter.duration + 0.4) : show(l.start + l.duration - l.exit.duration - 0.3, l.start + l.duration + 0.2)}><Play /></button></div>)}</details>}
     {l.type !== 'cursor' && <details className="group" open><summary>Place and time</summary><Places l={l} p={p} set={set} />
       <Fields row={row} set={set} list={[n('start', 'Starts at', 0.1, 0), n('duration', 'Lasts', 0.1, 0.05), slide('opacity', 'Opacity', 0, 1, 0.05), slide('scale', 'Scale', 0.1, 3, 0.05, 0, 50)]} /></details>}
-    {l.type !== 'cursor' && <><ColorGroup key={`c${l.id}`} grade={l.grade} p={p} set={grade => set({ grade })} /><MixGroup l={l} set={set} />{l.type !== 'adjust' && l.type !== 'stage' && <DepthGroup l={l} set={set} />}<FollowGroup l={l} p={p} set={set} /></>}
+    {l.type !== 'cursor' && <><ColorGroup key={`c${l.id}`} grade={l.grade} p={p} set={grade => set({ grade })} /><MixGroup l={l} set={set} />{l.type !== 'adjust' && l.type !== 'stage' && <DepthGroup l={l} set={set} />}<FollowGroup l={l} p={p} set={set} />{l.type !== 'adjust' && <PluginEffects l={l} p={p} />}</>}
     <details className="group"><summary>More options</summary>
       <Fields list={[...more, ...(l.type === 'cursor' ? [n('start', 'Starts at', 0.1, 0), n('duration', 'Lasts', 0.1, 0.05)] : []), n('x', 'Center x', 10), n('y', 'Center y', 10), ...('w' in l ? [n('w', 'Width', 10, 1), n('h', 'Height', 10, 1)] : []), n('rotation', 'Rotation', 1), pick('space', 'Camera', [{ v: 'world', label: 'Moves with it' }, { v: 'screen', label: 'Ignores it' }])]} row={row} set={put} /></details>
     <List title="Animations" add="Add an animation at the playhead" open={!!l.animations.length && l.animations.length < 13} rows={clocked(l.animations)} set={animations => set({ animations: stored(animations) })} blank={() => ({ prop: 'scale', at: here(), duration: 0.6, to: 1.2, ease: 'inOut' })} fields={[pick('prop', 'Changes', ANIMATABLE.filter(a => a === 'x' || a === 'y' || a in l)), n('to', 'To', 0.1), n('at', 'Starts at', 0.1, 0), n('duration', 'Takes', 0.1, 0), pick('ease', 'Feel', EASE)]} />

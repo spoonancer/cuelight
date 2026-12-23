@@ -100,12 +100,15 @@ async function startServer() {
 }
 const origin = () => `http://localhost:${port}`
 
+/** The frames in a window hold plugins. They never go anywhere: an address they open could carry something out. */
+function sealed(w: BrowserWindow) { w.webContents.on('will-frame-navigate', e => { if (!e.isMainFrame && !/^about:(srcdoc|blank)$/.test(e.url)) e.preventDefault() }) }
+
 /** The hidden windows that draw exports, and pictures with 3D in them. They never sleep, even with every other window closed or covered. */
 const films = new Map<string, BrowserWindow>()
 async function openFilm(id: string) {
   const w = new BrowserWindow({ show: false, width: 320, height: 200, skipTaskbar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   films.set(id, w)
-  w.webContents.on('will-navigate', e => e.preventDefault())
+  w.webContents.on('will-navigate', e => e.preventDefault()); sealed(w)
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   w.webContents.on('render-process-gone', () => closeFilm(id))
   return w.loadURL(`${origin()}/#film=${encodeURIComponent(id)}`).then(() => true, () => false)
@@ -117,7 +120,7 @@ const pops = new Set<BrowserWindow>()
 const POPOUT = () => origin() + '/popout.html'
 function adopt(w: BrowserWindow) {
   pops.add(w); w.on('closed', () => pops.delete(w))
-  w.webContents.on('will-navigate', (e, url) => { if (url !== POPOUT()) e.preventDefault() })
+  w.webContents.on('will-navigate', (e, url) => { if (url !== POPOUT()) e.preventDefault() }); sealed(w)
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   // The screen it was on last time may be gone.
   const b = w.getBounds(), a = screen.getDisplayMatching(b).workArea
@@ -127,7 +130,7 @@ function openWindow() {
   win = new BrowserWindow({ width: 1480, height: 920, minWidth: 940, minHeight: 620, show: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#212123' : '#dfe2ea', title: 'Cuelight', ...(windows ? { titleBarStyle: 'hidden' as const, titleBarOverlay: buttons(nativeTheme.shouldUseDarkColors ? 'graphite' : 'light') } : {}), webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   win.once('ready-to-show', () => win?.show())
   win.on('closed', () => { win = null; for (const w of pops) w.destroy(); if (recorder.recording()) recorder.stop(null); if (films.size) app.quit() })
-  win.webContents.on('will-navigate', (e, url) => { if (new URL(url).origin !== origin()) e.preventDefault() })
+  win.webContents.on('will-navigate', (e, url) => { if (new URL(url).origin !== origin()) e.preventDefault() }); sealed(win)
   win.webContents.on('did-create-window', adopt)
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url === POPOUT()) return { action: 'allow', overrideBrowserWindowOptions: { minWidth: 240, minHeight: 160, autoHideMenuBar: true, title: 'Cuelight', backgroundColor: nativeTheme.shouldUseDarkColors ? '#212123' : '#dfe2ea', fullscreenable: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } } }

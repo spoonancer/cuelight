@@ -31,7 +31,7 @@ test('the formula for FFmpeg follows the same line as the preview', () => {
 test('an export lowers the music only while someone speaks', async () => {
   const at = path.join(dir, 'duck', 'assets'), p = project(); await mkdir(at, { recursive: true })
   // Noise stands in for a voice from 2 to 4 seconds of a six second file, with a faint hiss around it.
-  assert.equal((await ff.run(['-v', 'error', '-f', 'lavfi', '-i', 'anoisesrc=d=6:a=0.3:r=48000', '-af', "volume='if(between(t,2,4),1,0.01)':eval=frame", path.join(at, 'talk.flac')])).code, 0)
+  assert.equal((await ff.run(['-v', 'error', '-f', 'lavfi', '-i', 'anoisesrc=d=6:a=0.3:r=48000:seed=7', '-af', "volume='if(between(t,2,4),1,0.01)':eval=frame", path.join(at, 'talk.flac')])).code, 0)
   assert.equal((await ff.run(['-v', 'error', '-f', 'lavfi', '-i', 'sine=f=440:d=10:r=48000', '-ac', '2', path.join(at, 'music.flac')])).code, 0)
   const found = await voice.voiceIn(path.join(at, 'talk.flac')); assert.equal(found.length, 1); assert.ok(Math.abs(found[0][0] - 2) < 0.08 && Math.abs(found[0][1] - 4) < 0.08, JSON.stringify(found))
   assert.deepEqual(JSON.parse(await readFile(path.join(at, 'talk.voice.json'), 'utf8')), found)

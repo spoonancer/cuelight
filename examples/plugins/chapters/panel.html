@@ -1,0 +1,22 @@
+<!doctype html>
+<title>Chapters</title>
+<style>
+  textarea { min-height: 140px; margin-bottom: 8px; line-height: 1.6 }
+  ul { margin: 0 0 10px; padding-left: 18px; color: var(--muted) }
+</style>
+<p>Sections on your timeline, ready to paste under a YouTube video. Press M in the editor to add one at the playhead.</p>
+<label><textarea id="text" readonly aria-label="Chapters"></textarea></label>
+<ul id="wrong"></ul>
+<button class="primary" id="copy">Copy</button>
+<script type="module">
+  const $ = id => document.getElementById(id)
+  async function show() {
+    const { text, wrong } = await cuelight.call('read')
+    $('text').value = text
+    $('copy').disabled = !text
+    $('wrong').replaceChildren(...wrong.map(w => Object.assign(document.createElement('li'), { textContent: w })))
+  }
+  $('copy').onclick = () => { $('text').select(); document.execCommand('copy'); cuelight.notify('Copied the chapters.') }
+  cuelight.on('project', show)
+  show()
+</script>

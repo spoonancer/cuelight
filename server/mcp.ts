@@ -4,13 +4,13 @@ import http from 'node:http'
 import { z } from 'zod'
 import { editSchema } from '../shared/edits.ts'
 import { guide } from '../shared/guide.ts'
-import { CAPTION_LOOKS, color, FACES, FONTS, POSES, SLOTS, type Layer, type Project } from '../shared/schema.ts'
-import { WARDROBE } from '../shared/wardrobe.ts'
+import { CAPTION_LOOKS, color, FONTS, type Layer, type Project } from '../shared/schema.ts'
 import { groups } from '../shared/words.ts'
 import { recipeSchema } from '../shared/synth.ts'
 import { stepLabel } from '../shared/steps.ts'
 import { missing, PARTS } from '../shared/recipe.ts'
 import { closeSounds, remaining, type SoundState } from '../shared/sound.ts'
+import { optionsOf, pluginGuide, type Plugin, type PluginField } from '../shared/plugins.ts'
 import { VERSION } from '../shared/version.ts'
 
 // Claude starts its own copy of this file. It holds no project data: every call goes to the running
@@ -46,7 +46,6 @@ const brief = (o: object) => Object.fromEntries(Object.entries(o).filter(([k, v]
 const readable = (l: Layer, whole: boolean) => {
   // Long lists of measurements say nothing to a reader.
   if (l.pin) l = { ...l, pin: { id: l.pin.id, at: l.pin.at, size: l.pin.size, points: `${l.pin.points.length} places, made by track_and_pin` } } as unknown as Layer
-  if (l.type === 'character' && l.voice) l = { ...l, voice: { clip: l.voice.clip } } as unknown as Layer
   if (l.type !== 'captions') return l
   const { words, heard: _, ...rest } = l, lines = groups(words, l.perCaption)
   return { ...rest, captions: whole ? lines.map(g => ({ at: Math.round((g[0].start + l.start - l.trim) * 100) / 100, text: g.map(w => w.text).join(' ') })) : `${lines.length} captions. Read this layer by its id to see them` }
@@ -66,7 +65,7 @@ const register = server.registerTool.bind(server) as (name: string, config: { in
 server.registerTool = ((name: string, config: { inputSchema?: unknown }, run: (...a: any[]) => unknown) => register(name, config, (...a) => { seen(stepLabel(name, config.inputSchema ? a[0] : {})); return run(...a) })) as typeof server.registerTool
 const read = { readOnlyHint: true, openWorldHint: false }, write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
 
-server.registerTool('get_guide', { title: 'Read the editing guide', description: 'How to edit in Cuelight: every layer type with its fields, what each motion, effect and camera setting does, sound, cutting, every edit operation, and what the user can do by hand in the app. Read once before the first edit.', annotations: read }, async () => say(text(guide())))
+server.registerTool('get_guide', { title: 'Read the editing guide', description: 'How to edit in Cuelight: every layer type with its fields, what each motion, effect and camera setting does, sound, cutting, every edit operation, and what the user can do by hand in the app. Read once before the first edit.', annotations: read }, async () => say(text(`${guide()}\n\n${pluginGuide(await call<Plugin[]>('/api/plugins').catch(() => []))}`)))
 
 server.registerTool('get_project', {
   title: 'Read the project', description: 'The open project: settings, layers, camera moves, audio, markers, imported files and recent changes. Pass layer ids to read only those.',
@@ -183,34 +182,6 @@ server.registerTool('save_style_from_project', {
   if (a.style_id) { const s = await call<StyleInfo>('/api/styles/update', { id: a.style_id, playbook: a.playbook, ...(a.description ? { about: a.description } : {}) }); return say(text({ updated: s.id })) }
   const s = await call<StyleInfo>('/api/styles/save', { name: a.name, about: a.description, playbook: a.playbook, reference: a.reference, source: 'claude', tokens: { ...(a.colors ? { colors: a.colors } : {}), ...(a.heading_font ? { headingFont: a.heading_font } : {}), ...(a.body_font ? { bodyFont: a.body_font } : {}) } }); return say(text({ saved: s.id, tokens: s.tokens, ...(a.reference ? { note: 'Saved from the reference. The project itself was not changed. Use apply_style if the user wants it here.' } : {}) }))
 })
-server.registerTool('list_characters', { title: 'List characters and clothes', description: 'Saved 2D characters to put in the video, the poses and faces they know, and the hats, hair, clothes and props for each place on the body.', inputSchema: { slot: z.enum(SLOTS).optional().describe('only the clothes for this place') }, annotations: read }, async a => {
-  const list = await call<{ id: string; name: string; mine: boolean; base: string }[]>('/api/characters')
-  return say(text({ characters: list.map(({ id, name, mine, base }) => ({ id, name, mine, ...(base ? { outfitOf: base } : {}) })), wardrobe: Object.fromEntries((a.slot ? [a.slot] : SLOTS).map((s: string) => [s, WARDROBE.filter(i => i.slot === s).map(i => i.id)])), poses: POSES, faces: FACES }))
-})
-server.registerTool('spawn_character', {
-  title: 'Add a character', description: 'Puts a saved character on the timeline and returns its layer id. x and y are its centre. At scale 1 it is about 560 pixels tall.',
-  inputSchema: { character_id: z.string(), start: at, duration: z.number().min(0.1).max(7200).default(8), x: z.number().optional(), y: z.number().optional(), scale: z.number().min(0.05).max(20).optional(), flip: z.boolean().default(false).describe('faces the other way') }, annotations: write,
-}, async ({ character_id, start, ...l }) => say(text(await call('/api/characters/spawn', { id: character_id, at: start, layer: Object.fromEntries(Object.entries(l).filter(([, v]) => v !== undefined)), source: 'claude' }))))
-server.registerTool('equip_character', {
-  title: 'Dress a character', description: 'Changes what a character on the timeline wears or holds. Name only the places to change; null takes the thing off. Colors can be $primary and $accent to follow the style. asset_id wears a picture of the project, such as a logo drawn with create_visual.',
-  inputSchema: { layer_id: z.string(), wear: z.partialRecord(z.enum(SLOTS), z.object({ item: z.string().default(''), asset_id: z.string().default(''), color: color.optional(), color2: color.optional(), x: z.number().optional(), y: z.number().optional(), scale: z.number().optional(), rotation: z.number().optional() }).nullable()) }, annotations: write,
-}, async a => {
-  await layerOf(a.layer_id, 'character')
-  for (const [slot, w] of Object.entries(a.wear as Record<string, any>)) if (w?.item && !WARDROBE.some(i => i.slot === slot && i.id === w.item)) throw new Error(`There is no "${w.item}" for ${slot}. It has: ${WARDROBE.filter(i => i.slot === slot).map(i => i.id).join(', ')}`)
-  await edits('Change the outfit', [{ op: 'update_layer', id: a.layer_id, patch: { cast: { wear: Object.fromEntries(Object.entries(a.wear as Record<string, any>).map(([k, w]) => [k, w && Object.fromEntries(Object.entries({ ...w, asset_id: undefined, assetId: w.asset_id }).filter(([, v]) => v !== undefined))])) } } }]); return say(text('Done.'))
-})
-server.registerTool('animate_character', {
-  title: 'Act with a character', description: 'Adds poses, faces, looks and reaching hands to a character. Each step changes only what it names and holds the rest. hand_left and hand_right reach for a stage point and the elbow follows, for pointing at a window or touching it. Change something on every sentence.',
-  inputSchema: { layer_id: z.string(), steps: z.array(z.object({ t: at, duration: z.number().min(0).max(30).default(0.45), pose: z.enum(POSES).optional(), expression: z.enum(FACES).optional(), look_at: point, hand_left: point, hand_right: point })).min(1).max(200), replace: z.boolean().default(false).describe('true drops the poses it had') }, annotations: write,
-}, async a => {
-  const { l } = await layerOf(a.layer_id, 'character'), base = l.start - l.trim, steps = a.steps.map((s: any) => Object.fromEntries(Object.entries({ at: Math.max(0, Math.round((s.t - base) * 1000) / 1000), duration: s.duration, pose: s.pose, face: s.expression, look: s.look_at, handL: s.hand_left, handR: s.hand_right }).filter(([, v]) => v !== undefined)))
-  await edits('Animate the character', [{ op: 'update_layer', id: a.layer_id, patch: { poses: [...(a.replace ? [] : l.poses), ...steps].sort((x: any, y: any) => x.at - y.at) } }]); return say(text('Done.'))
-})
-server.registerTool('bind_character_lipsync', {
-  title: 'Make a character speak', description: 'Moves a character\'s mouth with one audio clip, and no other. Characters never move their mouth unless this was called. For the sound of a video, use detach_audio first. An empty clip id stops it.',
-  inputSchema: { layer_id: z.string(), audio_clip_id: z.string() }, annotations: write,
-}, async a => say(text(await call('/api/lipsync', { layer: a.layer_id, clip: a.audio_clip_id, source: 'claude' }))))
-
 server.registerTool('create_3d_stage', {
   title: 'Add a 3D scene', description: 'Adds a layer with a 3D scene. Only when flat layers with is3D can\'t do it: tilting windows and parallax don\'t need one. Add things with spawn_3d_asset and place_2d_in_3d.',
   inputSchema: { id: named.optional(), start: at, duration: z.number().min(0.1).max(7200).default(8), lighting: z.enum(['studio', 'sunset', 'night', 'neon', 'flat']).default('studio'), shading: z.enum(['style', 'real', 'toon', 'retro']).default('style'), background: color.default('transparent').describe('transparent shows what is behind'), floor: z.boolean().default(true) }, annotations: write,
@@ -222,8 +193,8 @@ server.registerTool('spawn_3d_asset', {
   inputSchema: { stage_id: z.string(), item_id: named.optional(), asset_id: z.string().default('').describe('a model, or for a box or plane a picture on it'), kind: z.enum(['model', 'box', 'sphere', 'cylinder', 'cone', 'torus', 'plane']).default('model'), ...xyz, size: z.number().min(0.01).max(1000).default(1.5).describe('height'), width: z.number().min(0).max(1000).default(0), ry: z.number().default(0).describe('degrees turned'), color: color.optional(), metal: z.number().min(0).max(1).optional(), rough: z.number().min(0).max(1).optional(), glow: z.number().min(0).max(5).optional(), spin: z.number().optional().describe('degrees a second'), float: z.number().min(0).max(5).optional() }, annotations: write,
 }, async ({ stage_id, item_id, asset_id, ...i }) => addItem(stage_id, { ...Object.fromEntries(Object.entries(i).filter(([, v]) => v !== undefined)), id: item_id, assetId: asset_id }, 'Add to the 3D scene'))
 server.registerTool('place_2d_in_3d', {
-  title: 'Put a layer in a 3D scene', description: 'Shows a window, character, picture or text layer inside a 3D scene, where it casts a shadow. The layer leaves the flat picture while the scene shows it, and keeps its own animations.',
-  inputSchema: { stage_id: z.string(), layer_id: z.string(), ...xyz, size: z.number().min(0.01).max(1000).default(2).describe('height'), ry: z.number().default(0).describe('degrees turned'), billboard: z.boolean().default(false).describe('always faces the camera; suits characters') }, annotations: write,
+  title: 'Put a layer in a 3D scene', description: 'Shows a window, picture or text layer inside a 3D scene, where it casts a shadow. The layer leaves the flat picture while the scene shows it, and keeps its own animations.',
+  inputSchema: { stage_id: z.string(), layer_id: z.string(), ...xyz, size: z.number().min(0.01).max(1000).default(2).describe('height'), ry: z.number().default(0).describe('degrees turned'), billboard: z.boolean().default(false).describe('always faces the camera') }, annotations: write,
 }, async ({ stage_id, layer_id, ...i }) => addItem(stage_id, { ...i, kind: 'layer', layer: layer_id, id: `on-${layer_id}`.slice(0, 64) }, 'Place in the 3D scene'))
 server.registerTool('animate_3d_camera', {
   title: 'Move the 3D camera', description: 'Moves the camera of a 3D scene: orbit (circles), push_in, pull_out, rise, or your own keyframes. target looks at an item of the scene.',
@@ -326,4 +297,19 @@ server.registerTool('export_video', {
 }, async a => say(text(await call('/api/export', a))))
 server.registerTool('export_status', { title: 'Check the export', description: 'Progress of the current or latest export.', annotations: read }, async () => say(text((await call<State>('/api/state')).exporting)))
 
+/** Tools that plugins add. They come and go while the assistant is connected, as the person turns plugins on and off. */
+type Extra = { name: string; title: string; about: string; input: PluginField[]; changes: boolean }
+const extras = new Map<string, { text: string; tool: { remove(): void } }>()
+function shape(f: PluginField) {
+  const one = f.kind === 'number' ? z.number().min(f.min ?? -1e12).max(f.max ?? 1e12) : f.kind === 'switch' ? z.boolean() : f.kind === 'choice' ? z.enum(optionsOf(f).map(o => o.value) as [string, ...string[]]) : f.kind === 'any' ? z.any() : z.string().max(200000)
+  const d = one.describe([f.about || f.label || f.key, f.kind === 'picture' ? 'id of an imported image' : ''].filter(Boolean).join(', '))
+  return f.optional || f.default !== undefined ? d.optional() : d
+}
+async function extend() {
+  const list = await call<Extra[]>('/api/plugins/tools').catch(() => null); if (!list) return
+  for (const [name, x] of extras) if (JSON.stringify(list.find(t => t.name === name)) !== x.text) { x.tool.remove(); extras.delete(name) }
+  for (const t of list) if (!extras.has(t.name)) extras.set(t.name, { text: JSON.stringify(t), tool: server.registerTool(t.name, { title: t.title, description: t.about, inputSchema: Object.fromEntries(t.input.map(f => [f.key, shape(f)])), annotations: t.changes ? write : read }, async (input: object) => say(text((await call<{ text: string }>('/api/plugins/tool', { name: t.name, input })).text))) })
+}
+await extend()
 await server.connect(new StdioServerTransport())
+setInterval(() => void extend(), 8000).unref()

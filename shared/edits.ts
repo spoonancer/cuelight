@@ -78,6 +78,12 @@ const STEPS: Record<number, (p: Saved) => Saved> = {
   4: p => p,
   // Exports used to keep the loudness of the mix. A video made then goes on sounding the same.
   5: p => ({ ...p, settings: { ...p.settings, loudness: 0 } }),
+  // Characters used to be part of the app. What they were is kept, out of sight, for a plugin that can draw them.
+  6: p => ({ ...p, layers: ((p.layers ?? []) as Record<string, unknown>[]).map(l => {
+    if (l.type !== 'character') return l
+    const { cast, from, flip, poses, idle, blink, voice, ...rest } = l
+    return { ...rest, type: 'plugin', use: 'cuelight/character', w: 560, h: 560, hidden: true, props: { character: JSON.stringify({ cast, from, flip, poses, idle, blink, voice }).slice(0, 400000) } }
+  }) }),
   // Before this, music had no way to know which sounds are speech. Sound separated from a video always was what someone filmed.
   3: p => ({ ...p, audio: ((p.audio ?? []) as { link?: string }[]).map(c => ({ ...c, voice: !!c.link, duck: 0 })) }),
 }
@@ -121,7 +127,6 @@ function checkAssets(p: Project, l: Layer) {
   const table = l.grade?.lut
   if (table && !p.assets.some(a => a.id === table && a.kind === 'lut')) throw new EditError(`there is no color table "${table}". Import a .cube file first`)
   if (l.pin && !p.layers.some(x => x.id === l.pin!.id && x.type === 'video')) throw new EditError(`there is no video layer "${l.pin.id}" to follow`)
-  if (l.type === 'character') { for (const w of Object.values(l.cast.wear)) if (w) need(w.assetId); if (l.voice && !p.audio.some(a => a.id === l.voice!.clip)) throw new EditError(`there is no audio clip "${l.voice.clip}"`) }
   if (l.type === 'stage') for (const i of l.items) {
     if (i.kind === 'model') { if (!p.assets.some(a => a.id === i.assetId && a.kind === 'model')) throw new EditError(`there is no 3D model "${i.assetId}". Import a .glb file first`) } else need(i.assetId)
     if (i.kind === 'layer') { const on = p.layers.find(x => x.id === i.layer); if (!on || on.id === l.id || ['stage', 'cursor', 'adjust'].includes(on.type)) throw new EditError(`"${i.layer}" is not a layer that can be shown in a 3D scene; add that layer first`) }
@@ -138,7 +143,7 @@ function checkAssets(p: Project, l: Layer) {
 /** Where a file is used: whole clips, and pictures inside something else. */
 export function assetUses(p: Project, id: string) {
   const layers = p.layers.filter(l => (l.type === 'image' || l.type === 'video') && l.assetId === id), audio = p.audio.filter(a => a.assetId === id)
-  const inside = p.layers.filter(l => l.grade?.lut === id || l.type === 'browser' && l.blocks.some(b => b.assetId === id) || l.type === 'stage' && l.items.some(i => i.assetId === id) || l.type === 'character' && Object.values(l.cast.wear).some(w => w?.assetId === id)).length + (p.settings.background.assetId === id ? 1 : 0) + (p.settings.look?.lut === id ? 1 : 0)
+  const inside = p.layers.filter(l => l.grade?.lut === id || l.type === 'browser' && l.blocks.some(b => b.assetId === id) || l.type === 'stage' && l.items.some(i => i.assetId === id) || l.type === 'plugin' && Object.values(l.props).includes(id) || l.filters.some(f => Object.values(f.props).includes(id))).length + (p.settings.background.assetId === id ? 1 : 0) + (p.settings.look?.lut === id ? 1 : 0)
   return { layers, audio, inside, clips: layers.length + audio.length }
 }
 
@@ -190,7 +195,7 @@ function cutAudio(p: Project, id: string, at: number, newId: string): Project {
 /** Settings that are a group of their own keep what a patch doesn't mention. */
 function merged(old: Record<string, unknown>, patch: Record<string, unknown>, keys: readonly string[]) {
   const out = { ...patch }, plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
-  for (const k of keys) if (plain(out[k]) && plain(old[k])) out[k] = { ...old[k] as object, ...out[k] as object, ...(k === 'cast' && plain(patch[k]) && plain((patch[k] as Record<string, unknown>).wear) ? { wear: Object.fromEntries(Object.entries({ ...(old[k] as { wear: object }).wear, ...(patch[k] as { wear: object }).wear }).filter(([, v]) => v)) } : {}) }
+  for (const k of keys) if (plain(out[k]) && plain(old[k])) out[k] = { ...old[k] as object, ...out[k] as object }
   return out
 }
 const speedy = (l: Layer) => l.type === 'video' && (l.speed !== 1 || !!l.ramp.length || l.freeze !== null)
@@ -212,7 +217,6 @@ function retimed(l: Layer, shift: number, move: (t: number) => number | null): L
   const out = { ...l, animations: go(l.animations), effects: go(l.effects) } as Layer
   if (out.type === 'cursor' && !out.over) out.moves = go(out.moves)
   if (out.type === 'stage') out.moves = go(out.moves)
-  if (out.type === 'character') out.poses = go(out.poses)
   if (out.type === 'captions') out.words = out.words.flatMap(w => { const mid = (w.start + w.end) / 2 + shift, t = move(mid); return t === null ? [] : [{ ...w, start: round(Math.max(0, w.start + t - mid)), end: round(Math.max(0, w.end + t - mid)) }] }).sort((a, b) => a.start - b.start)
   return out
 }
@@ -221,7 +225,6 @@ function mended(p: Project, was: Project): Project {
   const file = (id: string, list: { id: string; assetId?: string }[]) => list.find(x => x.id === id)?.assetId, layers = p.layers.map(l => {
     let out = l
     if (l.pin && !p.layers.some(x => x.id === l.pin!.id)) { const a = file(l.pin.id, was.layers as { id: string; assetId?: string }[]), next = p.layers.find(x => x.type === 'video' && x.assetId === a); out = { ...out, pin: next ? { ...l.pin, id: next.id } : null } }
-    if (out.type === 'character' && out.voice && !p.audio.some(c => c.id === (out as LayerOf<'character'>).voice!.clip)) { const a = file(out.voice.clip, was.audio), next = p.audio.find(c => c.assetId === a); out = { ...out, voice: next ? { ...out.voice, clip: next.id } : null } }
     if (out.type === 'stage' && out.items.some(i => i.kind === 'layer' && !p.layers.some(x => x.id === i.layer))) out = { ...out, items: out.items.filter(i => i.kind !== 'layer' || p.layers.some(x => x.id === i.layer)) }
     return out
   })
@@ -259,7 +262,7 @@ function applyOne(p: Project, e: Edit): Project {
       const i = find(p.layers, e.id, 'layer'), old = p.layers[i]
       unlocked(p, old)
       if (('id' in e.patch && e.patch.id !== old.id) || ('type' in e.patch && e.patch.type !== old.type)) throw new EditError('a layer\'s id and type cannot change')
-      const layer = parse(layerSchema, { ...old, ...merged(old, e.patch, ['enter', 'exit', 'grade', 'crop', 'key', 'cast']) }, `layer "${e.id}"`)
+      const layer = parse(layerSchema, { ...old, ...merged(old, e.patch, ['enter', 'exit', 'grade', 'crop', 'key', 'props']) }, `layer "${e.id}"`)
       checkAssets(p, layer)
       if (speedy(layer) && !(layer.type === 'video' && layer.freeze !== null) && p.audio.some(c => c.link === e.id)) throw new EditError('its sound is separate, so its speed has to stay 1. Use attach_audio first')
       const by = moves(e.patch) ? layer.start - old.start : 0, audio = by ? p.audio.map(c => c.link === e.id ? follow(c, by) : c) : p.audio
@@ -407,9 +410,11 @@ function applyOne(p: Project, e: Edit): Project {
       return mended({ ...left, assets: p.assets.filter(a => a.id !== e.id), audio: left.audio.filter(a => a.assetId !== e.id), settings,
         layers: left.layers.map(l => {
           if (l.grade?.lut === e.id) l = { ...l, grade: { ...l.grade, lut: '' } }
+          const clear = <T extends { props: Record<string, unknown> }>(x: T): T => Object.values(x.props).includes(e.id) ? { ...x, props: Object.fromEntries(Object.entries(x.props).map(([k, v]) => [k, v === e.id ? '' : v])) } : x
+          if (l.filters.some(f => Object.values(f.props).includes(e.id))) l = { ...l, filters: l.filters.map(clear) }
+          if (l.type === 'plugin') return clear(l)
           if (l.type === 'browser' && l.blocks.some(b => b.assetId === e.id)) return { ...l, blocks: l.blocks.map(b => b.assetId === e.id ? { ...b, assetId: '' } : b) }
           if (l.type === 'stage' && l.items.some(i => i.assetId === e.id)) return { ...l, items: l.items.flatMap(i => i.assetId !== e.id ? [i] : i.kind === 'model' ? [] : [{ ...i, assetId: '' }]) }
-          if (l.type === 'character' && Object.values(l.cast.wear).some(w => w?.assetId === e.id)) return { ...l, cast: { ...l.cast, wear: Object.fromEntries(Object.entries(l.cast.wear).filter(([, w]) => w?.assetId !== e.id)) } }
           return l
         }) }, p)
     }

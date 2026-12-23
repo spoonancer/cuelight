@@ -1,8 +1,10 @@
 import { Component, createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { DockviewReact, type DockviewApi, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps, type IDockviewPanelProps, type SerializedDockview } from 'dockview-react'
-import { Bot, Check, Clapperboard, Ellipsis, FolderOpen, GalleryVerticalEnd, LayoutPanelLeft, Maximize2, PersonStanding, TextSelect, Minimize2, MonitorPlay, PanelLeftClose, PictureInPicture2, SlidersHorizontal, SquareArrowOutUpRight, SquareArrowDownLeft, Trash2, X } from 'lucide-react'
+import { Bot, Check, Clapperboard, Ellipsis, FolderOpen, GalleryVerticalEnd, LayoutPanelLeft, Maximize2, TextSelect, Minimize2, MonitorPlay, PanelLeftClose, PictureInPicture2, Puzzle, SlidersHorizontal, SquareArrowOutUpRight, SquareArrowDownLeft, Trash2, X } from 'lucide-react'
 import { build, PANEL_INFO, PRESETS, sound, type PanelId, type Preset } from '../../shared/layout.ts'
-import { appSettings, enlarge as setBig, mirrorLook, notify, setApp, useApp } from './client.ts'
+import { panelOf, usePlugins, working } from './plugin/host.ts'
+import { PluginPanel } from './plugin/panel.tsx'
+import { appSettings, plugins, enlarge as setBig, mirrorLook, notify, setApp, useApp } from './client.ts'
 import { loadFonts } from './player.ts'
 
 /** Every area of the editor is one of these. Any of them can be moved, resized, stacked, floated or put in a window of its own. */
@@ -13,9 +15,15 @@ export const PANELS: Record<PanelId, { title: string; Icon: typeof Bot; wide: nu
   timeline: { title: PANEL_INFO.timeline.title, Icon: GalleryVerticalEnd, wide: 900, tall: 340, window: [1200, 460] },
   assistant: { title: PANEL_INFO.assistant.title, Icon: Bot, wide: 320, tall: 420, window: [420, 780] },
   transcript: { title: PANEL_INFO.transcript.title, Icon: TextSelect, wide: 290, tall: 360, window: [460, 760] },
-  characters: { title: PANEL_INFO.characters.title, Icon: PersonStanding, wide: 290, tall: 460, window: [420, 860] },
 }
 const IDS = Object.keys(PANELS) as PanelId[]
+/** One of the editor's own panels, or one of a plugin: `plugin:<plugin>/<panel>`. */
+export type AnyPanel = PanelId | (string & {})
+export function infoOf(id: AnyPanel): { title: string; Icon: typeof Bot; wide: number; tall: number; window: [number, number]; w: number; h: number } {
+  if (Object.hasOwn(PANELS, id)) return { ...PANELS[id as PanelId], w: PANEL_INFO[id as PanelId].w, h: PANEL_INFO[id as PanelId].h }
+  const p = panelOf(plugins(), id)?.panel
+  return { title: p?.name ?? 'Plugin', Icon: Puzzle, wide: p?.width ?? 320, tall: p?.height ?? 480, window: [p?.width ?? 360, p?.height ?? 600], w: Math.min(p?.width ?? 200, 220), h: 146 }
+}
 
 let api: DockviewApi | null = null, loading = false, timer = 0
 const watchers = new Set<() => void>()
@@ -64,33 +72,35 @@ function save() {
   clearTimeout(timer)
   timer = window.setTimeout(() => { if (api && !loading && !api.hasMaximizedGroup()) setApp({ layout: JSON.stringify(api.toJSON()) }) }, 500)
 }
-const sizes = (id: PanelId) => ({ id, component: id, title: PANELS[id].title, minimumWidth: PANEL_INFO[id].w, minimumHeight: PANEL_INFO[id].h })
+const sizes = (id: AnyPanel) => ({ id, component: id.startsWith('plugin:') ? 'plugin' : id, title: infoOf(id).title, minimumWidth: infoOf(id).w, minimumHeight: infoOf(id).h })
 /** Where a panel goes when it's shown again, given what is there. */
-function home(id: PanelId): { referencePanel: NonNullable<ReturnType<DockviewApi['getPanel']>>; direction: 'left' | 'right' | 'above' | 'below' | 'within' } | { direction: 'left' | 'right' | 'below' } {
+function home(id: AnyPanel): { referencePanel: NonNullable<ReturnType<DockviewApi['getPanel']>>; direction: 'left' | 'right' | 'above' | 'below' | 'within' } | { direction: 'left' | 'right' | 'below' } {
   // The ones that open when asked for share the place of a panel that is there already.
-  for (const to of id === 'transcript' ? ['media', 'inspector'] : id === 'characters' ? ['inspector', 'media'] : []) { const p = api!.getPanel(to); if (p?.api.location.type === 'grid') return { referencePanel: p, direction: 'within' } }
+  for (const to of id === 'transcript' ? ['media', 'inspector'] : id.startsWith('plugin:') ? ['inspector', 'media'] : []) { const p = api!.getPanel(to); if (p?.api.location.type === 'grid') return { referencePanel: p, direction: 'within' } }
   const near = (list: [PanelId, 'left' | 'right' | 'above' | 'below'][]) => list.map(([to, direction]) => ({ p: api!.getPanel(to), direction })).find(x => x.p?.api.location.type === 'grid')
   const at = id === 'assistant' ? undefined : near(id === 'media' ? [['player', 'left'], ['inspector', 'left'], ['timeline', 'above']] : id === 'player' ? [['inspector', 'left'], ['media', 'right'], ['timeline', 'above']] : id === 'inspector' ? [['player', 'right'], ['media', 'right'], ['timeline', 'above']] : [['player', 'below'], ['media', 'below'], ['inspector', 'below']])
   return at ? { referencePanel: at.p!, direction: at.direction } : { direction: id === 'media' ? 'left' as const : id === 'timeline' ? 'below' as const : 'right' as const }
 }
-export function showPanel(id: PanelId) {
+export function showPanel(id: AnyPanel) {
   if (!api) return
   const p = api.getPanel(id)
   if (p) { p.api.setActive(); if (p.api.location.type === 'popout') p.api.getWindow().focus(); return }
   api.exitMaximizedGroup()
-  api.addPanel({ ...sizes(id), position: home(id), initialWidth: PANELS[id].wide, initialHeight: PANELS[id].tall })
+  const at = home(id)
+  // Stacked on another panel, it takes the size that is there.
+  api.addPanel({ ...sizes(id), position: at, ...(at.direction === 'within' ? {} : { initialWidth: infoOf(id).wide, initialHeight: infoOf(id).tall }) })
 }
-export function hidePanel(id: PanelId) { const p = api?.getPanel(id); if (p && api) { api.exitMaximizedGroup(); api.removePanel(p) } }
+export function hidePanel(id: AnyPanel) { const p = api?.getPanel(id); if (p && api) { api.exitMaximizedGroup(); api.removePanel(p) } }
 /** Shows it, or hides it when it is already in view. */
-export function togglePanel(id: PanelId) { if (shown.active.includes(id)) hidePanel(id); else showPanel(id) }
+export function togglePanel(id: AnyPanel) { if (shown.active.includes(id)) hidePanel(id); else showPanel(id) }
 
 const places = new Map<string, SerializedDockview>()
-export function popOut(id: PanelId) {
+export function popOut(id: AnyPanel) {
   const p = api?.getPanel(id)
   if (!p || !api) return
   if (p.api.location.type === 'popout') return p.api.getWindow().focus()
   api.exitMaximizedGroup()
-  const last = appSettings().popped[id], [width, height] = PANELS[id].window
+  const last = appSettings().popped[id], [width, height] = infoOf(id).window
   const position = last ?? { left: Math.round(screenX + (outerWidth - width) / 2), top: Math.round(screenY + Math.max(40, (outerHeight - height) / 2)), width, height }
   const grew = id === 'player' && p.api.location.type === 'grid'
   void api.addPopoutGroup(p, { position, popoutUrl: '/popout.html' }).then(ok => { if (ok && grew) roomy(true); if (!ok) notify('A new window could not be opened. Allow pop-ups for this page, then try again.', true) })
@@ -104,16 +114,16 @@ function roomy(on: boolean) {
   if (on) { was = t.group.api.height; if (was < api.height * 0.66) t.group.api.setSize({ height: Math.round(api.height * 0.66) }); else was = 0 }
   else if (was || owed) { t.group.api.setSize({ height: was || owed }); was = owed = 0 }
 }
-export function float(id: PanelId) {
+export function float(id: AnyPanel) {
   const p = api?.getPanel(id)
   if (!p || !api) return
   api.exitMaximizedGroup()
   if (p.api.location.type === 'grid') places.set(id, api.toJSON())
-  const [width, height] = [Math.min(PANELS[id].window[0], api.width - 60), Math.min(PANELS[id].window[1], api.height - 60, 600)]
+  const [width, height] = [Math.min(infoOf(id).window[0], api.width - 60), Math.min(infoOf(id).window[1], api.height - 60, 600)]
   api.addFloatingGroup(p, { x: Math.max(20, api.width - width - 30), y: 30, width, height })
 }
 /** Puts a panel back where it was before it floated or left the window. */
-export function dock(id: PanelId) {
+export function dock(id: AnyPanel) {
   const p = api?.getPanel(id)
   if (!p || !api) return
   if (p.api.location.type === 'popout') return p.api.getWindow().close()
@@ -123,7 +133,7 @@ export function dock(id: PanelId) {
   const at = home(id), ref = 'referencePanel' in at ? at.referencePanel : null
   if (ref) p.api.moveTo({ group: ref.group, position: ({ left: 'left', right: 'right', above: 'top', below: 'bottom', within: 'center' } as const)[at.direction] })
   else p.api.moveTo({ group: api.addGroup({ direction: at.direction }), position: 'center' })
-  if (at.direction !== 'within') p.api.setSize({ width: PANELS[id].wide, height: PANELS[id].tall })
+  if (at.direction !== 'within') p.api.setSize({ width: infoOf(id).wide, height: infoOf(id).tall })
 }
 function load(j: SerializedDockview) { loading = true; try { api!.fromJSON(j, { reuseExistingPanels: true }) } finally { loading = false } say(); save() }
 
@@ -158,16 +168,17 @@ function dress(w: Window) {
 const parts: Record<string, () => ReactNode> = {}
 export const definePanels = (p: Record<PanelId, () => ReactNode>) => { Object.assign(parts, p) }
 const components = Object.fromEntries(IDS.map(id => [id, (props: IDockviewPanelProps) => <Panel api={props.api}>{parts[id]()}</Panel>]))
+components.plugin = (props: IDockviewPanelProps) => <Panel api={props.api}><PluginPanel id={props.api.id} /></Panel>
 
 function Tab({ api: a }: IDockviewPanelHeaderProps) {
-  const id = a.id as PanelId, { title, Icon } = PANELS[id]
-  return <div className="ptab" title={`Drag to move ${title.toLowerCase()}. Drop it at an edge to split, or in the middle to stack.`}><Icon /><span>{title}</span></div>
+  const id = a.id as AnyPanel, { title, Icon } = infoOf(id); usePlugins()
+  return <div className="ptab" title={`Drag to move ${title}. Drop it at an edge to split, or in the middle to stack.`}><Icon /><span>{title}</span></div>
 }
 function Actions({ api: a, containerApi, activePanel, location }: IDockviewHeaderActionsProps) {
-  const [at, setAt] = useState(a.location.type), [big, setBig] = useState(a.isMaximized()), menu = useRef<HTMLDivElement>(null), id = activePanel?.id as PanelId | undefined, glass = useApp().glass
+  const [at, setAt] = useState(a.location.type), [big, setBig] = useState(a.isMaximized()), menu = useRef<HTMLDivElement>(null), id = activePanel?.id as AnyPanel | undefined, glass = useApp().glass
   useEffect(() => { const f = () => { setAt(a.location.type); setBig(a.isMaximized()) }; f(); const d = [a.onDidLocationChange(f), containerApi.onDidMaximizedGroupChange(f)]; return () => d.forEach(x => x.dispose()) }, [a, containerApi, location])
   if (!id) return null
-  const name = PANELS[id].title.toLowerCase()
+  const name = infoOf(id).title.toLowerCase()
   const open = (e: React.MouseEvent<HTMLElement>) => { const m = menu.current!, b = e.currentTarget.getBoundingClientRect(), w = e.currentTarget.ownerDocument.defaultView!; m.style.top = `${Math.min(b.bottom + 4, w.innerHeight - 190)}px`; m.style.left = `${Math.max(6, Math.min(w.innerWidth - 226, b.right - 220))}px`; m.togglePopover() }
   const go = (f: () => void) => () => { menu.current?.hidePopover(); f() }
   return <div className="pacts" onPointerDown={e => e.stopPropagation()}>
@@ -210,7 +221,7 @@ export function Workspace() {
 
 /** The layout button at the top: ready-made layouts, which panels show, and the person's own layouts. */
 export function LayoutMenu() {
-  const { workspaces } = useApp(), { ids, popped } = usePanels(), menu = useRef<HTMLDivElement>(null), [name, setName] = useState('')
+  const { workspaces } = useApp(), { ids, popped } = usePanels(), menu = useRef<HTMLDivElement>(null), [name, setName] = useState(''), extra = working(usePlugins()).flatMap(p => p.manifest.panels.map(x => `plugin:${p.id}/${x.id}`)), all = [...IDS, ...extra, ...ids.filter(id => id.startsWith('plugin:') && !extra.includes(id))]
   const open = (e: React.MouseEvent<HTMLElement>) => { const b = e.currentTarget.getBoundingClientRect(), m = menu.current!; m.style.top = `${b.bottom + 6}px`; m.style.left = `${Math.max(6, Math.min(innerWidth - 266, b.right - 260))}px`; m.togglePopover() }
   const shut = () => menu.current?.hidePopover()
   const keep = () => { const n = name.trim(); if (!n || !api) return; api.exitMaximizedGroup(); setApp({ workspaces: [...workspaces.filter(w => w.name !== n), { name: n, layout: JSON.stringify(api.toJSON()) }].slice(-12) }); setName(''); notify(`Saved the layout as ${n}.`) }
@@ -221,7 +232,7 @@ export function LayoutMenu() {
       {workspaces.map(w => <div className="own" key={w.name}><button role="menuitem" onClick={() => { shut(); const j = sound(w.layout); if (j) try { load(j as unknown as SerializedDockview) } catch { notify('That layout could not be opened.', true) } }}><LayoutPanelLeft /><span>{w.name}</span></button><button className="icon" aria-label={`Delete the layout ${w.name}`} title="Delete this layout" onClick={() => setApp({ workspaces: workspaces.filter(x => x !== w) })}><Trash2 /></button></div>)}
       <form onSubmit={e => { e.preventDefault(); keep() }}><input aria-label="Name for this layout" placeholder="Save this layout as" maxLength={40} value={name} onChange={e => setName(e.target.value)} /><button disabled={!name.trim()}>Save</button></form>
       <h3>Panels</h3>
-      {IDS.map(id => { const P = PANELS[id], on = ids.includes(id); return <button key={id} role="menuitemcheckbox" aria-checked={on} onClick={() => on ? hidePanel(id) : showPanel(id)}>{on ? <Check /> : <i />}{P.title}{popped.includes(id) && <small>in its own window</small>}</button> })}
+      {all.map(id => { const P = infoOf(id), on = ids.includes(id); return <button key={id} role="menuitemcheckbox" aria-checked={on} onClick={() => on ? hidePanel(id) : showPanel(id)}>{on ? <Check /> : <i />}{P.title}{popped.includes(id) && <small>in its own window</small>}</button> })}
       <hr /><button role="menuitem" onClick={() => { shut(); arrange('edit') }}><PanelLeftClose />Reset the layout</button>
     </div></>
 }

@@ -1,0 +1,45 @@
+{
+  "cuelight": 1,
+  "id": "charts",
+  "name": "Charts",
+  "version": "1.0.0",
+  "about": "Bar charts that grow and numbers that count up.",
+  "author": "Cuelight",
+  "visuals": "visuals.js",
+  "layers": [
+    {
+      "id": "bars",
+      "name": "Bar chart",
+      "about": "Bars that grow one after another, with a label under each and its number on top",
+      "width": 1200,
+      "height": 700,
+      "duration": 6,
+      "fields": [
+        { "key": "title", "kind": "text", "label": "Title", "default": "Videos made" },
+        { "key": "data", "kind": "long", "label": "Numbers, one on each line", "default": "Mon 12\nTue 19\nWed 15\nThu 28\nFri 41", "about": "a label, a space and a number on each line" },
+        { "key": "unit", "kind": "text", "label": "After the number", "default": "" },
+        { "key": "color", "kind": "color", "label": "Bars", "default": "#5b8cff" },
+        { "key": "best", "kind": "color", "label": "Highest bar", "default": "#ffbe55" },
+        { "key": "card", "kind": "color", "label": "Background", "default": "#18223f" },
+        { "key": "ink", "kind": "color", "label": "Letters", "default": "#edf0f9" }
+      ]
+    },
+    {
+      "id": "counter",
+      "name": "Counter",
+      "about": "One big number that counts up, with a line of text under it",
+      "width": 900,
+      "height": 420,
+      "duration": 4,
+      "fields": [
+        { "key": "from", "kind": "number", "label": "From", "default": 0 },
+        { "key": "to", "kind": "number", "label": "To", "default": 12500 },
+        { "key": "seconds", "kind": "number", "label": "Counts for (s)", "min": 0.2, "max": 20, "step": 0.1, "default": 1.8 },
+        { "key": "before", "kind": "text", "label": "Before", "default": "" },
+        { "key": "after", "kind": "text", "label": "After", "default": "+" },
+        { "key": "text", "kind": "text", "label": "Line under it", "default": "minutes saved" },
+        { "key": "color", "kind": "color", "label": "Color", "default": "#ffffff" }
+      ]
+    }
+  ]
+}

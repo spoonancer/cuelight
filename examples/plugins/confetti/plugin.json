@@ -1,0 +1,26 @@
+{
+  "cuelight": 1,
+  "id": "confetti",
+  "name": "Confetti",
+  "version": "1.0.0",
+  "about": "A burst of confetti over the whole picture, in the colors of your style.",
+  "author": "Cuelight",
+  "visuals": "visuals.js",
+  "layers": [
+    {
+      "id": "burst",
+      "name": "Confetti",
+      "about": "Paper confetti thrown up from a point, falling and fluttering. Good for a win, a launch or a big number",
+      "full": true,
+      "duration": 5,
+      "fields": [
+        { "key": "amount", "kind": "number", "label": "Amount", "min": 20, "max": 600, "step": 10, "default": 220 },
+        { "key": "power", "kind": "number", "label": "Power", "min": 0.3, "max": 2, "default": 1 },
+        { "key": "size", "kind": "number", "label": "Size", "min": 0.4, "max": 3, "default": 1 },
+        { "key": "fromX", "kind": "number", "label": "From left to right", "min": 0, "max": 1, "default": 0.5, "about": "0 is the left edge, 1 the right" },
+        { "key": "fromY", "kind": "number", "label": "From top to bottom", "min": 0, "max": 1, "default": 0.75, "about": "0 is the top edge, 1 the bottom" },
+        { "key": "colors", "kind": "choice", "label": "Colors", "options": [{ "value": "style", "label": "From the style" }, { "value": "party", "label": "Party" }, { "value": "gold", "label": "Gold" }], "default": "party" }
+      ]
+    }
+  ]
+}

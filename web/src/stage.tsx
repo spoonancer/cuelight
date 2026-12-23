@@ -180,7 +180,7 @@ export function Stage() {
         return [{ op: 'update_layer', id: l.id, patch: { w: r(w), h: r(h), ...moved(l, mx * cos - my * sin, mx * sin + my * cos) } }]
       }
       const f = Math.max(0.05, Math.hypot(from.x + dx - b.x, from.y + dy - b.y) / start)
-      return [{ op: 'update_layer', id: l.id, patch: { ...('size' in l ? { size: r(Math.max(8, l.size * f)) } : { scale: r(Math.max(0.02, l.scale * f)) }), ...(l.type === 'text' ? { maxWidth: r(l.maxWidth * f) } : {}) } }]
+      return [{ op: 'update_layer', id: l.id, patch: { ...('size' in l ? { size: r(Math.max(8, l.size * f)) } : { scale: r(Math.max(0.02, (l as Layer).scale * f)) }), ...(l.type === 'text' ? { maxWidth: r(l.maxWidth * f) } : {}) } }]
     }, `Resize ${l.name || l.id}`)
   }
   const empty = !p.layers.length && !p.audio.length

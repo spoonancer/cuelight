@@ -2,10 +2,12 @@ import type { LayerOf, Project } from '../../shared/schema.ts'
 import type { FromWindow, Shoot, ToWindow } from '../../shared/film.ts'
 import { isLive } from '../../shared/motion.ts'
 import type { Pose } from '../../shared/motion.ts'
-import { renderAt, type Env, type Flat, type Picture } from '../../shared/render.ts'
+import { renderAt, type Env, type Flat, type Picture, type PluginJob, usesPlugins } from '../../shared/render.ts'
 import { parseCube, type Fx, type Lut } from '../../shared/fx.ts'
 import { fxDraw } from './fx.ts'
 import { graphics } from './gpu.ts'
+import { PluginArt } from './plugin/sandbox.ts'
+import type { Plugin } from '../../shared/plugins.ts'
 import type { Scenes } from './scenes.ts'
 import { loadFonts } from './player.ts'
 
@@ -43,6 +45,9 @@ class Reel {
 
 const canvas = (w: number, h: number) => { const c = new OffscreenCanvas(w, h); return { c, x: c.getContext('2d') as unknown as CanvasRenderingContext2D } }
 class FilmEnv implements Env {
+  #plugins: Plugin[] = []
+  art = new PluginArt({ list: () => this.#plugins, redraw: () => {}, ask: async () => null, exact: true })
+  plugin(job: PluginJob, input?: CanvasRenderingContext2D) { return this.art.draw(job, input, id => this.picture(id)) }
   images = new Map<string, Picture>()
   frames = new Map<string, Picture>()
   #scratch = new Map<string, ReturnType<typeof canvas>>()
@@ -64,6 +69,7 @@ class FilmEnv implements Env {
       const { Scenes } = await import('./scenes.ts')
       this.#scenes = new Scenes(a => file(a), () => {}); await this.#scenes.ready(p)
     }
+    if (usesPlugins(p)) this.#plugins = await (await fetch('/api/plugins')).json()
     await Promise.all(p.assets.filter(a => a.kind === 'lut').map(async a => { try { this.#luts.set(a.id, parseCube(await (await fetch(file(a.id))).text())) } catch { /* drawn without it */ } }))
     await Promise.all(p.assets.filter(a => a.kind === 'image').map(async a => {
       try { const im = await createImageBitmap(await (await fetch(url(a.id))).blob()); this.images.set(a.id, { source: im, width: im.width, height: im.height }) } catch { /* the layer shows "Image not found" */ }
@@ -93,12 +99,13 @@ export async function film(id: string) {
     ws.onmessage = e => { const m = JSON.parse(e.data as string) as ToWindow; if ('shoot' in m) ok(m.shoot); else { taken = m.taken; stir() } }
   })
   const reels = new Map<string, Reel>()
+  let made: FilmEnv | null = null
   try {
-    const { project: p, W, H, scale, from, total, transparent } = shoot, { fps } = p.settings, env = new FilmEnv(), url = (kind: string, q: string) => `/film/${kind}?id=${id}&${q}`
+    const { project: p, W, H, scale, from, total, transparent } = shoot, { fps } = p.settings, env = made = new FilmEnv(), url = (kind: string, q: string) => `/film/${kind}?id=${id}&${q}`
     await Promise.all([loadFonts(), env.load(p, a => url('image', `asset=${encodeURIComponent(a)}`), a => url('file', `asset=${encodeURIComponent(a)}`))])
     const config = shoot.encode ? await encoderFor(shoot) : null, { c, x } = canvas(W, H)
-    let made = 0
-    const encoder = config && new VideoEncoder({ output: chunk => { const d = new Uint8Array(chunk.byteLength); chunk.copyTo(d); ws.send(d); made++; stir() }, error: e => { broken ??= e; stir() } })
+    let sent = 0
+    const encoder = config && new VideoEncoder({ output: chunk => { const d = new Uint8Array(chunk.byteLength); chunk.copyTo(d); ws.send(d); sent++; stir() }, error: e => { broken ??= e; stir() } })
     if (encoder && config) encoder.configure(config)
     const card = graphics()
     say({ begin: encoder ? 'h264' : 'rgba', card: card.real ? card.name : '' })
@@ -115,18 +122,21 @@ export async function film(id: string) {
           if (f) env.frames.set(l.id, { source: f, ...shoot.videos[l.id] }); else env.frames.delete(l.id)
         } else if (r) { r.close(); reels.delete(l.id); env.frames.delete(l.id) }
       }))
-      renderAt(x, env, p, t, scale, transparent)
+      env.art.loaded++; renderAt(x, env, p, t, scale, transparent)
+      // Plugins hand in their pictures a moment later. The frame is drawn again until every one of them is the right one.
+      for (let again = 0; env.art.busy && again < 40 && !broken; again++) { await env.art.settled(); renderAt(x, env, p, t, scale, transparent) }
+      if (env.art.problem && !shoot.times) { say({ error: env.art.problem.message, plugin: true }); throw env.art.problem }
       if (encoder) {
         const f = new VideoFrame(c, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps), alpha: 'discard' })
         encoder.encode(f, { keyFrame: i % Math.round(fps * 2) === 0 }); f.close()
-        while (i + 1 - made > 8 && !broken) await change()
-      } else { ws.send(x.getImageData(0, 0, W, H).data as Uint8ClampedArray<ArrayBuffer>); made++ }
-      while (made - taken > (encoder ? 60 : 3) && !broken) await change()
+        while (i + 1 - sent > 8 && !broken) await change()
+      } else { ws.send(x.getImageData(0, 0, W, H).data as Uint8ClampedArray<ArrayBuffer>); sent++ }
+      while (sent - taken > (encoder ? 60 : 3) && !broken) await change()
     }
     if (broken) throw broken
     await encoder?.flush()
     if (broken) throw broken
     say({ end: true })
   } catch (e) { if (ws.readyState === 1) say({ error: String((e as Error)?.message ?? e) }) }
-  finally { for (const r of reels.values()) r.close() }
+  finally { made?.art.close(); for (const r of reels.values()) r.close() }
 }

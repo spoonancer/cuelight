@@ -91,7 +91,7 @@ const ENGINE = ['codex-package.json', `bin/codex${exe}`, `bin/codex-code-mode-ho
 const common = { bundle: true, platform: 'node' as const, format: 'esm' as const, target: 'node24', outExtension: { '.js': '.mjs' }, external: ['@napi-rs/canvas', 'electron', 'ffmpeg-static', 'node-llama-cpp', '@fugood/whisper.node'], logLevel: 'warning' as const,
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" } }
 await Promise.all([
-  bundle({ ...common, entryPoints: ['index', 'export-worker', 'mcp', 'local-worker'].map(f => at('server', f + '.ts')), outdir: path.join(OUT, 'server') }),
+  bundle({ ...common, entryPoints: ['index', 'export-worker', 'mcp', 'local-worker', 'plugin-host'].map(f => at('server', f + '.ts')), outdir: path.join(OUT, 'server') }),
   bundle({ ...common, entryPoints: [at('desktop', 'main.ts')], outdir: path.join(OUT, 'desktop') }),
   cp(at('web', 'dist'), path.join(OUT, 'web', 'dist'), { recursive: true }),
   cp(at('node_modules', '@napi-rs', 'canvas'), path.join(NATIVE, '@napi-rs/canvas'), { recursive: true }),

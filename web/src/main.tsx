@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/instrument-sans'
 import 'dockview-react/dist/styles/dockview.css'
 import './style.css'
-import { Bot, Download, Camera, Expand, FolderOpen, Maximize2, Minimize2, MonitorDot, Plus, ImagePlus, LayoutGrid, Settings as Gear, Pause, Play, Redo2, SkipBack, Sparkles, Trash2, Undo2, Upload, Volume1, Volume2, VolumeX, X, Menu, BookmarkPlus, Box, Command, Palette, PersonStanding, RectangleHorizontal, CircleAlert, Check } from 'lucide-react'
+import { Bot, Download, Camera, Expand, FolderOpen, Maximize2, Minimize2, MonitorDot, Plus, ImagePlus, LayoutGrid, Settings as Gear, Pause, Play, Redo2, SkipBack, Sparkles, Trash2, Undo2, Upload, Volume1, Volume2, VolumeX, X, Menu, BookmarkPlus, Box, Command, Palette, Puzzle, RectangleHorizontal, CircleAlert, Check } from 'lucide-react'
 import { addLayer, appSettings, connect, current, dismiss, duplicatePicked, edit, importFiles, keyName, notify, placeAsset, post, redo, removePicked, select, selectAll, setRange, setTool, setView, subscribe, undo, useUpdate, useView } from './client.ts'
 import { assetUses } from '../../shared/edits.ts'
 import type { Asset } from '../../shared/schema.ts'
@@ -15,6 +15,8 @@ import { clock, ICONS, split, Timeline } from './timeline.tsx'
 import { addCamera, Inspector } from './inspector.tsx'
 import { openProjects, ProjectBrowser } from './projects.tsx'
 import { openSettings, SettingsDialog, type SettingsPage } from './settings.tsx'
+import { PluginButtons } from './plugin/ui.tsx'
+import { onShowPanel } from './plugin/host.ts'
 import { ImportFromProject } from './borrow.tsx'
 import { ImageDialog, openImage } from './image.tsx'
 import { PreviewDialog } from './preview.tsx'
@@ -23,7 +25,6 @@ import { AssistantPanel } from './assistant.tsx'
 import { CaptionsButton, LocalJob } from './local.tsx'
 import { definePanels, enlarge, isFilled, LayoutMenu, onKeys, popouts, showPanel, togglePanel, unfill, usePanels, useWindow, Workspace } from './workspace.tsx'
 import { Transcript } from './transcript.tsx'
-import { CharacterStudio } from './characters.tsx'
 import { StylesDialog } from './looks.tsx'
 import { CommandPalette, openPalette } from './palette.tsx'
 import type { Finding } from '../../shared/check.ts'
@@ -41,10 +42,10 @@ function Library() {
     <h2>Add at the playhead</h2>
     <div className="kinds">
       {Object.keys(NAMES).map(k => { const Icon = ICONS[k as keyof typeof ICONS]; return <button key={k} onClick={() => addLayer({ x: p.settings.width / 2, y: p.settings.height / 2, ...STARTERS[k] }, player.time)}><Icon />{NAMES[k]}</button> })}
-      <button onClick={() => showPanel('characters')} title="Add a character, or change its clothes"><PersonStanding />Character</button>
       <button onClick={() => addCamera(p, selected)}><Camera />Camera</button>
     </div>
     <SoundButtons /><div className="kinds two solo"><button onClick={openRecorder} title="Record a window or the whole screen"><MonitorDot />Record screen</button><CaptionsButton /></div><LocalJob />
+    <PluginButtons />
     <div className="fileshead"><h2>Files</h2></div><div className="kinds two files2"><button onClick={openImage} title="Make a picture with your ChatGPT plan"><ImagePlus />Create</button><div className="menu" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false) }} onKeyDown={e => { if (e.key === 'Escape' && menu) { e.stopPropagation(); setMenu(false) } }}>
         <button aria-expanded={menu} aria-haspopup="menu" onClick={() => setMenu(!menu)}><Upload />Import</button>
         {menu && <div role="menu"><button role="menuitem" autoFocus onClick={() => { setMenu(false); picker.current!.click() }}><Upload />From this computer</button><button role="menuitem" onClick={() => { setMenu(false); setFrom(true) }}><FolderOpen />From another project</button></div>}
@@ -199,6 +200,7 @@ function App() {
       <span className={v.connected && !v.saveError ? 'saved' : 'saved bad'}>{!v.connected ? 'Server stopped. Reconnecting' : v.saveError || 'Saved'}</span>
       {update?.state === 'ready' && <button className="fresh" title={`Version ${update.version} is ready to install`} onClick={() => openSettings('updates')}><Download />Update</button>}
       <button className="icon" aria-label="Find a command" title={`Find any command (${keyName('K')})`} onClick={openPalette}><Command /></button>
+      <button className="icon" aria-label="Plugins" title="Plugins" onClick={() => openSettings('plugins')}><Puzzle /></button>
       <LayoutMenu />
       <button aria-pressed={panels.active.includes('assistant')} title={`Show or hide the assistant (${keyName('J')})`} onClick={() => togglePanel('assistant')}><Bot />Assistant</button>
       <button className="icon" aria-label="Settings" title={`Settings (${keyName(',')})`} onClick={() => openSettings()}><Gear /></button>
@@ -217,7 +219,8 @@ function App() {
     {exportOpen && <ExportDialog close={() => setExport(false)} />}
   </div>
 }
-definePanels({ media: () => <Library />, player: () => <main><Stage /><Transport /></main>, inspector: () => <Inspector />, timeline: () => <Timeline />, assistant: () => <AssistantPanel />, transcript: () => <Transcript />, characters: () => <CharacterStudio /> })
+onShowPanel(showPanel)
+definePanels({ media: () => <Library />, player: () => <main><Stage /><Transport /></main>, inspector: () => <Inspector />, timeline: () => <Timeline />, assistant: () => <AssistantPanel />, transcript: () => <Transcript /> })
 /** On Windows the app draws its own title bar. Windows only adds its three buttons, in the app's colors. */
 const ownBar = !!(navigator as { windowControlsOverlay?: { visible: boolean } }).windowControlsOverlay?.visible
 if (ownBar) document.documentElement.dataset.bar = 'own'

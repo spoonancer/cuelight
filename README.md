@@ -6,6 +6,8 @@ Works on Macs with Apple silicon and on Windows 10 and 11 (64-bit).
 
 ![The Cuelight editor](docs/editor.jpg)
 
+**Cuelight has [plugins](#plugins).** Add new visuals, effects, panels and assistant tools by pasting a link, or have an AI make one for you.
+
 ## Install
 
 Download the newest installer from [Releases](https://github.com/spoonancer/cuelight/releases/latest).
@@ -25,6 +27,45 @@ Cuelight looks for a new version when it opens and every few hours, and download
 
 You can turn automatic downloads off, or check by hand, in Settings > Updates. Turn on the **Beta channel** there to get new features early. If you are on a beta, the same page can take you back to the latest stable version.
 
+## Plugins
+
+Plugins add new things to Cuelight without changing the app: visuals, effects, panels, commands, and tools for the AI assistant. They are small folders that anyone can make and share as a GitHub link. They need version 0.5 or newer.
+
+### Add one
+
+1. Open **Settings > Plugins**, or press the puzzle piece at the top.
+2. Paste the plugin's GitHub link and press **Look at it**.
+3. Read what it asks for, then add it.
+
+Good ones to start with:
+
+- **Confetti:** `https://github.com/spoonancer/cuelight/tree/main/examples/plugins/confetti`
+- **Charts:** `https://github.com/spoonancer/cuelight/tree/main/examples/plugins/charts`
+- **Glitch and pixels:** `https://github.com/spoonancer/cuelight/tree/main/examples/plugins/glitch`
+- **YouTube chapters:** `https://github.com/spoonancer/cuelight/tree/main/examples/plugins/chapters`
+
+Most plugins run sealed off from your files and the internet, and can only do what you agree to. Some run a program on your computer. Cuelight warns you about those, so only add them if you trust the maker.
+
+### Have an AI make one for you
+
+You don't need to know how to code. Copy this into an AI that can write files, such as Claude Code or Codex, and describe what you want at the end:
+
+```text
+I want you to make a plugin for Cuelight, an open-source video editor for Mac and Windows.
+
+1. Get the code: https://github.com/spoonancer/cuelight (clone it, or read it online). Read AGENTS.md and docs/PLUGINS.md first, then look at the examples in examples/plugins.
+2. Ask me anything you need to know about what I want. Then make the plugin in a new folder of its own, outside the Cuelight code, with `npm run plugin -- create <folder>`. Don't change Cuelight itself.
+3. Ask for as little access as the plugin needs in plugin.json.
+4. Test it with `npm run plugin -- check <folder>`, look at the pictures it draws with `npm run plugin -- preview <folder>`, and fix whatever is wrong or doesn't look good.
+5. Tell me how to try it in Cuelight (Settings > Plugins > From a folder I'm working in) and how to share it as a GitHub link.
+
+The plugin I want:
+```
+
+### Make and share your own
+
+[docs/PLUGINS.md](docs/PLUGINS.md) explains everything, and [examples/plugins](examples/plugins) has five to learn from. To share yours, put its folder on GitHub and send people the link. Add the topic `cuelight-plugin` so others can [find it](https://github.com/topics/cuelight-plugin).
+
 ## Make a video by hand
 
 - **Add things** with the buttons on the left. They appear at the playhead. Click one in the picture to move or resize it.
@@ -36,7 +77,7 @@ You can turn automatic downloads off, or check by hand, in Settings > Updates. T
 
 ## Arrange the window
 
-Every part of the editor is a panel: Media, Player, Properties, Timeline and Assistant. **Transcript** and **Characters** open from the layout button.
+Every part of the editor is a panel: Media, Player, Properties, Timeline and Assistant. **Transcript** and the panels of [plugins](#plugins) open from the layout button.
 
 - **Move** a panel by dragging its name. Drop it at an edge of another panel to put it beside it, in the middle to stack the two as tabs, or at the edge of the window to use the full width or height.
 - **Resize** by dragging the space between panels.
@@ -55,10 +96,6 @@ Open the **Transcript** panel and press **Listen to the video**. Select words an
 A style holds colors, letters, captions, motion, sounds and written rules for the assistant. Choose one with nothing selected, under **Style**, or press **Styles** to see them all. Colors named after the style, such as Style accent, change with it. Save the look of a finished video as a style of your own and use it again.
 
 A saved style also explains how to make another video like it. Cuelight measures every scene: what is where, sizes, timing, camera moves, text, colors and sounds. Claude or ChatGPT then studies the video and writes a full breakdown, from the hook to a step-by-step recipe. That uses some of your plan, and you can turn it off when you save. You can also ask for a style based on a reference video.
-
-## Characters
-
-Press **Character** to add one at the playhead, then change its hair, clothes, props and body in the **Characters** panel. Save it, or save another outfit of it, for other videos. In **Properties** you choose poses and faces from the playhead, where it looks and what it reaches for, and which voice recording moves its mouth.
 
 ## Color, speed, following and 3D
 
@@ -188,6 +225,7 @@ npm install
 | `npm run package:win` | Builds the Windows installer. Works on Windows or a Mac. |
 | `npm test` | Runs every check, including real exports |
 | `npm run typecheck` | Checks the types |
+| `npm run plugin` | Makes and checks [plugins](docs/PLUGINS.md) |
 | `npm run doctor` | Lists the video encoders that work on this computer |
 
 Installers are saved in `release`. Run `npm install` on each computer instead of copying `node_modules`.
@@ -198,12 +236,17 @@ Installers are saved in `release`. Run `npm install` on each computer instead of
 - `server/`: the local server, exporter, assistants and `mcp.ts`, the connection AI apps use. It only accepts requests from this computer.
 - `web/`: the editor.
 - `desktop/`: the app window, screen recorder and updater.
+- `examples/plugins/`: plugins to use and learn from.
 
 ### Publish a new version
 
 1. Raise `version` in `package.json`, then run `npm install`.
 2. Run `npm test`, `npm run package:mac` and `npm run package:win`.
 3. Make a GitHub release tagged with the version, such as `v0.2.1`, and attach the new `.dmg`, the `.exe`, `latest-mac.yml` and `latest.yml` from `release`. Installed copies find it through those two `.yml` files.
+
+## License
+
+Cuelight is free software under the [GNU General Public License, version 3](LICENSE). You may use, change and share it. If you share a changed version, you have to share its source code under the same license.
 
 ## Other people's work
 

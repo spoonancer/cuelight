@@ -1,9 +1,8 @@
 import type { Grade, Layer, LayerOf, Project } from './schema.ts'
-import { drawCharacter, characterBox } from './character.ts'
 import { backTo, type Fx, type Lut } from './fx.ts'
 import { fileAt } from './ramp.ts'
-import { resolve } from './style.ts'
-import { alongPath, actionsOf, cameraAt, clamp, easing, hash, isLive, lerp, noise, poseAt, typed, valueAt, type CameraState, type Pose } from './motion.ts'
+import { resolve, tokensOf } from './style.ts'
+import { alongPath, actionsOf, cameraAt, clamp, easing, endOf, hash, isLive, lerp, noise, poseAt, typed, valueAt, type CameraState, type Pose } from './motion.ts'
 
 import { between, groups, type Word } from './words.ts'
 
@@ -22,6 +21,20 @@ export type Env = {
   fx(src: Ctx, fx: Fx): { source: CanvasImageSource; x: number; y: number }
   /** A 3D scene, or null where it can't be drawn or isn't loaded yet. */
   stage(layer: LayerOf<'stage'>, o: Pose, turn: { orbit: number; tilt: number }, w: number, h: number, flat: (id: string) => Flat | null): Picture | null
+  /** What a plugin draws: a picture, or why there is none. `input` is what an effect works on, and may only be read before this returns. */
+  plugin(job: PluginJob, input?: Ctx): Picture | 'waiting' | 'missing' | 'broken'
+}
+/** One picture asked of a plugin. It says everything the plugin gets to know, so the same job always gives the same picture. */
+export type PluginJob = {
+  /** The layer, and which of its effects this is. */
+  slot: string; use: string; props: Record<string, unknown>
+  /** Size in stage pixels, and in the pixels of the finished picture. */
+  w: number; h: number; pw: number; ph: number
+  time: number; duration: number; /** 0 to 1: through the layer, or for something arriving or leaving, how much of it is there. */ progress: number
+  fps: number; seed: number; stage: { w: number; h: number }; style: Record<'primary' | 'accent' | 'bg' | 'text', string>
+  /** For an effect: where its layer is in the picture. */
+  box?: Bounds
+  project: Project
 }
 /** A layer drawn by itself for use on a surface, without its place on the stage. */
 export type Flat = { canvas: Ctx; w: number; h: number }
@@ -526,7 +539,7 @@ function drawHere(ctx: Ctx, env: Env, p: Project, l: Layer, o: Pose) {
     case 'code': return drawCode(ctx, env, p, l, o)
     case 'notification': return drawNotification(ctx, env, p, l, o)
     case 'shape': return drawShape(ctx, env, p, l, o)
-    case 'character': return drawCharacter(ctx, env, p, l, o)
+    case 'plugin': return drawPlugin(ctx, env, p, l, o)
     case 'stage': return drawStage(ctx, env, p, l, o)
   }
 }
@@ -567,6 +580,21 @@ const BLEND: Record<Layer['blend'], GlobalCompositeOperation> = { normal: 'sourc
 /** What the frame being drawn right now has in common for all its layers. */
 let scene: { cam: CameraState; scale: number; flat: (id: string) => Flat | null } | null = null
 
+const jobFor = (p: Project, l: Layer) => ({ duration: l.duration, fps: p.settings.fps, seed: p.settings.seed ^ hash(l.id), stage: { w: p.settings.width, h: p.settings.height }, style: tokensOf(p).colors, project: p })
+function drawPlugin(ctx: Ctx, env: Env, p: Project, l: LayerOf<'plugin'>, o: Pose) {
+  const m = ctx.getTransform(), k = Math.min(Math.hypot(m.a, m.b), 4096 / Math.max(o.w, o.h)), pw = Math.max(2, Math.round(o.w * k)), ph = Math.max(2, Math.round(o.h * k))
+  const pic = env.plugin({ ...jobFor(p, l), slot: l.id, use: l.use, props: l.props, w: o.w, h: o.h, pw, ph, time: o.time, progress: clamp(o.time / l.duration) }, undefined)
+  if (typeof pic === 'object') return ctx.drawImage(pic.source, -o.w / 2, -o.h / 2, o.w, o.h)
+  if (pic !== 'waiting') missing(ctx, o.w, o.h, pic === 'missing' ? `Needs the plugin "${l.use.split('/')[0]}"` : `The plugin "${l.use.split('/')[0]}" ran into a problem`)
+}
+/** The effects of plugins that are at work on a layer right now, and how far each has come. */
+function filtersAt(p: Project, l: Layer, t: number) {
+  if (!l.filters.length || l.type === 'adjust') return []
+  const since = t - l.start, left = endOf(p, l) - t
+  return l.filters.flatMap((f, i) => f.when === 'always' ? [{ f, i, progress: clamp(since / l.duration) }] : (f.when === 'enter' ? since : left) < f.duration ? [{ f, i, progress: clamp((f.when === 'enter' ? since : left) / f.duration) }] : [])
+}
+export const usesPlugins = (p: Project, t?: number) => p.layers.some(l => !l.hidden && (l.type === 'plugin' || l.filters.length > 0) && (t === undefined || isLive(p, l, t)))
+
 function drawStage(ctx: Ctx, env: Env, _p: Project, l: LayerOf<'stage'>, o: Pose) {
   const s = scene!, m = ctx.getTransform(), k = Math.hypot(m.a, m.b), w = Math.max(2, Math.min(4096, Math.round(o.w * k))), h = Math.max(2, Math.round(w * o.h / o.w))
   const pic = env.stage(l, o, l.shared ? { orbit: s.cam.orbit, tilt: s.cam.tilt } : { orbit: 0, tilt: 0 }, w, h, s.flat)
@@ -585,7 +613,6 @@ function sizeOf(ctx: Ctx, env: Env, l: Layer, o: Pose): { w: number; h: number }
   if (l.type === 'notification') h = notificationLayout(ctx, l, w, h).h
   if (l.type === 'image' && l.fit === 'contain') { const pic = env.picture(l.assetId); if (pic) { const k = Math.min(w / pic.width, h / pic.height); w = pic.width * k; h = pic.height * k } }
   if (l.type === 'shape' && (l.shape === 'line' || l.shape === 'arrow')) h = l.strokeWidth * (l.shape === 'arrow' ? 6 : 1)
-  if (l.type === 'character') ({ w, h } = characterBox(l))
   ctx.restore()
   return { w, h }
 }
@@ -673,8 +700,8 @@ export function renderAt(ctx: Ctx, env: Env, raw: Project, t: number, scale = 1,
     const o = poseAt(p, l, t), space = l.space === 'screen', place = space ? screen : world, k = scale * (space ? 1 : cam.zoom)
     if (o.opacity <= 0.001) continue
     if (l.type === 'adjust') { drawAdjust(ctx, env, l, o, place, pw, ph, k, seed ^ Math.floor(t * p.settings.fps), transparent); continue }
-    const deep = l.is3D && l.type !== 'cursor' && (o.z !== 0 || o.rotateX !== 0 || o.rotateY !== 0 || !space && (cam.orbit !== 0 || cam.tilt !== 0)), work = !plainGrade(l.grade) || !!l.key, blur = o.blur * k
-    if (o.opacity >= 0.999 && !o.glitch && !o.flash && !deep && !work && blur < 0.3 && l.blend === 'normal' && !l.crop?.feather) { ctx.save(); place(ctx); drawLayer(ctx, env, p, l, o); ctx.restore(); continue }
+    const deep = l.is3D && l.type !== 'cursor' && (o.z !== 0 || o.rotateX !== 0 || o.rotateY !== 0 || !space && (cam.orbit !== 0 || cam.tilt !== 0)), work = !plainGrade(l.grade) || !!l.key, blur = o.blur * k, filters = filtersAt(p, l, t)
+    if (o.opacity >= 0.999 && !o.glitch && !o.flash && !deep && !work && blur < 0.3 && l.blend === 'normal' && !l.crop?.feather && !filters.length) { ctx.save(); place(ctx); drawLayer(ctx, env, p, l, o); ctx.restore(); continue }
     // Everything else treats the layer as one flat picture, so overlapping parts don't show through a fade.
     let s: Ctx
     const noisy = seed ^ hash(l.id) ^ Math.floor(t * p.settings.fps)
@@ -687,6 +714,11 @@ export function renderAt(ctx: Ctx, env: Env, raw: Project, t: number, scale = 1,
       s = env.scratch('layer', pw, ph); s.save(); place(s); drawLayer(s, env, p, l, o); s.restore()
       if (l.crop?.feather) soften(s, env, l, o, c => { place(c); put(c, o) }, pw, ph, k * o.scaleX)
       if (work) s = pixels(env, s, pw, ph, l, null, 0, noisy)
+    }
+    for (const { f, i, progress } of filters) {
+      const pic = env.plugin({ ...jobFor(p, l), slot: `${l.id}#${i}`, use: f.use, props: f.props, w: W, h: H, pw, ph, time: o.time, duration: f.when === 'always' ? l.duration : f.duration, progress, box: boundsAt(env.scratch('measure', 8, 8), env, p, l, t) }, s)
+      // Without its plugin, a layer looks the way it does without the effect.
+      if (typeof pic === 'object') { s = env.scratch('filtered', pw, ph); s.drawImage(pic.source, 0, 0, pw, ph) }
     }
     if (o.flash) { s.save(); s.setTransform(1, 0, 0, 1, 0, 0); s.globalCompositeOperation = 'source-atop'; s.fillStyle = `rgba(255,255,255,${o.flash})`; s.fillRect(0, 0, pw, ph); s.restore() }
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = o.opacity; ctx.globalCompositeOperation = BLEND[l.blend]

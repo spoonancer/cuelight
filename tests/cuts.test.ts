@@ -6,8 +6,7 @@ import { besides, joined, pausesIn, within } from '../shared/pauses.ts'
 import { contentAt, fileAt } from '../shared/ramp.ts'
 import { cameraAt, poseAt } from '../shared/motion.ts'
 import { paint, tokensOf } from '../shared/style.ts'
-import { CHARACTERS, STYLES } from '../shared/presets.ts'
-import { WARDROBE } from '../shared/wardrobe.ts'
+import { STYLES } from '../shared/presets.ts'
 import type { LayerOf, Project } from '../shared/schema.ts'
 
 const near = (a: number, b: number, e = 0.011) => assert.ok(Math.abs(a - b) <= e, `${a} is not ${b}`)
@@ -72,11 +71,10 @@ test('silence where nobody is being recorded is never marked for cutting', () =>
   const list = pausesIn([{ text: 'Hi', start: 1, end: 2 }], 30, { least: 0.5, keep: 0 }), got = within(list, [[0, 4]], 0.25)
   assert.deepEqual(got.map(q => [q.from, q.to]), [[0, 1], [2, 4]]); assert.deepEqual(within(list, [], 0.25), [])
 })
-test('style colors are looked up, and every style and character that comes with the app is whole', () => {
+test('style colors are looked up, and every style that comes with the app is whole', () => {
   const p = applyEdits(footage(), [{ op: 'set_project', patch: { style: { id: 'x', name: 'X', tokens: STYLES[1].tokens } } }])
   assert.equal(paint(tokensOf(p), '$accent'), STYLES[1].tokens.colors.accent); assert.equal(paint(tokensOf(p), '#123456'), '#123456')
   for (const s of STYLES) assert.ok(s.playbook.includes('## Never') && s.about)
-  for (const c of CHARACTERS) for (const [slot, w] of Object.entries(c.cast.wear)) assert.ok(WARDROBE.some(i => i.slot === slot && i.id === w!.item), `${c.name}: ${w!.item}`)
 })
 test('a layer that follows something moves with it, camera or not', () => {
   const points: [number, number, number, number][] = [[0, 0.25, 0.5, 1], [10, 0.75, 0.5, 1]]

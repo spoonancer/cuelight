@@ -69,7 +69,7 @@ export class WindowExport {
       this.#listen()
       if (binary) return this.#frame(d)
       const m = JSON.parse(String(d)) as FromWindow
-      if ('error' in m) this.#finish(new WindowFailed(m.error))
+      if ('error' in m) this.#finish(m.plugin ? new Error(String(m.error).slice(0, 400)) : new WindowFailed(m.error))
       else if ('end' in m) { this.#ended = true; if (this.times) this.#finish(); else this.#ff?.stdin?.end() }
       else { this.card = String(m.card).slice(0, 80); void this.#begin(m.begin).catch(e => this.#finish(e as Error)) }
     })

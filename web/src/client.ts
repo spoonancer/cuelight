@@ -11,6 +11,7 @@ import type { Folders } from '../../server/folders.ts'
 import type { SoundState } from '../../shared/sound.ts'
 import type { Asset, Project } from '../../shared/schema.ts'
 import type { LocalState } from '../../shared/local.ts'
+import type { Plugin } from '../../shared/plugins.ts'
 import type { ReferenceState } from '../../shared/reference.ts'
 
 export type Exporting = { status: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'; done: number; total: number; file: string; error: string; encoder: string; seconds: number }
@@ -80,6 +81,12 @@ export function setApp(patch: Partial<AppSettings>) {
 }
 let onboard: LocalState | null = null
 export const localAI = () => onboard
+let added: Plugin[] = []
+export const plugins = () => added
+/** The part that runs plugins listens here, so this file doesn't have to know it. */
+type Asked = { n: number; plugin: string; kind: string; name: string; input: unknown }
+const pluggers = new Set<{ changed: (list: Plugin[]) => void; asked: (q: Asked) => void }>()
+export const addPluginListener = (l: { changed: (list: Plugin[]) => void; asked: (q: Asked) => void }) => { pluggers.add(l) }
 let reference: ReferenceState = { version: '', percent: null, job: null }
 export const useReference = () => useSyncExternalStore(subscribe, () => reference)
 let audio: SoundState | null = null
@@ -137,12 +144,15 @@ export const dismiss = () => patch({ notice: null })
 
 export function connect() {
   const ws = new WebSocket(`ws://${location.host}/`)
+  ws.onopen = () => ws.send('editor')
   ws.onmessage = e => {
     const data = JSON.parse(e.data)
     if (data.assistant) { talk = data.assistant; gpt = data.chatgpt; listeners.forEach(f => f()); return }
     if (data.settings) { if (!sending) takeApp(data.settings); return }
     if (data.update) { update = data.update; listeners.forEach(f => f()); return }
     if (data.folders) { folders = data.folders; listeners.forEach(f => f()); return }
+    if (data.plugins) { added = data.plugins; pluggers.forEach(l => l.changed(added)); listeners.forEach(f => f()); return }
+    if (data.asked) { pluggers.forEach(l => l.asked(data.asked)); return }
     if (data.reference) { reference = data.reference; listeners.forEach(f => f()); return }
     if (data.local) { onboard = data.local; listeners.forEach(f => f()); return }
     if (data.sound) { audio = data.sound; listeners.forEach(f => f()); return }

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { partSchema, recipeSchema, RECIPES } from './synth.ts'
-import { FACES, POSES, audioSchema, cameraMoveSchema, layerSchemas, markerSchema, settingsSchema, trackSchema } from './schema.ts'
+import { audioSchema, cameraMoveSchema, layerSchemas, markerSchema, settingsSchema, trackSchema } from './schema.ts'
 
 type J = { type?: string; enum?: unknown[]; anyOf?: J[]; const?: unknown; items?: J; properties?: Record<string, J>; default?: unknown; description?: string }
 function shape(j: J): string {
@@ -36,6 +36,7 @@ Videos look like a computer desktop performing: windows open, a mouse works them
 BASICS
 - Times are seconds. Positions are stage pixels from the top left; x/y is a layer's centre, and leaving them out puts it in the middle. The stage is normally 1920x1080, but read settings.width and height: phone (1080x1920), square (1080x1080) and wide (2560x1080) videos are common.
 - Later layers are drawn on top. Put the cursor layer last. add_layer takes an index, and reorder_layer changes the order (0 is the back).
+- Plugins can add more kinds of layers (type plugin) and effects (filters on a layer). The ones the user has are listed at the end. When something they want needs a new kind of visual again and again, tell them Settings > Plugins can add one, or has a prompt to have one made. You can't add plugins yourself.
 - Tracks: every layer and sound is on a track, listed in get_project with picture tracks from the back to the front. You rarely need to think about them: leave track out and a free one is found. Two clips on one track never overlap; one that would is given another track. Put related clips on one track by giving them the same track id. update_track{muted, hidden, locked, name} affects everything on it. Never unlock a track the user locked unless they ask.
 - "at" inside a layer counts from the layer's own start. If it has a trim, which splitting and left-edge trims set, the timeline time is start - trim + at. Camera moves, sounds and markers use timeline time.
 - An animation or camera move starts at "at", takes "duration", arrives at its value and holds it. To hold a zoom, just don't add another move.
@@ -75,7 +76,6 @@ LAYERS
 - shape: rect, ellipse, line, arrow. w is the length of a line or arrow and rotation aims it. draw is how long it takes to draw itself. An unfilled rect or ellipse circles something; an arrow points at it.
 - image: contain shows all of it, cover fills the box. Works with imported files, create_visual and create_image.
 - adjust: changes everything under it inside its shape: blur or pixelate to hide something (track_and_pin makes it follow), or a grade for a color change in one place or for a while. Make it the size of the stage to affect the whole picture.
-- character: a cartoon person or bean. See CHARACTERS.
 - stage: a real 3D scene. See 3D.
 - video: look window (title bar), plain, or webcam (REC badge and timer). In window the title bar takes 48 pixels, so h = w * video height / video width + 48. trim skips the beginning, in timeline seconds (file seconds / speed). speed 0.1 to 10. ramp changes speed smoothly between points: [{at, speed}], with at counted like in animations; set duration to fit afterwards. freeze_frame holds one frame and moves what follows later. Its sound plays at volume; 0 is silent. A layer longer than its video holds the last frame.
 - cursor: move glides, click presses with a ring, drag carries the target window by its title bar until its centre is at x/y, close presses its close button and the window leaves then. click with a target goes to the window's centre, so to press something inside it, give x/y and no target. x/y are where the pointer tip lands. Leave about 0.6s before a drag for the mouse to get there. After a drag the window's own x/y in the project stay the same, but it is drawn where it was dropped. style hand suits links.
@@ -97,13 +97,6 @@ STYLES
 - A style sets the look of a video in one place. When the project has one (settings.style), read get_style_playbook first and follow its rules, then use its tokens: colors $primary, $accent, $bg and $text anywhere a color goes, role heading, body, callout or label on text, font heading or body, styled:true on captions, and "style" as enter, exit or ease. If the style changes later, all of that changes with it.
 - apply_style only when the user asks or agrees. Its sounds list library sounds for transitions, pop-ins, big moments and clicks: use those before others. save_style_from_project makes a new style, only when asked: study the video first with analyze_video, look at the frames, and write a deep breakdown that explains how to make another one like it.
 - get_style_playbook also returns howItWasMade: the measured scenes, sizes, timings and sounds of the video the style came from. To recreate that video with new content, keep its scenes, rhythm and sizes, and change the words and pictures.
-
-CHARACTERS
-- spawn_character adds one, and list_characters shows who there is and every piece of clothing. Clothes with $primary and $accent match the style. equip_character changes them.
-- Poses: ${POSES.join(', ')}. Faces: ${FACES.join(', ')}. animate_character places them in time; look_at a window makes them look at it, and hand_left or hand_right reaches for a stage point. Left and right are the picture's, unless flip is on.
-- Let them react: change the pose or face on each sentence, look at what is talked about, and put them at one side, about 60 to 75% of the way down, so windows have room.
-- Speech: bind_character_lipsync ties the mouth to exactly one audio clip. Without it the mouth stays shut, whatever else plays. With two characters, give each their own clip.
-- To cut off a phrase or change a face mid-word, add more steps; each one holds until the next.
 
 3D
 - Flat layers first: is3D:true with rotateY -20 to -35 and rotateX 5 to 15 looks like product footage, and z spreads layers in depth, so a camera orbit of 10 to 25 degrees gives parallax. That is quick and works everywhere.
@@ -155,7 +148,7 @@ FILES
 - export_video makes MP4, or ProRes for editing apps. transparent (ProRes only) leaves out the wallpaper, for laying the video over something else. from and to export a part. quality (720, 1080, 1440, 2160) overrides the project's own.
 
 WHAT THE USER CAN DO BY HAND (point them there when it is easier, or when only they can do it)
-- The window is made of panels: Media, Player, Properties, Timeline and Assistant, and when asked for, Transcript and Characters. The user can drag a panel by its name to another edge, onto another panel to stack them as tabs, or resize it by its edge. The arrow button on a panel opens it in its own window, for example the player on a second screen, and closing that window puts it back. The ... button floats it over the others, fills the window with it or hides it. The layout button at the top has ready-made layouts, saves their own, shows hidden panels and resets everything. ⌘J (Ctrl J) shows or hides the assistant.
+- The window is made of panels: Media, Player, Properties, Timeline and Assistant and, when asked for, Transcript. Plugins can add more. The user can drag a panel by its name to another edge, onto another panel to stack them as tabs, or resize it by its edge. The arrow button on a panel opens it in its own window, for example the player on a second screen, and closing that window puts it back. The ... button floats it over the others, fills the window with it or hides it. The layout button at the top has ready-made layouts, saves their own, shows hidden panels and resets everything. ⌘J (Ctrl J) shows or hides the assistant.
 - Media panel: add any layer, a camera move or sound at the playhead; Captions, which listens to the video and adds them; Record screen (a window or the whole screen, with their voice and the computer's sound if wanted, and on a Mac a separate, smoothed mouse that can be edited); Create an image; Import files.
 - On the picture: drag to move, drag the corner to resize, Shift to keep its shape or a straight line. With a camera move selected, drag its frame or click a window to zoom to it.
 - Properties panel for a selected layer: Animate from the playhead (Move to, Grow, Shrink, Turn, Fade), and Moving it, Resizing it or Turning it, which record what they act out while the video plays. For the mouse: Click on, Move to, Drag a window, Close a window, or Record my own movement.
@@ -164,7 +157,6 @@ WHAT THE USER CAN DO BY HAND (point them there when it is easier, or when only t
 - Player: Space plays, J, K and L play backward, stop and play forward (press again to go faster), arrows step a frame, F is full screen. The volume slider changes only what they hear, never the video.
 - Export (top right) has the same choices as export_video, plus the encoder.
 - Transcript panel (layout button at the top, or the command palette): shows what is said as text. Deleting words cuts the video, moving them moves it, and it marks pauses and filler words to cut in one press.
-- Characters panel: adds characters, changes their clothes and body, and saves them for other videos.
 - Properties also has Color, Crop and mix, Tilt in 3D, Speed (freeze, slow motion), Follow something, and Keep someone in view on videos. With nothing selected it has the project's Style, color, loudness and camera feel. Styles opens the list of styles, where their colors, sounds and rules can be edited.
 - ⌘K (Ctrl K) finds any command by typing. I and O mark a part, which can be cut out or exported, X clears it, and C splits. Dragging the line between two touching clips moves the cut. The safe area button under the player shows what phone apps cover.
 - Settings: Appearance (themes and accent color), Timeline, Projects and export (starting shape, frame rate, length), Save locations, Assistant (Claude or ChatGPT, model, thinking level, image generation), Local AI (models for captions and small text jobs), Other AI apps, ElevenLabs, Updates. Only the user can change these, switch projects or connect accounts.

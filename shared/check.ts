@@ -15,7 +15,6 @@ export function inspect(p: Project, from = 0, to = p.settings.duration): Finding
     if (l.type === 'video' && l.freeze === null && !l.ramp.length) { const long = p.assets.find(a => a.id === l.assetId)?.duration; if (long && (l.trim + l.duration) * l.speed > long + 0.25) out.push({ level: 'look', id: l.id, at: Math.round((l.start + long / l.speed - l.trim) * 100) / 100, text: `${name(l)} is longer than its video, so it stops on the last frame.` }) }
     if (l.type === 'captions' && !l.words.length) out.push({ level: 'look', id: l.id, text: `${name(l)} has no words yet. Press Listen again.` })
     if (l.type === 'stage' && !l.items.length) out.push({ level: 'look', id: l.id, at: l.start, text: `${name(l)} is an empty 3D scene.` })
-    if (l.type === 'character' && l.voice && !p.audio.some(a => a.id === l.voice!.clip)) out.push({ level: 'look', id: l.id, at: l.start, text: `${name(l)} was speaking a recording that is no longer there.` })
   }
   const last = Math.max(0, ...seen.map(l => Math.min(to, endOf(p, l))), ...p.audio.filter(c => !silent(p, c)).map(c => Math.min(to, c.start + c.duration)))
   if (!seen.length && !p.audio.some(c => !silent(p, c))) out.push({ level: 'look', text: 'There is nothing in this part of the video.' })

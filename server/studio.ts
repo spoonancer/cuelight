@@ -5,16 +5,15 @@ import { contentAt, fileAt } from '../shared/ramp.ts'
 import { fromStage, isLive, poseAt } from '../shared/motion.ts'
 import { spoken } from '../shared/duck.ts'
 import { besides, joined, pausesIn, within, type Pause } from '../shared/pauses.ts'
-import type { SavedCharacter } from '../shared/presets.ts'
 import { beatsOf, recipeOf } from '../shared/recipe.ts'
 import { moments } from '../shared/reference.ts'
 import { tokensSchema, type Asset, type LayerOf, type Project, type Tokens } from '../shared/schema.ts'
 import type { Word } from '../shared/words.ts'
 import { assetPath } from './env.ts'
 import type { Speech } from './captions.ts'
-import { beatsIn, mouthsIn, peaksIn } from './listen.ts'
+import { beatsIn, peaksIn } from './listen.ts'
 import type { Local } from './local.ts'
-import { Characters, Styles } from './shelf.ts'
+import { Styles } from './shelf.ts'
 import type { Source, Store } from './store.ts'
 import { follow, thinned } from './track.ts'
 import { voiceIn } from './voice.ts'
@@ -23,9 +22,9 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000
 type Video = LayerOf<'video'>
 type Spot = { video?: string; t: number; x: number; y: number; size?: number }
 
-/** Bigger jobs that look or listen first and then edit: following a subject, cutting by words, lip-sync, styles and characters. */
+/** Bigger jobs that look or listen first and then edit: following a subject, cutting by words and styles. */
 export class Studio {
-  styles = new Styles(); characters = new Characters()
+  styles = new Styles()
   #store: Store; #speech: Speech; #local: Local; #library: () => { id: string; kind: string }[]
   constructor(store: Store, speech: Speech, local: Local, library: () => { id: string; kind: string }[]) { this.#store = store; this.#speech = speech; this.#local = local; this.#library = library }
   get #p() { return this.#store.project }
@@ -115,16 +114,6 @@ export class Studio {
     const file = assetPath(this.#p, a.file), [words, peaks] = await Promise.all([this.#ears() ? this.#speech.words(a.id, language) : [], this.#steady(() => peaksIn(file))]), loud = await voiceIn(file)
     return { asset: a.id, seconds: a.duration, times: 'seconds of the file itself, not of the timeline', words: words.map(w => [r3(w.start), r3(w.end), w.text]), pauses: pausesIn(words.length ? words : loud.map(([start, end]) => ({ text: 'x', start, end })), a.duration ?? 0, { fillers: words.length > 0 }), loudMoments: peaks, ...(words.length ? {} : { note: 'Only quiet and loud parts, because the model for listening is not downloaded. The user can get it in Settings > Local AI.' }) }
   }
-  async lipsync(layer: string, clip: string, source: Source) {
-    const l = this.#p.layers.find(l => l.id === layer), c = this.#p.audio.find(c => c.id === clip)
-    if (l?.type !== 'character') throw new EditError(`"${layer}" is not a character.`)
-    if (!clip) { this.#store.edit([{ op: 'update_layer', id: layer, patch: { voice: null } }], 'Stop lip-sync', source); return { bound: null } }
-    if (!c) throw new EditError(`There is no audio clip "${clip}". The sound of a video has to be separated first, with detach_audio.`)
-    const a = this.#p.assets.find(a => a.id === c.assetId)!, words = this.#ears() ? await this.#speech.words(a.id).catch(() => []) : [], cues = await this.#steady(p => mouthsIn(assetPath(p, a.file), words))
-    this.#store.edit([{ op: 'update_layer', id: layer, patch: { voice: { clip, cues } } }, ...(c.voice ? [] : [{ op: 'update_audio', id: clip, patch: { voice: true } } as Edit])], `${l.name || l.cast.name} speaks ${c.name || 'a recording'}`, source)
-    return { bound: clip, from: words.length ? 'words and loudness' : 'loudness' }
-  }
-
   async applyStyle(id: string | null, restyle: boolean, source: Source) {
     const s = id ? await this.styles.find(id) : null
     this.#store.edit(this.styles.apply(this.#p, s, restyle), s ? `Apply the ${s.name} style` : 'Remove the style', source); return s
@@ -143,19 +132,6 @@ export class Studio {
     // A style learned from someone else's video isn't what this project looks like, so the project stays as it is.
     if (!o.from) this.#store.edit([{ op: 'set_project', patch: { style: { id: s.id, name: s.name, tokens: s.tokens } } }], `Save the ${s.name} style`, source)
     return s
-  }
-  async spawn(o: { id?: string; cast?: SavedCharacter['cast']; at: number; layer?: Record<string, unknown> }, source: Source) {
-    const c = o.id ? await this.characters.find(o.id) : null, cast = c ? await this.characters.ready(c, async (f, name) => (await this.#store.importFile(f, name)).id) : o.cast, id = `${(c?.name ?? 'character').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'character'}-${Math.random().toString(36).slice(2, 6)}`
-    const p = this.#p, top = p.layers.at(-1)?.type === 'cursor' ? p.layers.length - 1 : undefined, H = p.settings.height
-    this.#store.edit([{ op: 'add_layer', layer: { duration: Math.max(1, Math.min(8, p.settings.duration - o.at)), x: p.settings.width / 2, y: Math.round(H * 0.6), scale: Math.round(H * 0.72 / 560 * 100) / 100, enter: { preset: 'rise' }, ...o.layer, type: 'character', id, name: c?.name ?? cast?.name ?? 'Character', start: r3(o.at), cast, from: c?.id ?? '' }, index: top }], `Add ${c?.name ?? 'a character'}`, source)
-    return { id }
-  }
-  async saveCharacter(o: { layer: string; name: string; id?: string; outfit: boolean }) {
-    const l = this.#p.layers.find(l => l.id === o.layer)
-    if (l?.type !== 'character') throw new EditError('Choose a character on the timeline first.')
-    const p = this.#p, file = (id: string) => { const a = p.assets.find(a => a.id === id); return a ? assetPath(p, a.file) : null }
-    const c = await this.#steady(() => this.characters.save({ id: o.id, name: o.name, base: o.outfit ? l.from : '', cast: l.cast }, file))
-    this.#store.edit([{ op: 'update_layer', id: l.id, patch: { from: c.id } }], `Save ${c.name}`, 'you'); return c
   }
   async missing(p: Project) { return (await Promise.all(p.assets.map(async a => await stat(path.join(this.#store.dir(), 'assets', a.file)).then(f => f.size > 0, () => false) ? null : a))).filter(a => a !== null) }
 }

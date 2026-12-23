@@ -13,7 +13,7 @@ export const appSettingsSchema = z.object({
   layout: z.string().max(200000).catch(''),
   workspaces: z.array(z.object({ name: z.string().min(1).max(40), layout: z.string().max(200000) })).max(12).catch([]),
   /** Where each panel's own window was last. */
-  popped: z.record(z.string().max(20), z.object({ left: z.number(), top: z.number(), width: z.number().min(100), height: z.number().min(100) })).catch({}),
+  popped: z.record(z.string().max(100), z.object({ left: z.number(), top: z.number(), width: z.number().min(100), height: z.number().min(100) })).catch({}),
   /** Whether floating panels can be seen through. */
   glass: z.boolean().catch(false),
   size: pick(SIZES, '1920x1080'), quality: z.union([z.literal(1080), z.literal(1440), z.literal(2160)]).catch(1080), fps: z.union([z.literal(24), z.literal(25), z.literal(30), z.literal(50), z.literal(60)]).catch(60), length: z.number().min(1).max(7200).catch(30), style: z.enum(['mac', 'windows']).catch('mac'),

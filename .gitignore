@@ -10,3 +10,5 @@ cuelight-settings.json
 .env*
 *.key
 *.log
+preview/
+*.cuelight-plugin

@@ -1,6 +1,6 @@
 import { arrange } from './workspace.tsx'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Bot, Check, Cpu, Download, Clapperboard, FolderOpen, Palette, Plug, SlidersHorizontal, AudioLines, Trash2, X } from 'lucide-react'
+import { Bot, Check, Cpu, Download, Clapperboard, FolderOpen, Palette, Plug, Puzzle, SlidersHorizontal, AudioLines, Trash2, X } from 'lucide-react'
 import { ACCENTS, QUALITIES, SIZES, THEMES, type AppSettings } from '../../shared/settings.ts'
 import { ChatGPTSignIn, ModelPicker, ProviderSwitch } from './assistant.tsx'
 import { graphics } from './gpu.ts'
@@ -8,11 +8,12 @@ import { isBeta } from '../../shared/update.ts'
 import { CHANGES } from '../../shared/changes.ts'
 import { chat, keyName, notify, post, setApp, subscribe, useApp, useFolders, useReference, useUpdate, useView } from './client.ts'
 import { OtherApps } from './others.tsx'
+import { PluginsPage } from './plugin/ui.tsx'
 import { LocalSettings } from './local.tsx'
 import { player } from './player.ts'
 import { Account, useSound } from './sound.tsx'
 
-const PAGES = [['look', 'Appearance', Palette], ['edit', 'Timeline', SlidersHorizontal], ['video', 'Projects and export', Clapperboard], ['folders', 'Save locations', FolderOpen], ['assistant', 'Assistant', Bot], ['local', 'Local AI', Cpu], ['apps', 'Other AI apps', Plug], ['sound', 'ElevenLabs', AudioLines], ['updates', 'Updates', Download]] as const
+const PAGES = [['look', 'Appearance', Palette], ['edit', 'Timeline', SlidersHorizontal], ['video', 'Projects and export', Clapperboard], ['folders', 'Save locations', FolderOpen], ['assistant', 'Assistant', Bot], ['plugins', 'Plugins', Puzzle], ['local', 'Local AI', Cpu], ['apps', 'Other AI apps', Plug], ['sound', 'ElevenLabs', AudioLines], ['updates', 'Updates', Download]] as const
 export type SettingsPage = (typeof PAGES)[number][0]
 export const openSettings = (page: SettingsPage = 'look') => dispatchEvent(new CustomEvent('settings', { detail: page }))
 
@@ -135,6 +136,7 @@ export function SettingsDialog({ page, setPage, close }: { page: SettingsPage; s
         <p className="hint">It draws with code first, and only generates an image when a scene needs one or you ask.</p>
         <ReferenceVideos />
       </>}
+      {page === 'plugins' && <PluginsPage />}
       {page === 'local' && <LocalSettings />}
       {page === 'apps' && <OtherApps />}
       {page === 'updates' && <Updates />}

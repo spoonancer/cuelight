@@ -255,15 +255,11 @@ dialog.markup { width: min(1000px, 94vw) } .markup canvas { display: block; max-
 .dv-resize-container > :is(.dv-resize-handle-topleft, .dv-resize-handle-topright, .dv-resize-handle-bottomleft, .dv-resize-handle-bottomright) { width: 18px; height: 18px; z-index: 1001 }
 .dv-resize-container > .dv-resize-handle-topleft { top: -7px; left: -7px } .dv-resize-container > .dv-resize-handle-topright { top: -7px; right: -7px } .dv-resize-container > .dv-resize-handle-bottomleft { bottom: -7px; left: -7px } .dv-resize-container > .dv-resize-handle-bottomright { bottom: -7px; right: -7px }
 
-/* Controls for color, speed, characters and styles. */
+/* Controls for color, speed and styles. */
 .color { flex-wrap: wrap } .color input:not([type=color]) { flex: 1; min-width: 60px } .color .named { width: 24px; flex: none; padding: 0; color: transparent } .color .named option { color: var(--ink) }
 .working { display: flex; align-items: center; gap: 7px } .working svg { width: 14px; height: 14px }
 .group summary small { font-weight: 400 } .group .item > summary { display: flex; align-items: center; gap: 6px; font-weight: 500; margin: 0 } .item > summary > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .item > summary svg { width: 14px; height: 14px; flex: none } .item[open] > summary { margin-bottom: 8px }
-.chips.acting { margin-top: 9px } .group > .fields + .fields, .group > .check + .fields, .group > .fields + .check { margin-top: 9px } .field > span > svg { width: 12px; height: 12px; vertical-align: -1px }
-.studio .look { display: grid; place-items: center; border-radius: 9px; background: var(--well); margin-bottom: 9px }
-.slots { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 9px } .slots button { padding: 3px 8px; min-height: 26px; font-size: 12px } .slots [aria-selected=true] { background: var(--cue); color: var(--on-cue) } .slots .has:not([aria-selected=true]) { box-shadow: inset 0 0 0 1px var(--cue) }
-.rack { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 5px; margin-bottom: 10px } .rack button:not(.icon) { flex-direction: column; justify-content: flex-start; gap: 3px; width: 100%; padding: 5px 3px; font-size: 11.5px; line-height: 1.2; white-space: normal; text-align: center } .rack button > span { overflow-wrap: anywhere } .rack [aria-pressed=true] { outline: 2px solid var(--cue); outline-offset: -2px }
-.rack.cast { grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)) } .rack.cast > div { position: relative } .rack.cast .icon { position: absolute; top: 3px; right: 3px; width: auto; min-width: 24px; min-height: 24px; background: var(--raise); font-size: 11px }
+.group > .fields + .fields, .group > .check + .fields, .group > .fields + .check { margin-top: 9px } .field > span > svg { width: 12px; height: 12px; vertical-align: -1px }
 .styling { display: grid; grid-template-columns: 220px 1fr; min-height: 0; border-top: 1px solid var(--edge) } .pickstyle, .styling > section { overflow: auto; padding: 12px; scrollbar-width: thin; scrollbar-color: var(--edge) transparent } .pickstyle { display: flex; flex-direction: column; gap: 3px; border-right: 1px solid var(--edge) }
 .pickstyle > button { justify-content: flex-start; background: transparent; text-align: left; white-space: normal } .pickstyle > button > span:last-child { min-width: 0; overflow-wrap: anywhere } .pickstyle > [aria-selected=true] { background: var(--hover) } .pickstyle small { display: block; color: var(--soft) } .pickstyle form { display: grid; gap: 6px; margin-top: auto; padding-top: 14px }
 .dots { display: inline-flex; flex: none } .dots i { width: 14px; height: 14px; border-radius: 50%; margin-right: -5px; box-shadow: 0 0 0 1px var(--edge) } .dots i:last-child { margin-right: 3px }
@@ -281,7 +277,7 @@ dialog.palette { width: min(560px, 94vw); margin-top: 12vh } .palette > label { 
 .clip b.beat { position: absolute; top: 0; bottom: 0; width: 1px; background: #ffffff66; pointer-events: none }
 .safe { position: absolute; border: 1px dashed #ffffffcc; box-shadow: 0 0 0 1px #00000055, inset 0 0 0 1px #00000055; pointer-events: none } .hud { position: absolute; left: 8px; top: 8px; margin: 0; padding: 6px 9px; border-radius: 6px; background: #000000b0; color: #fff; font-size: 12px; line-height: 1.45; font-variant-numeric: tabular-nums; pointer-events: none }
 .found h3 { margin: 0 0 6px; font-size: 13px } .found ul { list-style: none; margin: 0; padding: 0; max-height: 168px; overflow: auto; display: grid; gap: 4px; scrollbar-width: thin; scrollbar-color: var(--edge) transparent } .found li { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; align-items: center; line-height: 1.35 } .found li span { overflow-wrap: anywhere } .found svg, .fine svg { width: 15px; height: 15px; flex: none } .found .stop svg { color: var(--bad) } .fine { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--soft) }
-.clip.character, .clip.character:hover:not(:disabled) { background: #a3603a } .clip.scene3, .clip.scene3:hover:not(:disabled) { background: #55479c } .clip.adjust, .clip.adjust:hover:not(:disabled) { background: #5d6472 }
+.clip.plugin, .clip.plugin:hover:not(:disabled) { background: #a3603a } .clip.scene3, .clip.scene3:hover:not(:disabled) { background: #55479c } .clip.adjust, .clip.adjust:hover:not(:disabled) { background: #5d6472 }
 .group > .field + .item, .group > .hint + .item { margin-top: 9px }
 .said[aria-busy=true] { opacity: .55 } .transcript .acts > span { flex: 1; min-width: 120px }
 .pickstyle .check input { flex: none }
@@ -289,3 +285,11 @@ dialog.palette { width: min(560px, 94vw); margin-top: 12vh } .palette > label { 
 .field + .add, .fields + .add, .add + .add { margin-top: 8px }
 .limit > div { min-width: 0; display: grid; gap: 8px; justify-items: start } .limit button { white-space: normal; text-align: left } .limit small { color: var(--soft) }
 .limit button svg { color: inherit; margin: 0 }
+
+/* Plugins */
+.plugframe { display: block; width: 100%; height: 100%; border: 0; background: var(--flat) }
+.plugins > p, .review > p, .plug > p { line-height: 1.5; margin: 4px 0 8px } .getone { display: flex; gap: 6px; margin: 6px 0 8px } .getone button { flex: none }
+.plug { padding: 8px 0 14px } .plug + .plug { border-top: 1px solid var(--edge) } .plug .from, .problem { overflow-wrap: anywhere } .plug .acts, .plugins > .acts { flex-wrap: wrap }
+.wants { margin: 6px 0 10px; padding: 0; list-style: none; display: grid; gap: 7px; line-height: 1.45 } .wants li { display: flex; gap: 8px } .wants li:not(.risky)::before { content: ''; flex: none; width: 6px; height: 6px; margin: 7px 5px 0; border-radius: 50%; background: var(--soft) } .wants .risky { color: var(--bad) } .wants svg { margin-top: 2px }
+.review h3 { font-size: 16px; margin: 0 0 4px } .review .quote { color: var(--soft) } .review footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px }
+.plugkinds button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 0 5px } .fields > .whole { grid-column: 1 / -1 } .fields > div { min-width: 0; display: grid }

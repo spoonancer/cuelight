@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react'
-import { AppWindow, AudioLines, Bell, Code, Eye, EyeOff, Flag, Globe, Image, Layers, Link2, LoaderCircle, Lock, LockOpen, Magnet, MessageCircle, Mic, MousePointer2, Music, Scissors, Shapes, Square, Terminal, Type, Video, Volume2, VolumeX, X, ZoomIn, ZoomOut, Captions, Box, PersonStanding, SlidersHorizontal } from 'lucide-react'
+import { AppWindow, AudioLines, Bell, Code, Eye, EyeOff, Flag, Globe, Image, Layers, Link2, LoaderCircle, Lock, LockOpen, Magnet, MessageCircle, Mic, MousePointer2, Music, Scissors, Shapes, Square, Terminal, Type, Video, Volume2, VolumeX, X, ZoomIn, ZoomOut, Captions, Box, Puzzle, SlidersHorizontal } from 'lucide-react'
 import { applyEdits, type Edit } from '../../shared/edits.ts'
 import type { AudioClip, Layer, Track } from '../../shared/schema.ts'
 import { actionsOf, endOf } from '../../shared/motion.ts'
@@ -9,11 +9,11 @@ import { player, startVoice, stopVoice } from './player.ts'
 import { openSound, useSound } from './sound.tsx'
 import { useCanvasKey, useWindow } from './workspace.tsx'
 
-export const ICONS = { text: Type, image: Image, video: Video, terminal: Terminal, browser: Globe, chat: MessageCircle, code: Code, notification: Bell, shape: Shapes, cursor: MousePointer2, captions: Captions, adjust: SlidersHorizontal, character: PersonStanding, stage: Box }
-const KINDS = { text: 'Text', image: 'Pictures', video: 'Videos', terminal: 'Terminals', browser: 'Browsers', chat: 'Chats', code: 'Code', notification: 'Alerts', shape: 'Shapes', cursor: 'Mouse', captions: 'Captions', adjust: 'Adjustments', character: 'Characters', stage: '3D scenes' }
+export const ICONS = { text: Type, image: Image, video: Video, terminal: Terminal, browser: Globe, chat: MessageCircle, code: Code, notification: Bell, shape: Shapes, cursor: MousePointer2, captions: Captions, adjust: SlidersHorizontal, plugin: Puzzle, stage: Box }
+const KINDS = { text: 'Text', image: 'Pictures', video: 'Videos', terminal: 'Terminals', browser: 'Browsers', chat: 'Chats', code: 'Code', notification: 'Alerts', shape: 'Shapes', cursor: 'Mouse', captions: 'Captions', adjust: 'Adjustments', plugin: 'Plugins', stage: '3D scenes' }
 export const clock = (t: number) => { const s = Math.floor(t + 1e-6); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}.${String(Math.floor((t - s + 1e-6) * 100)).padStart(2, '0')}` }
 const r = (n: number) => Math.round(n * 1000) / 1000
-const label = (l: Layer) => l.name || (l.type === 'text' ? l.text.split('\n')[0] : l.type === 'terminal' ? l.title : l.type === 'browser' ? l.tab : l.type === 'chat' ? l.contact : l.type === 'code' ? l.filename : l.type === 'notification' ? l.title : l.type === 'cursor' ? 'Mouse' : l.type === 'character' ? l.cast.name : l.type === 'stage' ? '3D scene' : l.type === 'adjust' ? 'Adjustment' : l.type)
+const label = (l: Layer) => l.name || (l.type === 'text' ? l.text.split('\n')[0] : l.type === 'terminal' ? l.title : l.type === 'browser' ? l.tab : l.type === 'chat' ? l.contact : l.type === 'code' ? l.filename : l.type === 'notification' ? l.title : l.type === 'cursor' ? 'Mouse' : l.type === 'stage' ? '3D scene' : l.type === 'adjust' ? 'Adjustment' : l.type)
 const NAME = 132, ROW = 36, SOUND = 40, RULER = 26, SECTIONS = 26
 
 export function split() {

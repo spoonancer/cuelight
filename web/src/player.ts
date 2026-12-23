@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { LayerOf, Project } from '../../shared/schema.ts'
-import type { Env, Flat, Picture } from '../../shared/render.ts'
+import type { Env, Flat, Picture, PluginJob } from '../../shared/render.ts'
 import { endOf, isLive, type Pose } from '../../shared/motion.ts'
 import { duckAt, duckPoints, speech, spokenFiles, type Span } from '../../shared/duck.ts'
 import { parseCube, type Fx, type Lut } from '../../shared/fx.ts'
@@ -8,7 +8,8 @@ import { fileAt, speedAt } from '../../shared/ramp.ts'
 import { silent, trackOf } from '../../shared/tracks.ts'
 import { fxDraw } from './fx.ts'
 import type { Scenes } from './scenes.ts'
-import { current, notify, subscribe } from './client.ts'
+import { PluginArt } from './plugin/sandbox.ts'
+import { current, notify, plugins, post, subscribe } from './client.ts'
 
 export const mediaUrl = (file: string) => `/media/${encodeURIComponent(file)}`
 
@@ -153,10 +154,15 @@ export async function loadFonts(w: Window = window) {
 export class WebEnv implements Env {
   project: Project
   #redraw: () => void
+  #art: PluginArt
   #images = new Map<string, HTMLImageElement>()
   #videos = new Map<string, HTMLVideoElement>()
   #scratch = new Map<string, CanvasRenderingContext2D>()
-  constructor(project: Project, redraw: () => void) { this.project = project; this.#redraw = redraw }
+  constructor(project: Project, redraw: () => void) {
+    this.project = project; this.#redraw = () => { this.#art.loaded++; redraw() }
+    this.#art = new PluginArt({ list: plugins, redraw, ask: async () => null, report: (p, problem, off) => void post('/api/plugins/problem', { id: p.id, problem, off }).catch(() => {}) })
+  }
+  plugin(job: PluginJob, input?: CanvasRenderingContext2D) { return this.#art.draw(job, input, id => this.picture(id)) }
 
   picture(id: string): Picture | null {
     const a = this.project.assets.find(a => a.id === id)
