@@ -7,7 +7,7 @@ import { trackOf } from '../../shared/tracks.ts'
 import { edit, current, importFiles, keyName, notify, placeAsset, preview, select, selectAll, setApp, togglePick, useApp, useView } from './client.ts'
 import { player, startVoice, stopVoice } from './player.ts'
 import { openSound, useSound } from './sound.tsx'
-import { useWindow } from './workspace.tsx'
+import { useCanvasKey, useWindow } from './workspace.tsx'
 
 export const ICONS = { text: Type, image: Image, video: Video, terminal: Terminal, browser: Globe, chat: MessageCircle, code: Code, notification: Bell, shape: Shapes, cursor: MousePointer2, captions: Captions }
 const KINDS = { text: 'Text', image: 'Pictures', video: 'Videos', terminal: 'Terminals', browser: 'Browsers', chat: 'Chats', code: 'Code', notification: 'Alerts', shape: 'Shapes', cursor: 'Mouse', captions: 'Captions' }
@@ -262,7 +262,7 @@ export function Timeline() {
 }
 
 function Wave({ clip, width }: { clip: AudioClip; width: number }) {
-  const buffer = useSyncExternalStore(player.on, () => player.buffer(clip.assetId)), ref = useRef<HTMLCanvasElement>(null)
+  const buffer = useSyncExternalStore(player.on, () => player.buffer(clip.assetId)), ref = useRef<HTMLCanvasElement>(null), alive = useCanvasKey(ref)
   const w = Math.max(1, Math.min(4000, Math.round(width)))
   useEffect(() => {
     const c = ref.current!, x = c.getContext('2d')!
@@ -271,7 +271,7 @@ function Wave({ clip, width }: { clip: AudioClip; width: number }) {
     const d = buffer.getChannelData(0), from = clip.offset * buffer.sampleRate, per = clip.duration * buffer.sampleRate / w
     x.fillStyle = 'rgba(255,255,255,.45)'
     for (let i = 0; i < w; i++) { let peak = 0; const a = Math.floor(from + i * per), stride = Math.max(1, Math.floor(per / 40)); for (let j = a; j < a + per && j < d.length; j += stride) peak = Math.max(peak, Math.abs(d[j])); const h = Math.max(1, Math.min(26, peak * 26 * clip.volume)); x.fillRect(i, 14 - h / 2, 1, h) }
-  }, [buffer, w, clip.offset, clip.duration, clip.volume])
-  return <canvas ref={ref} width={w} height={28} />
+  }, [buffer, w, clip.offset, clip.duration, clip.volume, alive])
+  return <canvas key={alive} ref={ref} width={w} height={28} />
 }
 export const splitHint = `Split (S), duplicate (${keyName('D')})`

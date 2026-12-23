@@ -8,7 +8,7 @@ import { performed, setAt, within, type Sample } from '../../shared/record.ts'
 import { addLayer, edit, importFiles, notify, placeAsset, preview, select, setTool, useView } from './client.ts'
 import { player, usePlaying, WebEnv } from './player.ts'
 import { openRecorder } from './recorder.tsx'
-import { useWindow } from './workspace.tsx'
+import { useCanvasKey, useWindow } from './workspace.tsx'
 
 const r = (n: number) => Math.round(n * 100) / 100
 
@@ -39,7 +39,7 @@ export function Stage() {
   const latest = useRef({ p: shot, selected }); latest.current = { p: shot, selected }
   const [live, setLive] = useState(false)
   const env = useRef<WebEnv>(null), draw = useRef(() => {})
-  const [box, setBox] = useState({ w: 0, h: 0 }), here = useWindow()
+  const [box, setBox] = useState({ w: 0, h: 0 }), here = useWindow(), alive = useCanvasKey(canvas)
 
   useEffect(() => {
     const fit = () => { const b = holder.current!.getBoundingClientRect(), edge = here.document.fullscreenElement ? 0 : 24, k = Math.min((b.width - edge) / W, (b.height - edge) / H); setBox({ w: Math.max(10, W * k), h: Math.max(10, H * k) }) }
@@ -72,7 +72,7 @@ export function Stage() {
     draw.current()
     return () => { off(); cancelAnimationFrame(queued) }
   }, [])
-  useEffect(() => { draw.current() }, [shot, selected, box])
+  useEffect(() => { draw.current() }, [shot, selected, box, alive])
   // Opening a camera move shows the moment it is about.
   useEffect(() => { if (cam && (player.time < cam.at - 0.01 || player.time > (p.camera.find(c => c.at > cam.at)?.at ?? Infinity))) player.seek(cam.at + cam.duration) }, [cam?.id])
 
@@ -190,7 +190,7 @@ export function Stage() {
           : live ? <span>Recording. Let go when you're done.</span> : <><span>{tool!.how === 'move' && target?.type === 'cursor' ? 'Press where the mouse should start, then move it' : DO[tool!.how]}. The video plays while you hold the button down.</span><button onClick={() => setTool(null)}>Cancel</button></>}
     </div>}
     <div data-stage className={`screen ${tool ? 'aiming' : ''}`} style={{ width: box.w, height: box.h }} onPointerDown={down}>
-      <canvas ref={canvas} width={Math.max(2, Math.round(W * k))} height={Math.max(2, Math.round(H * k))} aria-label="Video preview" />
+      <canvas key={alive} ref={canvas} width={Math.max(2, Math.round(W * k))} height={Math.max(2, Math.round(H * k))} aria-label="Video preview" />
       <div className="outline" ref={outline} hidden={!!cam || live}><i title="Drag to resize. Hold Shift to keep its shape." onPointerDown={resize} /></div>
       {cam && <div className="frame" style={{ width: box.w / cam.zoom, height: box.h / cam.zoom, left: (cam.x - W / 2 / cam.zoom) * s, top: (cam.y - H / 2 / cam.zoom) * s }}>{['nw', 'ne', 'sw', 'se'].map(c => <i key={c} className={c} onPointerDown={e => zoomFrame(e, cam)} />)}</div>}
       {empty && <div className="empty" onPointerDown={e => e.stopPropagation()}>

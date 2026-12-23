@@ -30,6 +30,21 @@ export const popouts = () => shown.windows
 /** The window a panel is in right now. It changes when the panel is popped out or put back. */
 const Here = createContext<Window>(window)
 export const useWindow = () => useContext(Here)
+/**
+ * A canvas stops working for good when the window it was in closes, and nothing says so. This gives the canvas a key
+ * that changes when that has happened, so it is replaced by a new one.
+ */
+export function useCanvasKey(canvas: React.RefObject<HTMLCanvasElement | null>) {
+  const here = useWindow(), [key, setKey] = useState(0)
+  useEffect(() => {
+    const look = () => { if (canvas.current?.getContext('2d')?.isContextLost()) setKey(k => k + 1) }
+    // It is lost a moment after the window has gone. The graphics card can also be reset while the computer sleeps.
+    const timers = [0, 60, 200, 500, 1000, 2000, 4000].map(ms => setTimeout(look, ms))
+    here.addEventListener('focus', look); here.document.addEventListener('visibilitychange', look)
+    return () => { timers.forEach(clearTimeout); here.removeEventListener('focus', look); here.document.removeEventListener('visibilitychange', look) }
+  }, [here, key])
+  return key
+}
 function Panel({ api: a, children }: { api: IDockviewPanelProps['api']; children: ReactNode }) {
   const [w, setW] = useState<Window>(() => a.getWindow())
   useEffect(() => { const f = () => setW(a.getWindow()); f(); const d = a.onDidLocationChange(f); return () => d.dispose() }, [a])
