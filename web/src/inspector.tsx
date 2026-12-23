@@ -236,7 +236,7 @@ export function Inspector() {
   return <aside className="inspector" aria-label="Settings" key={selected ?? 'project'}>
     {l ? <LayerPanel l={l} p={p} />
       : m ? <CameraPanel m={m} p={p} />
-      : a ? simple('Sound', a, [t('name', 'Name'), slide('volume', 'Volume', 0, 1.5, 0.05, 0, 4), n('start', 'Starts at', 0.1, 0), n('duration', 'Lasts', 0.1, 0.05), n('offset', 'Skip first (s)', 0.1, 0), n('fadeIn', 'Fade in', 0.1, 0), n('fadeOut', 'Fade out', 0.1, 0)], ['update_audio', 'remove_audio'], a.link ? <><p className="hint">Moves together with its video. Drag either end to let the sound start earlier or last longer than the picture.</p><button className="wide" onClick={() => edit([{ op: 'update_audio', id: a.id, patch: { link: '' } }], 'Unlink sound')}><Unlink />Unlink from its video</button></> : undefined)
+      : a ? simple('Sound', a, [t('name', 'Name'), slide('volume', 'Volume', 0, 1.5, 0.05, 0, 4), n('start', 'Starts at', 0.1, 0), n('duration', 'Lasts', 0.1, 0.05), n('offset', 'Skip first (s)', 0.1, 0), n('fadeIn', 'Fade in', 0.1, 0), n('fadeOut', 'Fade out', 0.1, 0), check('voice', 'Someone is speaking in it'), ...(a.voice ? [] : [n('duck', 'Quieter under speech (dB)', 1, 0, 40)])], ['update_audio', 'remove_audio'], a.link ? <><p className="hint">Moves together with its video. Drag either end to let the sound start earlier or last longer than the picture.</p><button className="wide" onClick={() => edit([{ op: 'update_audio', id: a.id, patch: { link: '' } }], 'Unlink sound')}><Unlink />Unlink from its video</button></> : undefined)
       : k ? simple('Section', k, [t('name', 'Name'), n('at', 'At', 0.1, 0)], ['update_marker', 'remove_marker'])
       : <ProjectPanel p={p} />}
   </aside>

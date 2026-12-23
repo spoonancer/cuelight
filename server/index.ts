@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { Readable } from 'node:stream'
 import { spawn } from 'node:child_process'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { access, mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises'
@@ -22,6 +24,8 @@ import { Work, type Task } from './work.ts'
 import { ChatGPT } from './chatgpt.ts'
 import { app, loadSettings, saveApp, saveSection, section, settingsSaved } from './settings.ts'
 import { SOUNDS } from './library.ts'
+import { Attachments, NOTHING, type Enclosed } from './attach.ts'
+import { voiceIn } from './voice.ts'
 import { Sound, type Item, type Placement } from './sound.ts'
 import { isMedia, Store, type Source } from './store.ts'
 import { countFrames, type Job } from './mux.ts'
@@ -44,14 +48,17 @@ function visit(name: string, step: string) {
   tell()
 }
 
-let round = 0, carrying = false
+let round = 0, carrying = false, reply = ''
 const working = () => helper().state.busy || carrying
 /** Runs one request to its real end. A reply that stops with steps left, or is cut off, is picked up again by itself. */
-async function converse(text: string, at: () => Context, quiet = '') {
+async function converse(text: string, at: () => Context, quiet = '', files: Enclosed = NOTHING) {
   const mine = ++round, h = helper(), before = h.state.messages.length
   carrying = true
+  // Carrying on with a request belongs to the same reply as its start.
+  if (!quiet || !reply) reply = randomUUID()
+  store.group = reply
   try {
-    await h.send(text, at(), quiet)
+    await h.send(text, at(), quiet, files)
     for (let turns = 0, idle = 0, drops = 0; turns < 6 && round === mine; turns++) {
       const cut = h.ended === 'failed'
       if (h.ended === 'stopped') break
@@ -64,14 +71,15 @@ async function converse(text: string, at: () => Context, quiet = '') {
       await h.send(work.nudge(cut), at(), cut ? 'Reconnected and carried on' : 'Carried on with the steps that were left')
       idle = work.done > done ? 0 : idle + 1
     }
-  } finally { if (round === mine) { carrying = false; work.drop(); tell() } }
+  } finally { if (round === mine) { carrying = false; store.group = ''; work.drop(); tell() } }
 }
-function halt() { round++; carrying = false; helper().stop(); work.drop(); tell() }
+function halt() { round++; carrying = false; store.group = ''; helper().stop(); work.drop(); tell() }
 function useModels() {
   assistant.choose(app.model, app.levels[`claude:${app.model}`] ?? '')
   const m = app.gptModel || gpt.state.models[0]?.id || ''; gpt.choose(app.gptModel, app.levels[`chatgpt:${m}`] ?? '')
 }
 const sound = new Sound(store, () => tellSound())
+const attached = new Attachments(store)
 const DIST = path.join(ROOT, 'web', 'dist')
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif', '.svg': 'image/svg+xml', '.flac': 'audio/flac', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.mov': 'video/quicktime' }
 
@@ -260,6 +268,8 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? '/', 'http://x'), at = `${req.method} ${url.pathname}`
   if (req.method === 'GET' || req.method === 'HEAD') {
     if (url.pathname.startsWith('/media/')) return sendFile(req, res, path.join(store.dir(), 'assets'), decodeURIComponent(url.pathname.slice(7)), 'max-age=31536000')
+    if (url.pathname.startsWith('/attached/')) { const f = attached.picture(decodeURIComponent(url.pathname.slice(10))); return f ? sendFile(req, res, f.dir, f.name, 'max-age=3600') : send(res, 404, { error: 'Not found' }) }
+    if (url.pathname.startsWith('/voice/')) { const a = store.project.assets.find(a => a.id === decodeURIComponent(url.pathname.slice(7)) && a.kind !== 'image'); return a ? send(res, 200, await voiceIn(path.join(store.dir(), 'assets', a.file)).catch(() => [])) : send(res, 404, { error: 'Not found' }) }
     if (url.pathname.startsWith('/library/')) { const f = sound.savedFile(decodeURIComponent(url.pathname.slice(9))); return f ? sendFile(req, res, SOUNDS, f, 'max-age=31536000') : send(res, 404, { error: 'Not found' }) }
     if (url.pathname.startsWith('/sound/')) { const f = await store.soundOf(decodeURIComponent(url.pathname.slice(7))); return f ? sendFile(req, res, path.dirname(f), path.basename(f), 'max-age=31536000') : send(res, 404, { error: 'Not found' }) }
     if (url.pathname.startsWith('/exports/')) return sendFile(req, res, EXPORTS, decodeURIComponent(url.pathname.slice(9)))
@@ -289,6 +299,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Disposition': 'attachment; filename="frame.png"' }); return res.end(await canvas.encode('png'))
     }
     case 'POST /api/assets': return send(res, 200, await upload(req, url.searchParams.get('name') ?? ''))
+    case 'POST /api/attach': return send(res, 200, await attached.add(req, (url.searchParams.get('name') ?? '').slice(-120)))
   }
   if (req.method !== 'POST') return send(res, 404, { error: 'Not found' })
   const b = await body(req)
@@ -296,8 +307,11 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     case 'POST /api/edit':
       if (!Array.isArray(b.edits)) throw new EditError('"edits" must be a list.')
       store.edit(b.edits, String(b.label ?? '').slice(0, 120), source(b.source)); return send(res, 200, { revision: store.revision })
-    case 'POST /api/undo': return send(res, 200, { entry: store.undo() })
-    case 'POST /api/redo': return send(res, 200, { entry: store.redo() })
+    case 'POST /api/attach/asset': return send(res, 200, await attached.fromProject(b.id))
+    case 'POST /api/attach/frame': { const t = Math.min(store.project.settings.duration, Math.max(0, Number(b.t) || 0)), { canvas } = await still(store.project, t, Math.min(1920, store.project.settings.width)); return send(res, 200, await attached.add(Readable.from([await canvas.encode('png')]), `The video at ${t.toFixed(2)}s.png`)) }
+    case 'POST /api/attach/use': return send(res, 200, await attached.use(b.id))
+    case 'POST /api/undo': return send(res, 200, { entry: store.undo(b.one === true) })
+    case 'POST /api/redo': return send(res, 200, { entry: store.redo(b.one === true) })
     case 'POST /api/projects/create': settled(); await store.create(String(b.name || 'Untitled').slice(0, 120), fresh()); return send(res, 200, { id: store.project.id })
     case 'POST /api/projects/open': settled(); await store.open(String(b.id)); return send(res, 200, { id: store.project.id })
     case 'POST /api/projects/rename': { const name = String(b.name ?? '').trim().slice(0, 120); if (!name) throw new EditError('Give the project a name.'); settled(); await store.rename(String(b.id), name); return send(res, 200, {}) }
@@ -317,7 +331,6 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     }
     case 'POST /api/assets/from-project': return send(res, 200, await store.importFrom(String(b.id), Array.isArray(b.assets) ? b.assets.map(String) : []))
     case 'POST /api/assets/svg': {
-      const { Readable } = await import('node:stream')
       return send(res, 200, await upload(Readable.from([Buffer.from(String(b.svg))]) as IncomingMessage, safeName(String(b.name || 'drawing')).replace(/\.svg$/i, '') + '.svg'))
     }
     case 'POST /api/settings': await change(b); return send(res, 200, {})
@@ -393,8 +406,10 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       if (again && !work.request) throw new EditError('There is nothing left to finish.')
       sound.newRequest()
       if (again) { await converse(work.nudge(true), where, 'Picked up where it stopped'); return send(res, 200, {}) }
+      const files = await attached.enclose((Array.isArray(b.files) ? b.files.slice(0, 10) : []).map(f => ({ id: f?.id, use: f?.use === true })))
+      if (working()) throw new EditError('The assistant is still working. Wait for it to finish, or stop it first.')
       const text = String(b.text ?? '').slice(0, 20000), left = text.trim() ? work.begin(text) : []
-      await converse(text, () => ({ ...scene(b), before: left.length ? `An earlier request was cut off with these steps left: ${left.join('; ')}. If the message below is about that work, call set_tasks with what is left and finish it.` : '' }))
+      await converse(text, () => ({ ...scene(b), before: left.length ? `An earlier request was cut off with these steps left: ${left.join('; ')}. If the message below is about that work, call set_tasks with what is left and finish it.` : '' }), '', files)
       return send(res, 200, {})
     }
     case 'POST /api/export': await startExport(b); return send(res, 200, exporting)
@@ -447,7 +462,7 @@ server.on('upgrade', (req, socket, head) => {
   sockets.handleUpgrade(req, socket, head, ws => { ws.on('error', () => {}); ws.send(JSON.stringify({ settings: app })); if (update) ws.send(JSON.stringify({ update })); ws.send(JSON.stringify({ folders: folderState() })); ws.send(snapshot()); ws.send(talk()); ws.send(JSON.stringify({ sound: sound.state })) })
 })
 const snapshot = () => JSON.stringify({ ...store.state(), exporting })
-const talk = () => JSON.stringify({ assistant: { ...helper().state, busy: working(), tasks: work.tasks, question: work.question, unfinished: !working() && !!work.request && work.left.length > 0, provider: app.provider, visitors: [...visitors.values()].filter(v => Date.now() - v.at < 75000).sort((a, b) => b.at - a.at) }, chatgpt: { ...gpt.state, messages: [] } })
+const talk = () => JSON.stringify({ assistant: { ...helper().state, busy: working(), tasks: work.tasks, group: working() ? '' : reply, question: work.question, unfinished: !working() && !!work.request && work.left.length > 0, provider: app.provider, visitors: [...visitors.values()].filter(v => Date.now() - v.at < 75000).sort((a, b) => b.at - a.at) }, chatgpt: { ...gpt.state, messages: [] } })
 let telling = false
 function tell() {
   if (gpt.connected ? !section('chatgpt') : section('chatgpt') && gpt.state.account === 'out' && !gpt.state.detail) void saveSection({ chatgpt: gpt.connected })
@@ -470,12 +485,12 @@ function broadcast() {
 }
 store.onChange = () => {
   // A conversation is about one project, so opening another starts fresh.
-  if (conversationFor && conversationFor !== store.project.id) { halt(); work.clear(); assistant.reset(); gpt.reset() }
+  if (conversationFor && conversationFor !== store.project.id) { halt(); work.clear(); assistant.reset(); gpt.reset(); reply = ''; void attached.clear() }
   conversationFor = store.project.id
   broadcast()
 }
 
-await loadSettings(); await loadFolders(); sound.loadPrefs(); await sound.loadLibrary(); useModels()
+await loadSettings(); await loadFolders(); sound.loadPrefs(); await sound.loadLibrary(); await attached.clear(); useModels()
 await store.openLatest()
 let update: Update | null = null
 // Looks shortly after opening, then a few times a day.

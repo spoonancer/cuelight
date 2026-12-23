@@ -7,7 +7,7 @@ import { Bot, Download, Camera, Expand, FolderOpen, Maximize2, Minimize2, Monito
 import { addLayer, appSettings, connect, current, dismiss, duplicatePicked, edit, enlarge, importFiles, keyName, notify, placeAsset, post, redo, removePicked, select, selectAll, setApp, setTool, subscribe, undo, useApp, useUpdate, useView } from './client.ts'
 import { assetUses } from '../../shared/edits.ts'
 import type { Asset } from '../../shared/schema.ts'
-import { loadFonts, mediaUrl, player, useMuted, usePlaying, useVolume } from './player.ts'
+import { loadFonts, mediaUrl, player, useMuted, usePlaying, useVolume, useSpeed } from './player.ts'
 import { Stage, STARTERS } from './stage.tsx'
 import { clock, ICONS, split, Timeline } from './timeline.tsx'
 import { addCamera, Inspector } from './inspector.tsx'
@@ -64,7 +64,7 @@ function DeleteFile({ id, remove, close }: { id: string; remove: (a: Asset) => v
 
 const fullscreen = () => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.querySelector('main')!.requestFullscreen().catch(() => notify('Full screen is not available here.', true)) }
 function Transport() {
-  const { project: p, big } = useView()!, [full, setFull] = useState(false), slide = useRef<HTMLInputElement>(null), bar = useRef<HTMLDivElement>(null), playing = usePlaying(), muted = useMuted(), loud = useVolume(), time = useRef<HTMLSpanElement>(null)
+  const { project: p, big } = useView()!, [full, setFull] = useState(false), slide = useRef<HTMLInputElement>(null), bar = useRef<HTMLDivElement>(null), playing = usePlaying(), speed = useSpeed(), muted = useMuted(), loud = useVolume(), time = useRef<HTMLSpanElement>(null)
   useEffect(() => { const f = () => { time.current!.textContent = clock(player.time); if (slide.current) slide.current.value = String(player.time) }; f(); return player.on(f) }, [big, full])
   useEffect(() => { const f = () => setFull(!!document.fullscreenElement); document.addEventListener('fullscreenchange', f); return () => document.removeEventListener('fullscreenchange', f) }, [])
   // In full screen the controls step aside while nothing is being touched.
@@ -78,7 +78,7 @@ function Transport() {
   return <div className="transport" ref={bar}>
     {(big || full) && <input ref={slide} type="range" className="seek" aria-label="Playhead" min={0} max={p.settings.duration} step={0.01} defaultValue={player.time} onChange={e => player.seek(+e.target.value)} />}
     <button className="icon" aria-label="Go to the start" title="Go to the start (Home)" onClick={() => player.seek(0)}><SkipBack /></button>
-    <button className="play" onClick={() => player.toggle()} title="Space">{playing ? <Pause /> : <Play />}{playing ? 'Pause' : 'Play'}</button>
+    <button className="play" onClick={() => player.toggle()} title="Space. J, K and L play backward, stop and play forward">{playing ? <Pause /> : <Play />}{playing ? speed === 1 ? 'Pause' : `${speed < 0 ? 'Back ' : ''}${Math.abs(speed)}×` : 'Play'}</button>
     <div className="loud"><button className="icon" aria-label={muted ? 'Turn sound on' : 'Turn sound off'} title={muted ? 'Turn sound on' : 'Turn sound off'} onClick={() => player.mute()}>{muted ? <VolumeX /> : loud < 0.5 ? <Volume1 /> : <Volume2 />}</button>
       <span><span><input type="range" aria-label="Volume" min={0} max={1} step={0.01} value={loud} style={{ '--v': loud } as CSSProperties} onChange={e => player.setVolume(+e.target.value)} /></span></span></div>
     <span className="time"><span ref={time}>0:00.00</span><small>{clock(p.settings.duration)}</small></span>
@@ -114,7 +114,7 @@ function ExportDialog({ close }: { close: () => void }) {
 }
 
 function App() {
-  const v = useView(), [exportOpen, setExport] = useState(false), [drop, setDrop] = useState(false), [soundTab, setSoundTab] = useState<SoundTab | null>(null), [settings, setSettings] = useState<SettingsPage | null>(null), app = useApp(), [browse, setBrowse] = useState(false), [drawing, setDrawing] = useState(false), [recording, setRecording] = useState(false), helper = app.assistant
+  const still = useRef(false), v = useView(), [exportOpen, setExport] = useState(false), [drop, setDrop] = useState(false), [soundTab, setSoundTab] = useState<SoundTab | null>(null), [settings, setSettings] = useState<SettingsPage | null>(null), app = useApp(), [browse, setBrowse] = useState(false), [drawing, setDrawing] = useState(false), [recording, setRecording] = useState(false), helper = app.assistant
   useEffect(() => { const f = (e: Event) => setSoundTab((e as CustomEvent).detail), g = (e: Event) => { setSoundTab(null); setExport(false); setBrowse(false); setSettings((e as CustomEvent).detail) }, h = () => { setSettings(null); setExport(false); setSoundTab(null); setBrowse(true) }, i = () => setDrawing(true), j = () => { setSettings(null); setBrowse(false); setSoundTab(null); setRecording(true) }; addEventListener('record', j); addEventListener('image', i); addEventListener('sound', f); addEventListener('settings', g); addEventListener('projects', h); return () => { removeEventListener('sound', f); removeEventListener('settings', g); removeEventListener('projects', h); removeEventListener('image', i); removeEventListener('record', j) } }, [])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -131,6 +131,9 @@ function App() {
       if (mod && k === 'a') return go(() => selectAll([...v.project.camera, ...v.project.layers, ...v.project.audio].map(x => x.id)))
       if (mod || e.altKey) return
       if (k === ' ') return go(() => player.toggle())
+      if (k === 'k') { if (!e.repeat) { still.current = true; player.pause() } return e.preventDefault() }
+      // Holding K turns the other two into single frames.
+      if (k === 'j' || k === 'l') return go(() => { const way = k === 'j' ? -1 : 1; if (still.current) player.step(way); else if (!e.repeat) player.shuttle(way) })
       if (k === 'arrowleft' || k === 'arrowright') return go(() => player.step((k === 'arrowleft' ? -1 : 1) * (e.shiftKey ? 10 : 1)))
       if (k === 'home') return go(() => player.seek(0))
       if (k === 'end') return go(() => player.seek(v.project.settings.duration))
@@ -141,9 +144,10 @@ function App() {
       if ((k === 'delete' || k === 'backspace') && v.picks.length) return go(() => removePicked(e.shiftKey))
     }
     // A clicked button would otherwise also be pressed by Space.
-    const up = (e: KeyboardEvent) => { if (e.key === ' ' && (e.target as HTMLElement).closest('button')) e.preventDefault() }
-    addEventListener('keydown', key); addEventListener('keyup', up)
-    return () => { removeEventListener('keydown', key); removeEventListener('keyup', up) }
+    const up = (e: KeyboardEvent) => { if (e.key.toLowerCase() === 'k') still.current = false; if (e.key === ' ' && (e.target as HTMLElement).closest('button')) e.preventDefault() }
+    const away = () => { still.current = false }
+    addEventListener('keydown', key); addEventListener('keyup', up); addEventListener('blur', away)
+    return () => { removeEventListener('keydown', key); removeEventListener('keyup', up); removeEventListener('blur', away) }
   }, [])
   const update = useUpdate()
   if (!v) return <p className="boot">Connecting to Cuelight</p>
@@ -153,7 +157,7 @@ function App() {
     <header className="top">
       {ownBar && <button className="icon" aria-label="Menu" title="Menu" onClick={() => post('/api/menu').catch(() => {})}><Menu /></button>}
       <strong><i />Cuelight</strong><button className="project" title={`All projects (${keyName('O')})`} onClick={openProjects}><LayoutGrid /><span>{v.project.settings.name}</span></button>
-      <button className="icon" aria-label="Undo" title={`Undo ${last?.label ?? ''} (${keyName('Z')})`} disabled={!v.canUndo} onClick={undo}><Undo2 /></button>
+      <button className="icon" aria-label="Undo" title={`Undo ${last?.group && v.log.at(-2)?.group === last.group ? "everything from the assistant's last reply" : last?.label ?? ''} (${keyName('Z')})`} disabled={!v.canUndo} onClick={undo}><Undo2 /></button>
       <button className="icon" aria-label="Redo" title={`Redo (${isRedo})`} disabled={!v.canRedo} onClick={redo}><Redo2 /></button>
       <span className="last" role="status">{last?.source === 'claude' && <Sparkles />}{last ? `${last.source === 'claude' ? 'Assistant: ' : ''}${last.label}` : ''}</span>
       <span className={v.connected && !v.saveError ? 'saved' : 'saved bad'}>{!v.connected ? 'Server stopped. Reconnecting' : v.saveError || 'Saved'}</span>

@@ -9,7 +9,7 @@ import { FROM_HDR, guess, probe, run } from './ffmpeg.ts'
 import { PROJECTS, safeName } from './paths.ts'
 
 export type Source = 'you' | 'claude'
-export type LogEntry = { id: number; label: string; source: Source }
+export type LogEntry = { id: number; label: string; source: Source; group?: string }
 type Step = { project: Project; entry: LogEntry }
 
 const IMAGES = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.svg'])
@@ -38,6 +38,8 @@ export class Store {
   /** Set while projects are being moved, when nothing may change. */
   locked = false
   #importing = 0
+  /** Names the reply the assistant is giving, so everything it changes can be undone together. */
+  group = ''
   get importing() { return this.#importing > 0 }
   onChange: () => void = () => {}
 
@@ -123,7 +125,7 @@ export class Store {
   #free() { if (this.locked) throw new EditError('Projects are being moved. Try again in a moment.') }
   #commit(next: Project, label: string, source: Source) {
     this.#free()
-    this.#past.push({ project: this.project, entry: { id: ++this.#n, label, source } })
+    this.#past.push({ project: this.project, entry: { id: ++this.#n, label, source, ...(this.group && source === 'claude' ? { group: this.group } : {}) } })
     if (this.#past.length > 300) this.#past.shift()
     this.#future = []
     this.project = next; this.revision++
@@ -133,21 +135,24 @@ export class Store {
     if (!edits.length) return
     this.#commit(applyEdits(this.project, edits), label || 'Edit', source)
   }
-  undo() {
+  /** Takes back one step, or everything one reply of the assistant changed, unless only one is asked for. */
+  undo(one = false) {
     this.#free()
-    const s = this.#past.pop()
-    if (!s) return null
-    this.#future.push({ project: this.project, entry: s.entry })
-    this.project = s.project; this.revision++; this.#save(); this.onChange()
-    return s.entry
+    if (!this.#past.length) return null
+    const { group } = this.#past.at(-1)!.entry
+    let s: Step, steps = 0
+    do { s = this.#past.pop()!; this.#future.push({ project: this.project, entry: s.entry }); this.project = s.project; steps++ } while (!one && group && this.#past.at(-1)?.entry.group === group)
+    this.revision++; this.#save(); this.onChange()
+    return { ...s.entry, steps }
   }
-  redo() {
+  redo(one = false) {
     this.#free()
-    const s = this.#future.pop()
-    if (!s) return null
-    this.#past.push({ project: this.project, entry: s.entry })
-    this.project = s.project; this.revision++; this.#save(); this.onChange()
-    return s.entry
+    if (!this.#future.length) return null
+    const { group } = this.#future.at(-1)!.entry
+    let s: Step, steps = 0
+    do { s = this.#future.pop()!; this.#past.push({ project: this.project, entry: s.entry }); this.project = s.project; steps++ } while (!one && group && this.#future.at(-1)?.entry.group === group)
+    this.revision++; this.#save(); this.onChange()
+    return { ...s.entry, steps }
   }
 
   /** Copies a file into the project, converting it to something both the browser and the exporter read well. */

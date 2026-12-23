@@ -208,6 +208,8 @@ export const audioSchema = z.strictObject({
   offset: pos.default(0).describe('seconds skipped at the beginning of the file'),
   duration: num.min(0.05).max(7200),
   volume: num.min(0).max(4).default(1),
+  voice: z.boolean().default(false).describe('someone is speaking in it'),
+  duck: num.min(0).max(40).default(0).describe('for music: how many decibels quieter it gets while someone speaks, in a clip with voice on or in the sound of a video. 14 suits most; 0 is off'),
   fadeIn: pos.default(0),
   fadeOut: pos.default(0),
 })
@@ -246,7 +248,7 @@ export const settingsSchema = z.strictObject({
 })
 
 /** Raise this when saved projects change shape, and add the step to `upgrade` in edits.ts. */
-export const FORMAT = 3
+export const FORMAT = 4
 export const projectSchema = z.strictObject({
   version: z.literal(FORMAT),
   id,

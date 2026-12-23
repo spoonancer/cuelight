@@ -4,6 +4,7 @@ import http from 'node:http'
 import https from 'node:https'
 import os from 'node:os'
 import path from 'node:path'
+import { DUCK } from '../shared/duck.ts'
 import { EditError } from '../shared/edits.ts'
 import { EFFECT_MODELS, EFFECT_SECONDS, estimate, letters, modelFor, MUSIC_MODELS, MUSIC_SECONDS, rateKey, remaining, savedMatch, soundKey, type SavedSound, type SoundModel, type SoundPrefs, type SoundRequest, type SoundState, type Voice } from '../shared/sound.ts'
 import type { Asset } from '../shared/schema.ts'
@@ -23,7 +24,9 @@ const local = process.env.CUELIGHT_ELEVENLABS ?? '', API = /^http:\/\/127\.0\.0\
 const FALLBACK: SoundModel[] = [['eleven_v4', 'Eleven v4', 1, 10000], ['eleven_v4_turbo', 'Eleven v4 Turbo', 0.5, 10000], ['eleven_v3', 'Eleven v3', 1, 5000], ['eleven_multilingual_v2', 'Multilingual v2', 1, 10000]]
   .map(([id, name, rate, maxText]) => ({ id, name, rate, maxText, description: '' }) as SoundModel)
 const DEFAULTS: SoundPrefs = { effectModel: EFFECT_MODELS[0].id, musicModel: MUSIC_MODELS[0].id, speechModel: 'eleven_v4', voice: '', autoEffects: true, cap: 5000 }
-const clip = (asset: Asset, name: string, at: Placement) => { const len = asset.duration ?? 1; return { op: 'add_audio', clip: { assetId: asset.id, name, start: Math.max(0, at.start), duration: Math.max(0.05, Math.min(len, at.duration ?? len)), volume: at.volume ?? 1, fadeIn: at.fadeIn ?? 0, fadeOut: at.fadeOut ?? 0 } } }
+/** Speech is marked as such, and music gets out of its way. */
+const manners = (kind: string) => kind === 'speech' ? { voice: true } : kind === 'music' ? { duck: DUCK } : {}
+const clip = (asset: Asset, name: string, at: Placement, kind: string) => { const len = asset.duration ?? 1; return { op: 'add_audio', clip: { assetId: asset.id, name, start: Math.max(0, at.start), duration: Math.max(0.05, Math.min(len, at.duration ?? len)), volume: at.volume ?? 1, fadeIn: at.fadeIn ?? 0, fadeOut: at.fadeOut ?? 0, ...manners(kind) } } }
 const KINDS = { effect: 'sound effect', music: 'music', speech: 'voiceover' }
 
 export class Sound {
@@ -60,9 +63,9 @@ export class Sound {
   async #borrow(s: SavedSound) { return this.#store.project.assets.find(a => a.library === s.id) ?? await this.#store.importFile(this.#library.file(s), `${safeName(s.name, 'Sound')}${path.extname(s.file)}`, s.id) }
   /** Places kept sounds on the timeline as one step. This never costs credits and works without a key. */
   async place(items: { id: string; at: Placement[] }[], label: string, source: 'you' | 'claude') {
-    const wanted = items.map(i => ({ ...i, saved: this.#library.find(i.id) })), out: { name: string; asset: Asset; at: Placement[] }[] = []
-    for (const w of wanted) out.push({ name: w.saved.name, asset: await this.#borrow(w.saved), at: w.at })
-    const edits = out.flatMap(o => o.at.map(at => clip(o.asset, o.name, at)))
+    const wanted = items.map(i => ({ ...i, saved: this.#library.find(i.id) })), out: { name: string; asset: Asset; at: Placement[]; kind: string }[] = []
+    for (const w of wanted) out.push({ name: w.saved.name, asset: await this.#borrow(w.saved), at: w.at, kind: w.saved.kind })
+    const edits = out.flatMap(o => o.at.map(at => clip(o.asset, o.name, at, o.kind)))
     if (edits.length) this.#store.edit(edits, label, source)
     return { sounds: out.map(o => ({ name: o.name, assetId: o.asset.id, seconds: Math.round((o.asset.duration ?? 0) * 100) / 100 })), creditsUsed: 0 }
   }
@@ -199,7 +202,7 @@ export class Sound {
     })))
     const good = out.filter(o => o.asset)
     if (good.some(o => !o.fromLibrary)) await this.#credits()
-    const edits = good.flatMap(o => (o.item.at ?? []).map(at => clip(o.asset!, o.name, at)))
+    const edits = good.flatMap(o => (o.item.at ?? []).map(at => clip(o.asset!, o.name, at, o.item.kind)))
     if (edits.length) this.#store.edit(edits, label, source)
     if (items.length === 1 && out[0].error) throw new EditError(out[0].error)
     return { sounds: out.map(({ asset, name, credits, error, fromLibrary }) => error ? { name, error } : { name, assetId: asset!.id, seconds: Math.round((asset!.duration ?? 0) * 100) / 100, credits, ...(fromLibrary ? { fromLibrary } : {}) }), creditsUsed: good.reduce((n, o) => n + (o.credits ?? 0), 0), creditsLeft: remaining(this.state) }

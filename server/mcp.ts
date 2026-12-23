@@ -120,7 +120,7 @@ server.registerTool('create_sound_effects', {
 }, async ({ label, effects }) => say(text(await call('/api/sound/generate', { label, source: 'claude', items: effects.map(({ prompt, ...e }) => ({ kind: 'effect', text: prompt, ...e })) }))))
 server.registerTool('create_music', {
   title: 'Make music', description: 'Generates a music track with ElevenLabs and places it. Only when the user asked for music. Costs roughly 900 credits per minute.',
-  inputSchema: { label: short, name: z.string().max(60), prompt: z.string().min(1).max(4000).describe('genre, mood, instruments, tempo and how it develops. Don\'t name artists or songs'), seconds: z.number().min(3).max(600), instrumental: z.boolean().default(true), start: z.number().min(0).default(0), volume: level.default(0.25).describe('0.12 to 0.2 under speech, 0.25 to 0.5 alone'), ...fades }, annotations: spends,
+  inputSchema: { label: short, name: z.string().max(60), prompt: z.string().min(1).max(4000).describe('genre, mood, instruments, tempo and how it develops. Don\'t name artists or songs'), seconds: z.number().min(3).max(600), instrumental: z.boolean().default(true), start: z.number().min(0).default(0), volume: level.default(0.25).describe('0.25 to 0.4. It gets quieter by itself while someone speaks'), ...fades }, annotations: spends,
 }, async ({ label, name, prompt, seconds, instrumental, start, volume, fadeIn, fadeOut = 1.5 }) => say(text(await call('/api/sound/generate', { label, source: 'claude', items: [{ kind: 'music', text: prompt, name, seconds, instrumental, at: [{ start, volume, fadeIn, fadeOut }] }] }))))
 server.registerTool('create_voiceover', {
   title: 'Make a voiceover', description: 'Speaks text with ElevenLabs and places it. Only when the user asked for a voiceover. Costs about 1 credit per character. Send one line per part of the video, so each can start with its scene. Uses the user\'s chosen voice and model unless they asked for another. Returns each length in seconds: check that lines don\'t overlap, then move them or the scenes to fit.',
@@ -132,6 +132,10 @@ if (BUILT_IN) {
     title: 'Keep your list of steps', description: 'Your list of steps for this request, shown to the user as progress. Send the whole list each time. Call it before the first edit of anything bigger than a small change, and again whenever a step is finished. Cuelight sends you back to work if you stop with steps left.',
     inputSchema: { tasks: z.array(z.object({ text: z.string().min(1).max(100).describe('a few plain words, such as "Animate the landing"'), state: z.enum(['todo', 'doing', 'done']) })).max(20) }, annotations: write,
   }, async a => { await call('/api/assistant/tasks', a); const left = a.tasks.filter(t => t.state !== 'done').length; return say(text(left ? `${left} left. Keep going.` : 'All done.')) })
+  server.registerTool('use_attachment', {
+    title: 'Use an attached file', description: 'Adds a file the user attached for you to look at to the project\'s files, and returns its asset. Only when the user wants the file itself in the video.',
+    inputSchema: { id: z.string().describe('the attachment\'s id, such as att-1a2b3c4d') }, annotations: write,
+  }, async a => say(text(await call('/api/attach/use', a))))
   server.registerTool('ask_user', {
     title: 'Ask the user', description: 'Asks the user one question and waits for the answer. Use it before building when the request leaves open something that changes the whole result, or when only the user can decide. The user can always type their own answer instead of choosing.',
     inputSchema: { question: z.string().min(1).max(300), options: z.array(z.object({ label: z.string().min(1).max(60), detail: z.string().max(140).default('').describe('what choosing it means') })).max(6).default([]).describe('two to four choices, the one you would pick first'), many: z.boolean().default(false).describe('true if several can be chosen') }, annotations: read,
@@ -144,7 +148,7 @@ server.registerTool('import_file', {
 }, async a => say(text(await call('/api/assets/path', a))))
 
 server.registerTool('undo', { title: 'Undo or redo', description: 'Steps back through the shared history. The latest step may be the user\'s own, so check recentChanges first.', inputSchema: { redo: z.boolean().default(false) }, annotations: write },
-  async ({ redo }) => { const r = await call<{ entry: { label: string; source: string } | null }>(redo ? '/api/redo' : '/api/undo', {}); return say(text(r.entry ? `${redo ? 'Redid' : 'Undid'} "${r.entry.label}" (${r.entry.source})` : 'Nothing to change.')) })
+  async ({ redo }) => { const r = await call<{ entry: { label: string; source: string } | null }>(redo ? '/api/redo' : '/api/undo', { one: true }); return say(text(r.entry ? `${redo ? 'Redid' : 'Undid'} "${r.entry.label}" (${r.entry.source})` : 'Nothing to change.')) })
 
 server.registerTool('export_video', {
   title: 'Export the video', description: 'Starts an export and returns at once; the file goes in the exports folder and never replaces an older one. Call export_status for progress.',

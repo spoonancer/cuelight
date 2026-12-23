@@ -4,6 +4,8 @@ import path from 'node:path'
 import type { LayerOf, Project } from '../shared/schema.ts'
 import { endOf } from '../shared/motion.ts'
 import { silent } from '../shared/tracks.ts'
+import { duckFormula, duckPoints, speech, spokenFiles, type Span } from '../shared/duck.ts'
+import { voiceIn } from './voice.ts'
 import { assetPath } from './env.ts'
 import type { Encoder } from './ffmpeg.ts'
 
@@ -11,17 +13,21 @@ export type Job = { project: Project; from: number; to: number; quality: number;
 export const countFrames = (job: Job) => Math.max(1, Math.round((job.to - job.from) * job.project.settings.fps))
 
 /** Every sound on the timeline, mixed into one filter graph and then cut to the exported section. */
-function sound(p: Project, from: number, length: number) {
+async function sound(p: Project, from: number, length: number) {
+  const heard = new Map<string, Span[]>(await Promise.all(spokenFiles(p).map(async (id): Promise<[string, Span[]]> => [id, await voiceIn(assetPath(p, p.assets.find(a => a.id === id)!.file)).catch(() => [])])))
+  const spans = heard.size ? speech(p, id => heard.get(id)) : []
   const clips = [
-    ...p.audio.filter(c => !silent(p, c)).map(c => ({ ...c, speed: 1 })),
+    ...p.audio.filter(c => !silent(p, c)).map(c => ({ ...c, speed: 1, low: duckPoints(c, spans) })),
     ...p.layers.filter((l): l is LayerOf<'video'> => l.type === 'video' && !l.hidden && !silent(p, l) && l.volume > 0)
-      .map(l => ({ assetId: l.assetId, start: l.start, offset: l.trim * l.speed, duration: endOf(p, l) - l.start, volume: l.volume, fadeIn: 0, fadeOut: 0, speed: l.speed })),
+      .map(l => ({ assetId: l.assetId, start: l.start, offset: l.trim * l.speed, duration: endOf(p, l) - l.start, volume: l.volume, fadeIn: 0, fadeOut: 0, speed: l.speed, low: [] as ReturnType<typeof duckPoints> })),
   ].flatMap(c => { const a = p.assets.find(a => a.id === c.assetId); return a && (a.kind === 'audio' || a.hasAudio) && c.duration > 0 && c.start < from + length && c.start + c.duration > from ? [{ c, file: assetPath(p, a.file) }] : [] })
   if (!clips.length) return null
   const graph = clips.map(({ c }, i) => {
     const f = [`atrim=start=${c.offset}:duration=${c.duration * c.speed}`, 'asetpts=PTS-STARTPTS']
     for (let s = c.speed; Math.abs(s - 1) > 1e-6;) { const k = Math.min(2, Math.max(0.5, s)); f.push(`atempo=${k}`); s /= k }
     f.push('aresample=48000', 'aformat=channel_layouts=stereo', `volume=${c.volume}`)
+    // Short pieces, so the change in loudness is smooth.
+    if (c.low.length) f.push('asetnsamples=n=256:p=0', `volume='${duckFormula(c.low)}':eval=frame`)
     if (c.fadeIn) f.push(`afade=t=in:d=${c.fadeIn}`)
     if (c.fadeOut) f.push(`afade=t=out:st=${Math.max(0, c.duration - c.fadeOut)}:d=${c.fadeOut}`)
     f.push(`adelay=${Math.round(c.start * 1000)}:all=1`)
@@ -36,7 +42,7 @@ function sound(p: Project, from: number, length: number) {
  * already encoded, and only have to be put in the file.
  */
 export async function fileArgs(job: Job, tmp: string, input: string[], ready = false) {
-  const total = countFrames(job), length = total / job.project.settings.fps, mix = sound(job.project, job.from, length), args = ['-v', 'error', '-y', ...input]
+  const total = countFrames(job), length = total / job.project.settings.fps, mix = await sound(job.project, job.from, length), args = ['-v', 'error', '-y', ...input]
   for (const f of mix?.files ?? []) args.push('-i', f)
   if (mix) { const script = path.join(tmp, 'mix.txt'); await writeFile(script, mix.graph); args.push('-filter_complex_script', script, '-map', '0:v', '-map', '[mix]') }
   const matrix = 'scale=out_color_matrix=bt709:out_range=tv'

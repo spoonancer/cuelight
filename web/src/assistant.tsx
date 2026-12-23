@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { ArrowUp, Check, Circle, CircleAlert, Download, LoaderCircle, LogIn, Play, RotateCcw, Square, X } from 'lucide-react'
+import { ArrowUp, Check, Circle, CircleAlert, Download, LoaderCircle, LogIn, Play, RotateCcw, Square, X, Camera, Paperclip, Undo2 } from 'lucide-react'
 import type { AssistantState, Limit, Part } from '../../server/assistant.ts'
-import { chat, notify, post, setApp, subscribe, useApp, useGpt, useView, type Talk } from './client.ts'
+import { chat, notify, post, setApp, subscribe, useApp, useGpt, undo, useView, type Talk } from './client.ts'
 import type { Question } from '../../server/work.ts'
 import { clock } from './timeline.tsx'
 import { OtherApps } from './others.tsx'
 import { player } from './player.ts'
+import { Chips, Thumb, useChips } from './attach.tsx'
 
 const IDEAS = ['Build a 15 second intro where a terminal opens, runs a command and the mouse closes it', 'Zoom in on what I have selected', 'Look at the whole video and tell me what feels slow']
 const LEVEL: Record<string, string> = { none: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
@@ -18,6 +19,7 @@ function rich(s: string): ReactNode[] {
 }
 function PartView({ part }: { part: Part }) {
   if (part.kind === 'text') return <>{part.text.trim().split(/\n{2,}/).map((p, i) => <p key={i}>{rich(p)}</p>)}</>
+  if (part.kind === 'file') return <div className="sent"><Thumb file={part.file} /><span>{part.file.name}</span></div>
   const { label, state } = part.step
   if (!label) return null
   return <div className={`step ${state}`}>{state === 'running' ? <LoaderCircle className="spin" /> : state === 'done' ? <Check /> : <X />}{label}</div>
@@ -115,7 +117,7 @@ export function Gauge({ s }: { s: AssistantState }) {
 }
 
 export function AssistantPanel() {
-  const s = useSyncExternalStore(subscribe, chat), { project: p, selected, picks } = useView()!, [text, setText] = useState(''), log = useRef<HTMLDivElement>(null), time = useRef<HTMLSpanElement>(null)
+  const s = useSyncExternalStore(subscribe, chat), { project: p, selected, picks, log: history } = useView()!, att = useChips(p.id), [over, setOver] = useState(false), pick = useRef<HTMLInputElement>(null), [text, setText] = useState(''), log = useRef<HTMLDivElement>(null), time = useRef<HTMLSpanElement>(null)
   const asked = useRef(''), stick = useRef(true), [fresh, setFresh] = useState(false)
   useEffect(() => { if (s && asked.current !== s.provider) { asked.current = s.provider; if (s.account === 'checking' && s.provider !== 'other') void run('check') } }, [s])
   useEffect(() => { if (stick.current && log.current) log.current.scrollTop = log.current.scrollHeight }, [s])
@@ -124,26 +126,35 @@ export function AssistantPanel() {
   if (s.provider === 'other') return <aside className="assistant" aria-label="Assistant"><header aria-label="Assistant"><ProviderSwitch /></header><div className="log"><OtherApps /></div></aside>
   const ready = s.account === 'plan', layer = p.layers.find(l => l.id === selected)
   const where = { selected: picks.length > 1 ? picks : selected, playhead: player.time }
-  const send = (t = text) => { if (!t.trim() || (s.busy && !s.question)) return; stick.current = true; setText(''); if (s.question) return void run('answer', { id: s.question.id, text: t }); void run('send', { text: t, selected: picks.length > 1 ? picks : selected, playhead: player.time }) }
-  return <aside className="assistant" aria-label="Assistant">
+  const attachable = ready && !s.question, waiting = att.chips.some(c => c.busy)
+  const send = async (t = text) => {
+    if ((!t.trim() && !att.chips.length) || (s.busy && !s.question) || (waiting && !s.question)) return; stick.current = true; setText(''); if (s.question) return void run('answer', { id: s.question.id, text: t }); const files = att.chips.map(c => ({ id: c.id, use: c.use })); att.clear(); void run('send', { ...where, text: t.trim() ? t : files.length > 1 ? 'Look at these and tell me how you would use them.' : 'Look at this and tell me how you would use it.', files })
+  }
+  const takes = (e: React.DragEvent) => attachable && (e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes('application/x-cuelight-file'))
+  return <aside className={over ? 'assistant over' : 'assistant'} aria-label="Assistant" onDragOver={e => { if (!takes(e)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; setOver(true) }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false) }}
+    onDrop={e => { if (!takes(e)) return; e.preventDefault(); e.stopPropagation(); setOver(false); const id = e.dataTransfer.getData('application/x-cuelight-file'), a = p.assets.find(a => a.id === id); if (a) att.asset(a.id, a.name); else att.files(e.dataTransfer.files) }}>
+    {over && <div className="here">Drop to attach to your message</div>}
     <header aria-label="Assistant"><ProviderSwitch />{ready && <small title={s.detail && `Your ${s.detail} plan`}>{s.detail && `${s.detail} plan`}</small>}
       <button className="icon" title="New conversation" aria-label="New conversation" disabled={!s.messages.length} onClick={() => s.busy ? setFresh(true) : run('new')}><RotateCcw /></button></header>
     {fresh && <StopFirst who={called(s.provider)} act="Stop and start over" stay={() => setFresh(false)} go={() => { setFresh(false); void run('new') }}>A new conversation stops this request. What's been done so far stays in your video.</StopFirst>}
     {ready && <Gauge s={s} />}
     <div className="log" ref={log} onScroll={e => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 }}>
       {!ready && !s.busy && <Account s={s} />}
-      {ready && !s.messages.length && <div className="gate"><h3>What should happen on screen?</h3><p>Ask for a scene, a change or an opinion. You'll see each edit as it's made, and you can undo it.</p>{IDEAS.map(i => <button key={i} className="idea" onClick={() => send(i)}>{i}</button>)}</div>}
+      {ready && !s.messages.length && <div className="gate"><h3>What should happen on screen?</h3><p>Ask for a scene, a change or an opinion. You'll see each edit as it's made, and you can undo it.</p>{IDEAS.map(i => <button key={i} className="idea" onClick={() => void send(i)}>{i}</button>)}</div>}
       {s.messages.map(m => <div key={m.id} className={`msg ${m.role}`}>{m.parts.map((x, i) => <PartView key={i} part={x} />)}</div>)}
       {s.busy && !s.question && !s.messages.at(-1)?.parts.length && <p className="hint" role="status">Starting {s.provider === 'chatgpt' ? 'ChatGPT' : 'Claude'}</p>}
       {s.question && <Ask key={s.question.id} q={s.question} />}
+      {!s.busy && !!s.group && history.at(-1)?.group === s.group && <button className="takeback" title="Takes back everything the assistant changed in its last reply" onClick={undo}><Undo2 />Undo this reply's changes</button>}
       {s.notice && <div className="limit" role="alert"><CircleAlert /><p>{s.notice.text}</p></div>}
     </div>
     {ready && <Steps s={s} />}
     {ready && s.unfinished && <div className="resume"><button className="primary" onClick={() => { stick.current = true; void run('continue', where) }}><Play />Continue where it stopped</button></div>}
-    {ready && <form onSubmit={e => { e.preventDefault(); send() }}>
-      <textarea aria-label="Message" placeholder={s.question ? 'Type your own answer' : 'Describe an edit'} rows={3} value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
-      <div><span className="sees" title="Sent with your message"><span ref={time} />{picks.length > 1 ? `, ${picks.length} items` : layer && `, ${layer.name || layer.id}`}</span>
-                {s.busy && !(s.question && text.trim()) ? <button type="button" aria-label="Stop" title="Stop" onClick={() => run('stop')}><Square /></button> : <button className="primary" aria-label="Send" title="Send" disabled={!text.trim()}><ArrowUp /></button>}</div>
+    {ready && <form onSubmit={e => { e.preventDefault(); void send() }}>
+      {!s.question && <Chips {...att} />}
+      <textarea aria-label="Message" placeholder={s.question ? 'Type your own answer' : 'Describe an edit'} rows={3} value={text} onChange={e => setText(e.target.value)} onPaste={e => { const f = [...e.clipboardData.files]; if (f.length && attachable) { e.preventDefault(); att.files(f) } }} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() } }} />
+      <div>{attachable && <><button type="button" className="icon" aria-label="Attach files" title="Attach files. You can also paste or drop them here" onClick={() => pick.current!.click()}><Paperclip /></button><input ref={pick} type="file" multiple hidden accept="image/*,audio/*,video/*,.mkv,.txt,.md,.srt,.vtt,.csv,.json" onChange={e => { att.files(e.target.files ?? []); e.target.value = '' }} />
+        <button type="button" className="icon" aria-label="Attach this frame" title="Attach the frame at the playhead" onClick={att.frame}><Camera /></button></>}<span className="sees" title="Sent with your message"><span ref={time} />{picks.length > 1 ? `, ${picks.length} items` : layer && `, ${layer.name || layer.id}`}</span>
+                {s.busy && !(s.question && text.trim()) ? <button type="button" aria-label="Stop" title="Stop" onClick={() => run('stop')}><Square /></button> : <button className="primary" aria-label="Send" title="Send" disabled={s.question ? !text.trim() : waiting || (!text.trim() && !att.chips.length)}><ArrowUp /></button>}</div>
       <div className="pick"><ModelPicker s={s} /></div>
     </form>}
   </aside>

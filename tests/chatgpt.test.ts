@@ -1,4 +1,5 @@
 // ChatGPT inside Cuelight: OpenAI's real engine against a stand-in for its servers. Only a plan's included usage may be used.
+import { createCanvas, loadImage } from '@napi-rs/canvas'
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -45,6 +46,17 @@ test('an image goes into Files', async () => {
   const { status, data } = await post('/api/image', { prompt: 'a red apple', name: 'Apple', shape: 'wide' })
   assert.equal(status, 200, data.error); assert.deepEqual([data.kind, data.name, data.width], ['image', 'Apple.png', 320])
   assert.ok((await (await fetch(`${BASE}/api/state`)).json()).project.assets.some((a: { id: string }) => a.id === data.id))
+})
+test('an attached picture and text reach the model with the message', async () => {
+  const c = createCanvas(1600, 800); c.getContext('2d').fillRect(0, 0, 1600, 800); const at = asked().length
+  const add = async (name: string, body: BodyInit) => (await (await fetch(`${BASE}/api/attach?name=${name}`, { method: 'POST', body })).json()).id
+  const files = [{ id: await add('look.png', await c.encode('png') as unknown as BodyInit) }, { id: await add('script.md', 'Say hello') }]
+  void post('/api/assistant/send', { text: 'Match this', files }); await until(() => state.busy, 'starts'); await until(() => !state.busy, 'ends'); assert.equal(state.notice, null)
+  const said = asked()[at].body.input.filter((i: { role?: string }) => i.role === 'user').at(-1).content as { type: string; text?: string; image_url?: string }[]
+  const picture = said.find(p => p.type === 'input_image')!; assert.match(picture.image_url!, /^data:image\/\w+;base64,/)
+  assert.equal((await loadImage(Buffer.from(picture.image_url!.split(',')[1], 'base64'))).width, 1280)
+  const words = said.map(p => p.text ?? '').join(''); assert.match(words, /ONLY LOOK AT IT/); assert.match(words, /Say hello/); assert.match(words, /Match this/)
+  assert.deepEqual(state.messages.at(-2)!.parts.map(p => p.kind), ['file', 'file', 'text'])
 })
 test('images the assistant asks for can be turned off, and are only for when code will not do', async () => {
   const n = asked().length; await post('/api/settings', { aiImages: false })

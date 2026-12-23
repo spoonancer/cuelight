@@ -11,7 +11,7 @@ if (args[0] === 'auth') {
   say(mode === 'out' ? { loggedIn: false, authMethod: 'none' } : mode === 'key' ? { loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty' } : { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'max' })
   process.exit(mode === 'out' ? 1 : 0)
 }
-if (args.includes('--input-format')) {
+if (args.includes('--input-format') && !args.includes('--mcp-config')) {
   const limit = (utilization: number, resets_at: string) => ({ utilization, resets_at })
   const answer = (request_id: string, response: object) => say({ type: 'control_response', response: { subtype: 'success', request_id, response } })
   for await (const line of createInterface({ input: process.stdin })) {
@@ -21,7 +21,7 @@ if (args.includes('--input-format')) {
   }
   process.exit(0)
 }
-const input = readFileSync(0, 'utf8')
+let input = ''; for await (const d of process.stdin.setEncoding('utf8')) input += d
 writeFileSync(path.join(dir, 'seen.json'), JSON.stringify({ args, input, env: Object.keys(process.env) }))
 say({ type: 'system', subtype: 'init', session_id: 'session-1', apiKeySource: mode === 'sneaky' ? 'ANTHROPIC_API_KEY' : 'none' })
 if (mode === 'plan') say({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.21, resetsAt: 1798890600 } })
@@ -45,6 +45,10 @@ if (mode === 'stuck') { await c.callTool({ name: 'set_tasks', arguments: { tasks
 if (mode === 'ask') {
   const q = await c.callTool({ name: 'ask_user', arguments: { question: 'Which style?', options: [{ label: 'Dark' }, { label: 'Light', detail: 'Bright and airy' }] } }) as { content: { text: string }[] }
   block(); delta(q.content[0].text); say({ type: 'result', subtype: 'success', is_error: false, result: '' }); await c.close(); process.exit(0)
+}
+if (mode === 'many') {
+  for (const id of ['a', 'b', 'c']) await c.callTool({ name: 'edit_project', arguments: { label: `Add ${id}`, edits: [{ op: 'add_layer', layer: { id: `many-${id}`, type: 'text', text: id } }] } })
+  block(); delta('Added three.'); say({ type: 'result', subtype: 'success', is_error: false, result: '' }); await c.close(); process.exit(0)
 }
 block(); delta('Adding '); delta('a title.')
 const edit = { label: 'Add a title', edits: [{ op: 'add_layer', layer: { id: 'from-claude', type: 'text', text: 'Hi' } }] }

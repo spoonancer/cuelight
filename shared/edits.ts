@@ -67,6 +67,8 @@ const STEPS: Record<number, (p: Saved) => Saved> = {
     return { ...p, tracks: [...make('video', rows), ...make('audio', lanes)], audio: audio.map(c => ({ ...c, track: `a-${lanes.get(c.id)! + 1}`, link: '' })),
       layers: layers.map(l => ({ ...l, track: `v-${rows.get(l.id)! + 1}` })).sort((a, b) => rows.get(a.id)! - rows.get(b.id)!) }
   },
+  // Before this, music had no way to know which sounds are speech. Sound separated from a video always was what someone filmed.
+  3: p => ({ ...p, audio: ((p.audio ?? []) as { link?: string }[]).map(c => ({ ...c, voice: !!c.link, duck: 0 })) }),
 }
 export const formatOf = (value: unknown) => { const v = (value as Saved | null)?.version; return typeof v === 'number' ? v : 0 }
 export function upgrade(value: unknown): unknown {
@@ -292,7 +294,7 @@ function applyOne(p: Project, e: Edit): Project {
       if (l.speed !== 1) throw new EditError('only a video at normal speed can have its sound separated. Set its speed to 1 first')
       const long = Math.min(endOf(p, l) - l.start, (a.duration ?? 7200) - l.trim)
       if (long < 0.05) throw new EditError(`layer "${e.id}" has run out of sound`)
-      const clip = parse(audioSchema, { id: claimId(p, e.newId, 'audio'), name: l.name || a.name, assetId: a.id, start: l.start, offset: l.trim, duration: round(long), volume: l.volume || 1, link: l.id }, 'sound')
+      const clip = parse(audioSchema, { id: claimId(p, e.newId, 'audio'), name: l.name || a.name, assetId: a.id, start: l.start, offset: l.trim, duration: round(long), volume: l.volume || 1, link: l.id, voice: true }, 'sound')
       return { ...p, layers: replace<Layer>(p.layers, i, { ...l, volume: 0 }), audio: [...p.audio, clip] }
     }
     case 'attach_audio': {

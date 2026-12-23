@@ -2,6 +2,9 @@
 export type Change = { version: string; date: string; added?: string[]; fixed?: string[]; notes?: string[] }
 
 export const CHANGES: Change[] = [
+  { version: '0.3.0-beta.4', date: '2026-12-23',
+    added: ['Attach pictures, videos, sounds and text to a message: drop them on the assistant, paste them, or use the paper clip. Choose whether each is only to look at, or to use in the video', 'Attach the frame at the playhead, and draw arrows and boxes on it to show what you mean', "One undo takes back everything the assistant changed in a reply. There's also a button for it in the chat", 'J, K and L play backward, stop and play forward. Press again to go faster, up to 8 times. Hold K and tap J or L to move one frame', 'Music gets quieter by itself while someone speaks. New music and voiceovers are set up for it. For other sounds, select them and use the settings on the right'],
+    notes: ['Projects opened in this version no longer open in earlier ones. The old project file is kept beside the new one'] },
   { version: '0.3.0-beta.3', date: '2026-12-23',
     added: ['Real tracks. Drag a block up or down to change its track, and hide, mute or lock a whole track beside its name', "Separate a video's sound to trim it on its own. The two still move and split together", 'Shift + Delete removes clips and closes the gap they leave', 'On Windows, a title bar that is part of the app and matches your theme', 'On computers with two graphics cards, Cuelight uses the faster one. Settings > Projects and export shows which card is in use', 'A sound library. Every sound you generate is kept, and you can use it in any video without spending credits again. The assistant looks there first', 'A beta channel in Settings > Updates. Turn it on to get beta versions automatically, or go back to the latest stable version'],
     notes: ['Projects opened in this version no longer open in earlier ones. The old project file is kept beside the new one'] },

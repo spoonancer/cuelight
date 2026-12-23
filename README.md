@@ -60,6 +60,8 @@ Claude and ChatGPT use your plan, not paid API credits:
 
 The assistant asks when something important is unclear, keeps a list of steps, and carries on by itself if a reply ends before the steps are done. In the panel it can only use Cuelight's editing tools. It can't open your files or run commands.
 
+Drop, paste or pick files to send them with a message, or attach the frame at the playhead. Pictures can be drawn on to point at things. Choose whether each file is only to look at, or to use in the video. One undo takes back everything a reply changed.
+
 It draws pictures with code by default. With ChatGPT connected it can also generate images, which use more of your plan. You can turn that off in Settings > Assistant.
 
 ## Sound
@@ -77,6 +79,7 @@ Each project is one folder, media included. To move one to another computer, clo
 | Key | Does |
 | --- | --- |
 | Space | Play or pause |
+| J, K, L | Play backward, stop, play forward. Press J or L again to go faster. Hold K and tap J or L to move one frame |
 | ← → | One frame (ten with Shift) |
 | F | Full screen |
 | S | Split at the playhead |

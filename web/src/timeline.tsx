@@ -204,7 +204,7 @@ export function Timeline() {
     if (!recording) { if (await startVoice()) setRecording(true); return }
     setRecording(false)
     const v = await stopVoice()
-    if (v) for (const a of await importFiles([v.file])) await placeAsset(a, v.at)
+    if (v) for (const a of await importFiles([v.file])) await placeAsset(a, v.at, { voice: true })
   }
   const step = [0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 300].find(s => s * px >= 64) ?? 600
   const sel = p.layers.some(l => l.id === selected) ? `l:${selected}` : p.audio.some(a => a.id === selected) ? `a:${selected}` : ''

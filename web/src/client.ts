@@ -3,7 +3,7 @@ import { applyEdits, type Edit } from '../../shared/edits.ts'
 import type { AssistantState } from '../../server/assistant.ts'
 import type { Question, Task } from '../../server/work.ts'
 import type { Perform } from '../../shared/record.ts'
-export type Talk = AssistantState & { provider: 'claude' | 'chatgpt' | 'other'; tasks: Task[]; question: Question | null; unfinished: boolean; visitors: { name: string; at: number; steps: { text: string; at: number }[] }[] }
+export type Talk = AssistantState & { provider: 'claude' | 'chatgpt' | 'other'; tasks: Task[]; question: Question | null; group: string; unfinished: boolean; visitors: { name: string; at: number; steps: { text: string; at: number }[] }[] }
 export type Gpt = AssistantState & { imaging: boolean }
 import { appSettingsSchema, type AppSettings } from '../../shared/settings.ts'
 import type { Update } from '../../shared/update.ts'
@@ -12,7 +12,7 @@ import type { SoundState } from '../../shared/sound.ts'
 import type { Asset, Project } from '../../shared/schema.ts'
 
 export type Exporting = { status: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'; done: number; total: number; file: string; error: string; encoder: string; seconds: number }
-export type Server = { project: Project; revision: number; canUndo: boolean; canRedo: boolean; log: { id: number; label: string; source: 'you' | 'claude' }[]; saveError: string; exporting: Exporting }
+export type Server = { project: Project; revision: number; canUndo: boolean; canRedo: boolean; log: { id: number; label: string; source: 'you' | 'claude'; group?: string }[]; saveError: string; exporting: Exporting }
 export type View = Server & { connected: boolean; selected: string | null; picks: string[]; notice: { text: string; bad: boolean } | null; busy: string; tool: Tool | null; big: boolean }
 /** Something the next press on the picture is for: performing a motion, or pointing at a place or a window. */
 export type Tool = { kind: 'perform'; id: string; how: Perform } | { kind: 'aim'; say: string; window: boolean; not?: string; done: (at: { x: number; y: number; layer: string; screen: { x: number; y: number } }) => void }
@@ -159,9 +159,9 @@ export async function importFiles(files: Iterable<File>): Promise<Asset[]> {
 }
 const fresh = () => Math.random().toString(36).slice(2, 7)
 /** Puts a file on the timeline as the right kind of thing. */
-export function placeAsset(a: Asset, at: number) {
+export function placeAsset(a: Asset, at: number, more: Record<string, unknown> = {}) {
   const p = view!.project, id = `${a.kind}-${fresh()}`, name = a.name.replace(/\.\w+$/, '')
-  if (a.kind === 'audio') return edit([{ op: 'add_audio', clip: { id, assetId: a.id, start: at } }], `Add ${name}`).then(() => select(id))
+  if (a.kind === 'audio') return edit([{ op: 'add_audio', clip: { id, assetId: a.id, start: at, ...more } }], `Add ${name}`).then(() => select(id))
   const { width: W, height: H } = p.settings, k = Math.min(W * 0.62 / (a.width ?? 960), H * 0.68 / (a.height ?? 540), a.kind === 'image' ? 1 : 9)
   const w = Math.round((a.width ?? 960) * k), h = Math.round((a.height ?? 540) * k)
   const layer = a.kind === 'image' ? { type: 'image', w, h, duration: 5 } : { type: 'video', w, h: h + 48, duration: Math.max(0.1, a.duration ?? 5), title: name }

@@ -52,7 +52,7 @@ export function Stage() {
       queued = 0
       const { p, selected } = latest.current, c = canvas.current!, ctx = c.getContext('2d')!, e = env.current!
       e.project = p
-      e.sync(player.time, player.playing, player.muted, player.volume)
+      e.sync(player.time, player.playing, player.muted, player.volume, player.speed)
       const t = shownAt(p), k = c.width / p.settings.width
       renderAt(ctx, e, p, t, k)
       const l = p.layers.find(l => l.id === selected), el = outline.current!
@@ -153,7 +153,7 @@ export function Stage() {
     const up = () => finish(true), lost = () => finish(false), esc = (k: KeyboardEvent) => { if (k.key === 'Escape') { k.stopPropagation(); finish(false) } }
     el.setPointerCapture(e.pointerId)
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', lost); addEventListener('keydown', esc, true)
-    setLive(true); player.play()
+    setLive(true); player.play(); player.steady = true
     const off = player.on(note)
   }
   function zoomFrame(e: PointerEvent, c: CameraMove) {

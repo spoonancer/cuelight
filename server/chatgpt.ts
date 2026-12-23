@@ -7,6 +7,7 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { stepLabel } from '../shared/steps.ts'
 import { VERSION } from '../shared/version.ts'
+import { NOTHING } from './attach.ts'
 import { cleanEnv, framed, note, PROMPT, spent, type Ended, type AssistantState, type Context, type Limit, type Message, type ModelInfo, type Part } from './assistant.ts'
 import { PORT, ROOT, script } from './paths.ts'
 
@@ -181,11 +182,11 @@ export class ChatGPT {
   }
 
   ended: Ended = 'stopped'
-  async send(text: string, at: Context, quiet = '') {
+  async send(text: string, at: Context, quiet = '', files = NOTHING) {
     if (!text.trim() || this.state.busy) return
     this.ended = 'stopped'
     const run = ++this.#run, alive = () => run === this.#run, reply: Message = { id: randomUUID(), role: 'assistant', parts: quiet ? [note(quiet)] : [] }
-    this.#set({ busy: true, notice: null, messages: [...this.state.messages, ...(quiet ? [] : [{ id: randomUUID(), role: 'you' as const, parts: [{ kind: 'text' as const, text }] }]), reply] })
+    this.#set({ busy: true, notice: null, messages: [...this.state.messages, ...(quiet ? [] : [{ id: randomUUID(), role: 'you' as const, parts: [...files.shown.map(file => ({ kind: 'file' as const, file })), { kind: 'text' as const, text }] }]), reply] })
     const update = (parts: Part[]) => { reply.parts = parts; this.#set({ messages: this.state.messages.map(m => m.id === reply.id ? { ...m, parts } : m) }) }
     const fail = (kind: 'limit' | 'credits' | 'error', why: string) => { if (!alive()) return; this.stop(); this.ended = 'failed'; this.#set({ notice: { kind, text: why } }) }
     try {
@@ -206,7 +207,7 @@ export class ChatGPT {
         else if (method === 'gone') { fail('error', 'The ChatGPT engine stopped. Try again.'); ok() }
         else if (method === 'turn/completed') { this.#turn = ''; const e = p.turn?.error; if (p.turn?.status === 'failed') fail(/usageLimit/i.test(JSON.stringify(e?.codexErrorInfo ?? '')) ? 'limit' : 'error', String(e?.message || 'ChatGPT stopped before finishing. Try again.')); ok() }
       }))
-      const r = await this.#call('turn/start', { threadId: thread, input: [{ type: 'text', text: framed(text, at), text_elements: [] }], ...this.#model() })
+      const r = await this.#call('turn/start', { threadId: thread, input: [...files.images.map(path => ({ type: 'localImage', path })), { type: 'text', text: framed(files.note + text, at), text_elements: [] }], ...this.#model() })
       if (!alive()) { this.#old.add(r.turn.id); void this.#call('turn/interrupt', { threadId: thread, turnId: r.turn.id }).catch(() => {}); return }
       this.#turn = r.turn.id
       await finished
