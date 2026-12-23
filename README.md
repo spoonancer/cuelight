@@ -34,6 +34,18 @@ You can turn automatic downloads off, or check by hand, in Settings > Updates. T
 - **Camera:** press **Camera** and drag the frame over what you want to see. Pull a corner to zoom, or click a window to fill the picture with it.
 - **Record screen** captures a real screen or window, with your voice or the computer's sound if you want. On a Mac, the mouse is recorded separately and smoothed, so you can change or hide it later. On Windows, the recording shows your own mouse as it was. On a Mac, allow Cuelight under Privacy & Security > Screen & System Audio Recording first.
 
+## Arrange the window
+
+Every part of the editor is a panel: Media, Player, Properties, Timeline and Assistant.
+
+- **Move** a panel by dragging its name. Drop it at an edge of another panel to put it beside it, in the middle to stack the two as tabs, or at the edge of the window to use the full width or height.
+- **Resize** by dragging the space between panels.
+- **Pop out** with the arrow button on a panel. It opens in a window of its own, for example on a second screen, and keeps working as usual. Close that window and the panel goes back where it was. When the player leaves, the timeline takes its space.
+- **More** (the three dots) floats a panel over the others, fills the window with it, or hides it.
+- **Layout**, at the top, has ready-made layouts, saves your own, brings back hidden panels and resets everything.
+
+Cuelight remembers your layout, including the windows.
+
 ## 2K and 4K
 
 Pick **1080p**, **2K** or **4K** under **Quality** with nothing selected, or when you export. Your layout stays the same: text, windows and shapes are redrawn sharp at the new size, and footage is read from the full-quality original.
@@ -107,6 +119,7 @@ Each project is one folder, media included. To move one to another computer, clo
 | J, K, L | Play backward, stop, play forward. Press J or L again to go faster. Hold K and tap J or L to move one frame |
 | ← → | One frame (ten with Shift) |
 | F | Full screen |
+| ⌘/Ctrl J | Show or hide the assistant |
 | S | Split at the playhead |
 | M | Add a section |
 | Shift while resizing | Keep the shape |

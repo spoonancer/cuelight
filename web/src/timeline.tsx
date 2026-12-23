@@ -7,6 +7,7 @@ import { trackOf } from '../../shared/tracks.ts'
 import { edit, current, importFiles, keyName, notify, placeAsset, preview, select, selectAll, setApp, togglePick, useApp, useView } from './client.ts'
 import { player, startVoice, stopVoice } from './player.ts'
 import { openSound, useSound } from './sound.tsx'
+import { useWindow } from './workspace.tsx'
 
 export const ICONS = { text: Type, image: Image, video: Video, terminal: Terminal, browser: Globe, chat: MessageCircle, code: Code, notification: Bell, shape: Shapes, cursor: MousePointer2, captions: Captions }
 const KINDS = { text: 'Text', image: 'Pictures', video: 'Videos', terminal: 'Terminals', browser: 'Browsers', chat: 'Chats', code: 'Code', notification: 'Alerts', shape: 'Shapes', cursor: 'Mouse', captions: 'Captions' }
@@ -24,8 +25,8 @@ export function split() {
 type Row = { key: string; name: string; Icon: typeof Type; id?: string; height: number; track?: Track }
 
 export function Timeline() {
-  const view = useView()!, app = useApp(), { project: p, selected, picks } = view, length = p.settings.duration
-  const scroller = useRef<HTMLDivElement>(null), head = useRef<HTMLDivElement>(null), box = useRef<HTMLElement>(null)
+  const view = useView()!, app = useApp(), here = useWindow(), { project: p, selected, picks } = view, length = p.settings.duration
+  const scroller = useRef<HTMLDivElement>(null), head = useRef<HTMLDivElement>(null)
   // 0 means the whole video fits, and keeps fitting as the window or the video changes.
   const [scale, setScale] = useState(0), [wide, setWide] = useState(900), [recording, setRecording] = useState(false), [dragging, setDragging] = useState(false), [lassoBox, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null), lassoing = useRef(false), [aim, setAim] = useState<{ id: string; row: number } | null>(null)
   const fit = Math.max(0.5, (wide - NAME - 24) / length), still = useRef(0)
@@ -33,7 +34,7 @@ export function Timeline() {
   if (!dragging) still.current = scale || fit
   const px = still.current, most = Math.max(400, fit)
   const goal = useRef<{ time: number; x: number } | null>(null), making = useSound()?.working
-  useEffect(() => { const o = new ResizeObserver(([e]) => setWide(e.contentRect.width)); o.observe(scroller.current!); return () => o.disconnect() }, [])
+  useEffect(() => { const o = new (here as typeof window).ResizeObserver(([e]) => setWide(e.contentRect.width)); o.observe(scroller.current!); return () => o.disconnect() }, [here])
   useEffect(() => setScale(0), [p.id])
   useEffect(() => {
     const place = () => {
@@ -149,11 +150,11 @@ export function Timeline() {
     const end = (m: globalThis.PointerEvent) => {
       if (m.pointerId !== e.pointerId) return
       cancelAnimationFrame(raf)
-      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end)
+      here.removeEventListener('pointermove', move); here.removeEventListener('pointerup', end); here.removeEventListener('pointercancel', end)
       if (edits && m.type === 'pointerup') void edit(edits, label); else if (edits) preview(null); else if (group.length > 1) select(id)
       setDragging(false); setAim(null)
     }
-    window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end)
+    here.addEventListener('pointermove', move); here.addEventListener('pointerup', end); here.addEventListener('pointercancel', end)
   }
   /** Dragging over empty space draws a box around blocks; a plain click moves the playhead. */
   function lasso(e: PointerEvent) {
@@ -192,14 +193,6 @@ export function Timeline() {
     const move = (m: globalThis.PointerEvent) => go(m.clientX), end = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', end); el.removeEventListener('pointercancel', end) }
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end)
   }
-  function resize(e: PointerEvent) {
-    const grid = box.current!.parentElement!, y0 = e.clientY, h0 = box.current!.offsetHeight, el = e.currentTarget as HTMLElement
-    let h = h0
-    el.setPointerCapture(e.pointerId)
-    const move = (m: globalThis.PointerEvent) => { h = Math.round(Math.max(150, Math.min(innerHeight - 300, h0 + y0 - m.clientY))); grid.style.setProperty('--timeline', `${h}px`) }
-    const end = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', end); el.removeEventListener('pointercancel', end); if (h !== h0) setApp({ timeline: h }) }
-    el.addEventListener('pointermove', move); el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end)
-  }
   async function voice() {
     if (!recording) { if (await startVoice()) setRecording(true); return }
     setRecording(false)
@@ -219,8 +212,7 @@ export function Timeline() {
     </button>
   }
 
-  return <section className="timeline" aria-label="Timeline" ref={box}>
-    <div className="grip" role="separator" aria-orientation="horizontal" aria-label="Resize the timeline" title="Drag to resize. Double-click to reset." onPointerDown={resize} onDoubleClick={() => setApp({ timeline: 0 })} />
+  return <section className="timeline" aria-label="Timeline">
     <div className="tools">
       <button onClick={split} title="Split at the playhead (S)" aria-label="Split"><Scissors /><span>Split</span></button>
       <button onClick={() => edit([{ op: 'add_marker', marker: { at: r(player.time), name: 'Section' } }], 'Add section')} title="Mark a new section at the playhead (M)" aria-label="Section"><Flag /><span>Section</span></button>

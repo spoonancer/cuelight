@@ -121,8 +121,10 @@ export function Gauge({ s }: { s: AssistantState }) {
     {u.failed && <small className="stale">Couldn't update. Showing {new Date(u.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</small>}</div>
 }
 
+/** What was typed but not sent, kept while the panel is hidden. */
+let draft = ''
 export function AssistantPanel() {
-  const { tips } = useApp(), s = useSyncExternalStore(subscribe, chat), { project: p, selected, picks, log: history } = useView()!, att = useChips(p.id), [over, setOver] = useState(false), pick = useRef<HTMLInputElement>(null), [text, setText] = useState(''), log = useRef<HTMLDivElement>(null), time = useRef<HTMLSpanElement>(null)
+  const { tips } = useApp(), s = useSyncExternalStore(subscribe, chat), { project: p, selected, picks, log: history } = useView()!, att = useChips(p.id), [over, setOver] = useState(false), pick = useRef<HTMLInputElement>(null), [text, write] = useState(draft), setText = (t: string) => { draft = t; write(t) }, log = useRef<HTMLDivElement>(null), time = useRef<HTMLSpanElement>(null)
   const asked = useRef(''), stick = useRef(true), [fresh, setFresh] = useState(false)
   useEffect(() => { if (s && asked.current !== s.provider) { asked.current = s.provider; if (s.account === 'checking' && s.provider !== 'other') void run('check') } }, [s])
   useEffect(() => { if (stick.current && log.current) log.current.scrollTop = log.current.scrollHeight }, [s])

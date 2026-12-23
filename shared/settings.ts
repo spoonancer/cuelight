@@ -9,8 +9,13 @@ const pick = <T extends string>(o: Record<T, string>, d: NoInfer<T>) => z.enum(O
 export const appSettingsSchema = z.object({
   theme: pick(THEMES, 'system'), accent: z.string().regex(/^#[0-9a-f]{6}$/i).catch(ACCENTS[0]),
   snap: z.boolean().catch(true), follow: z.boolean().catch(true),
-  /** Pixels; 0 fits the window. */
-  timeline: z.number().min(0).max(2000).catch(0),
+  /** Where every panel is, as the docking library saves it. Empty is the standard layout. */
+  layout: z.string().max(200000).catch(''),
+  workspaces: z.array(z.object({ name: z.string().min(1).max(40), layout: z.string().max(200000) })).max(12).catch([]),
+  /** Where each panel's own window was last. */
+  popped: z.record(z.string().max(20), z.object({ left: z.number(), top: z.number(), width: z.number().min(100), height: z.number().min(100) })).catch({}),
+  /** Whether floating panels can be seen through. */
+  glass: z.boolean().catch(false),
   size: pick(SIZES, '1920x1080'), quality: z.union([z.literal(1080), z.literal(1440), z.literal(2160)]).catch(1080), fps: z.union([z.literal(24), z.literal(25), z.literal(30), z.literal(50), z.literal(60)]).catch(60), length: z.number().min(1).max(7200).catch(30), style: z.enum(['mac', 'windows']).catch('mac'),
   exportFormat: z.enum(['mp4', 'prores']).catch('mp4'), exportHeight: z.union([z.literal(0), z.literal(720), z.literal(1080), z.literal(1440), z.literal(2160)]).catch(0), reveal: z.boolean().catch(false),
   /** Whether the assistant may use image generation. The Create button always can. */
@@ -29,6 +34,6 @@ export const appSettingsSchema = z.object({
   provider: z.enum(['claude', 'chatgpt', 'local', 'other']).catch('claude'),
   model: z.string().regex(/^[\w.\[\]-]{1,80}$/).catch('default'), gptModel: z.string().regex(/^[\w.-]{0,80}$/).catch(''),
   /** The thinking level picked for each model, as "claude:opus". A model that isn't here uses its own default. */
-  levels: z.record(z.string().max(100), z.string().regex(/^[a-z]{1,12}$/)).catch({}), assistant: z.boolean().catch(true),
+  levels: z.record(z.string().max(100), z.string().regex(/^[a-z]{1,12}$/)).catch({}),
 })
 export type AppSettings = z.infer<typeof appSettingsSchema>

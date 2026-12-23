@@ -8,6 +8,7 @@ import { performed, setAt, within, type Sample } from '../../shared/record.ts'
 import { addLayer, edit, importFiles, notify, placeAsset, preview, select, setTool, useView } from './client.ts'
 import { player, usePlaying, WebEnv } from './player.ts'
 import { openRecorder } from './recorder.tsx'
+import { useWindow } from './workspace.tsx'
 
 const r = (n: number) => Math.round(n * 100) / 100
 
@@ -38,13 +39,15 @@ export function Stage() {
   const latest = useRef({ p: shot, selected }); latest.current = { p: shot, selected }
   const [live, setLive] = useState(false)
   const env = useRef<WebEnv>(null), draw = useRef(() => {})
-  const [box, setBox] = useState({ w: 0, h: 0 })
+  const [box, setBox] = useState({ w: 0, h: 0 }), here = useWindow()
 
   useEffect(() => {
-    const fit = () => { const b = holder.current!.getBoundingClientRect(), edge = document.fullscreenElement ? 0 : 32, k = Math.min((b.width - edge) / W, (b.height - edge) / H); setBox({ w: Math.max(10, W * k), h: Math.max(10, H * k) }) }
-    const o = new ResizeObserver(fit); o.observe(holder.current!); fit()
+    const fit = () => { const b = holder.current!.getBoundingClientRect(), edge = here.document.fullscreenElement ? 0 : 24, k = Math.min((b.width - edge) / W, (b.height - edge) / H); setBox({ w: Math.max(10, W * k), h: Math.max(10, H * k) }) }
+    const o = new (here as typeof window).ResizeObserver(fit); o.observe(holder.current!); fit()
     return () => o.disconnect()
-  }, [W, H])
+  }, [W, H, here])
+  // The fonts of a new window arrive a moment after it opens.
+  useEffect(() => { void here.document.fonts.ready.then(() => draw.current()); const f = () => draw.current(); here.document.fonts.addEventListener('loadingdone', f); return () => here.document.fonts.removeEventListener('loadingdone', f) }, [here])
 
   useEffect(() => {
     let queued = 0
@@ -73,7 +76,7 @@ export function Stage() {
   // Opening a camera move shows the moment it is about.
   useEffect(() => { if (cam && (player.time < cam.at - 0.01 || player.time > (p.camera.find(c => c.at > cam.at)?.at ?? Infinity))) player.seek(cam.at + cam.duration) }, [cam?.id])
 
-  const dpr = Math.min(2, window.devicePixelRatio || 1), k = Math.min(1, box.w * dpr / W)
+  const dpr = Math.min(2, here.devicePixelRatio || 1), k = Math.min(1, box.w * dpr / W)
   const at = (e: PointerEvent) => { const b = canvas.current!.getBoundingClientRect(); return { x: (e.clientX - b.left) / b.width * W, y: (e.clientY - b.top) / b.height * H } }
   const bounds = (l: Layer) => boundsAt(canvas.current!.getContext('2d')!, env.current!, shot, l, shownAt(p))
   const inside = (b: Bounds, x: number, y: number) => {
@@ -140,7 +143,7 @@ export function Stage() {
     const step = () => { const v = read(), t = player.time; if (t > (samples.at(-1)?.[0] ?? -1)) samples.push([t, ...v]); else if (samples.length) samples[samples.length - 1] = [samples.at(-1)![0], ...v]; show(v); if (t >= end - 0.02 || !player.playing) finish(true) }
     const move = (m: globalThis.PointerEvent) => { now = spot(m) }
     const finish = (keep: boolean) => {
-      off(); el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', lost); removeEventListener('keydown', esc, true)
+      off(); el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', lost); here.removeEventListener('keydown', esc, true)
       player.pause(); setLive(false); setTool(null)
       if (!keep || samples.length < 3 || samples.at(-1)![0] - samples[0][0] < 0.15) { preview(null); player.seek(began); if (keep) notify('That was too short to keep. Hold the button down while you move it.'); return }
       let over = samples
@@ -152,7 +155,7 @@ export function Stage() {
     }
     const up = () => finish(true), lost = () => finish(false), esc = (k: KeyboardEvent) => { if (k.key === 'Escape') { k.stopPropagation(); finish(false) } }
     el.setPointerCapture(e.pointerId)
-    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', lost); addEventListener('keydown', esc, true)
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', lost); here.addEventListener('keydown', esc, true)
     setLive(true); player.play(); player.steady = true
     const off = player.on(note)
   }

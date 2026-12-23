@@ -9,10 +9,13 @@ export type Chip = Attached & { use: boolean; busy?: boolean; key: string }
 export const pictureOf = (id: string) => `/attached/${id}`
 const send = async (body: Blob, name: string): Promise<Attached> => { const r = await fetch(`/api/attach?name=${encodeURIComponent(name)}`, { method: 'POST', body }), d = await r.json(); if (!r.ok) throw new Error(d.error); return d }
 
+const kept = { project: '', chips: [] as Chip[] }
 /** Files for one message. They start over when another project is opened. */
 export function useChips(project: string) {
-  const [chips, set] = useState<Chip[]>([]), at = useRef(project)
-  useEffect(() => { at.current = project; set([]) }, [project])
+  const [chips, show] = useState<Chip[]>(() => kept.project === project ? kept.chips : []), at = useRef(project)
+  // Kept outside, so files that are waiting survive hiding the panel.
+  const set = (f: Chip[] | ((c: Chip[]) => Chip[])) => { kept.chips = typeof f === 'function' ? f(kept.chips) : f; show(kept.chips) }
+  useEffect(() => { at.current = project; if (kept.project !== project) { kept.project = project; set([]) } }, [project])
   const put = async (name: string, get: () => Promise<Attached>, use = false) => {
     const key = Math.random().toString(36).slice(2), here = at.current
     set(c => [...c, { key, id: '', name, kind: 'image', use, busy: true }])

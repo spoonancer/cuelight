@@ -133,9 +133,11 @@ export const useSpeed = () => useSyncExternalStore(player.on, () => player.speed
 export const useVolume = () => useSyncExternalStore(player.on, () => player.muted ? 0 : player.volume)
 export const useMuted = () => useSyncExternalStore(player.on, () => player.muted)
 
-export async function loadFonts() {
+/** Pictures can only use fonts that their own window has loaded. */
+export async function loadFonts(w: Window = window) {
+  const Face = (w as typeof window).FontFace
   const names = ['CL Sans Regular', 'CL Sans Semibold', 'CL Sans Heavy', 'CL Mono Regular', 'CL Mono Heavy', 'CL Serif Regular', 'CL Poster Regular']
-  await Promise.all(names.map(async n => { document.fonts.add(await new FontFace(n, `url("/font/${encodeURIComponent(n)}")`).load()) }))
+  await Promise.all(names.map(async n => { w.document.fonts.add(await new Face(n, `url("/font/${encodeURIComponent(n)}")`).load()) }))
 }
 
 /** Supplies pictures and video frames to the shared renderer inside the browser. */

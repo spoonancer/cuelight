@@ -51,9 +51,13 @@ export const chat = () => talk
 /** White or black, whichever is easier to read on the accent colour. */
 // System is Graphite or Light, whichever matches the computer, and follows along when that changes.
 const dark = matchMedia('(prefers-color-scheme: dark)')
+/** Panels in windows of their own wear the same colors. */
+const mirrors = new Set<Document>()
+export function mirrorLook(d: Document) { mirrors.add(d); applyLook(app); return () => { mirrors.delete(d) } }
 function applyLook(s: AppSettings) {
   const root = document.documentElement, [r, g, b] = [1, 3, 5].map(i => { const c = parseInt(s.accent.slice(i, i + 2), 16) / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 })
   root.dataset.theme = s.theme === 'system' ? dark.matches ? 'graphite' : 'light' : s.theme; root.style.setProperty('--cue', s.accent); root.style.setProperty('--on-cue', 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18 ? '#1d1503' : '#ffffff')
+  for (const d of mirrors) { d.documentElement.dataset.theme = root.dataset.theme; d.documentElement.style.cssText = root.style.cssText }
 }
 // Remembered here too, so the right colours are there before the server answers.
 let app = appSettingsSchema.parse((() => { try { return JSON.parse(localStorage.getItem('look') ?? '{}') } catch { return {} } })())

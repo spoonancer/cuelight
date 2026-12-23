@@ -24,9 +24,9 @@ input, select, textarea { font: inherit; color: inherit; width: 100%; min-width:
 input:hover, select:hover, textarea:hover { border-color: var(--edge) }
 textarea { resize: vertical; display: block } input[type=checkbox] { width: 15px; min-height: 15px; accent-color: var(--cue) }
 .boot { display: grid; place-items: center; height: 100vh; color: var(--soft) }
-.app { display: grid; height: 100vh; grid-template: 48px minmax(120px, 1fr) var(--timeline, clamp(190px, 36vh, 380px)) / 208px minmax(0, 1fr) 292px; grid-template-areas: 'top top top' 'lib main ins' 'time time time' }
+.app { display: flex; flex-direction: column; height: 100vh }
 
-.top { grid-area: top; display: flex; align-items: center; gap: 6px; padding: 0 12px }
+.top { flex: none; height: 48px; display: flex; align-items: center; gap: 6px; padding: 0 12px }
 .top strong { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; margin-right: 8px }
 .top strong i { width: 12px; height: 12px; border-radius: 50%; background: var(--cue) }
 .last { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); margin-left: 6px } .last svg { color: var(--claude); vertical-align: -3px; margin-right: 5px }
@@ -34,7 +34,7 @@ textarea { resize: vertical; display: block } input[type=checkbox] { width: 15px
 .project { background: transparent; max-width: 280px } .project span { overflow: hidden; text-overflow: ellipsis } .project svg { color: var(--soft) }
 
 .library, .inspector { background: var(--flat); overflow: auto; padding: 12px; scrollbar-width: thin; scrollbar-color: var(--edge) transparent }
-.library { grid-area: lib; overflow-x: hidden; border-radius: 0 10px 0 0 }
+.library { overflow-x: hidden }
 .kinds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin: 9px 0 18px }
 .kinds button { flex-direction: column; justify-content: center; gap: 5px; height: 54px; padding: 0; font-size: 12px } .kinds svg { width: 18px; height: 18px }
 .fileshead { display: flex; align-items: center; justify-content: space-between } .hint { color: var(--soft); margin-top: 8px }
@@ -45,7 +45,7 @@ textarea { resize: vertical; display: block } input[type=checkbox] { width: 15px
 .danger, .danger:hover:not(:disabled) { background: #c93f3f; color: #fff } .ask p { line-height: 1.5 }
 .thumb { width: 44px; height: 28px; object-fit: cover; border-radius: 4px; background: var(--well); display: grid; place-items: center; flex: none }
 
-main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min-height: 0 }
+main { height: 100%; display: flex; flex-direction: column; min-width: 0; min-height: 0 }
 .stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden }
 .screen { position: relative; box-shadow: 0 8px 34px #0a102488; touch-action: none; overflow: hidden } .screen canvas { width: 100%; height: 100%; display: block }
 .outline { position: absolute; left: 0; top: 0; display: none; border: 2px solid var(--cue); pointer-events: none; border-radius: 3px }
@@ -54,7 +54,6 @@ main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min
 .transport { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px 10px }
 .play { min-width: 84px; justify-content: center } .time { min-width: 150px; font-variant-numeric: tabular-nums; font-size: 15px; margin-left: 6px } .time small { color: var(--soft); margin-left: 8px; font-size: 12px }
 
-.inspector { grid-area: ins; border-radius: 10px 0 0 0 }
 .inspector > header { display: flex; align-items: center; min-height: 28px; margin-bottom: 10px } .inspector > header h2 { flex: 1 } .inspector > header > input { background: transparent; font-weight: 600; padding-left: 0 }
 .inspector > header .icon { width: 25px }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px } .field { display: grid; gap: 3px; min-width: 0; align-content: start } .field.wide { grid-column: 1 / -1 } .field > span:first-child { color: var(--soft); font-size: 12px }
@@ -64,8 +63,7 @@ main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min
 .item { background: var(--well); border-radius: 7px; padding: 8px; margin-bottom: 6px } .itemtools { display: flex; justify-content: flex-end; margin: 4px -4px -4px } .add { width: 100%; justify-content: center }
 .swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-bottom: 10px } .swatches button { height: 30px; padding: 0 } .swatches .on { outline: 2px solid var(--cue); outline-offset: 2px }
 
-.timeline { grid-area: time; position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--deck); container-type: inline-size }
-.grip { position: absolute; z-index: 12; left: 0; right: 0; top: -4px; height: 9px; cursor: ns-resize; touch-action: none } .grip::after { content: ''; position: absolute; left: calc(50% - 20px); top: 3px; width: 40px; height: 3px; border-radius: 2px; background: var(--edge) } .grip:hover::after { background: var(--cue) }
+.timeline { height: 100%; position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--deck); container-type: inline-size }
 .tools { display: flex; align-items: center; gap: 4px; padding: 9px 10px 7px } .tools button { background: transparent } .tools button:hover:not(:disabled) { background: var(--raise) } .tools button[aria-pressed=true] { background: var(--raise) } .tools button[aria-pressed=true] svg { color: var(--cue-ink) } .tools .live, .tools .live:hover:not(:disabled) { background: #c93f3f; color: #fff }
 .making { flex: 1; display: flex; align-items: center; gap: 6px; color: var(--soft); min-width: 0; overflow: hidden; white-space: nowrap; padding-left: 6px }
 .zoom { display: flex; align-items: center; margin-left: 6px } .zoom input { width: 110px; min-height: 20px; padding: 0; background: none; border: 0; accent-color: var(--cue) }
@@ -90,17 +88,13 @@ main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min
 .drop { position: fixed; inset: 12px; z-index: 40; display: grid; place-items: center; border: 3px dashed var(--cue); border-radius: 14px; background: color-mix(in oklab, var(--wing) 85%, transparent); font-size: 22px; font-weight: 600; pointer-events: none }
 .top .fresh { color: var(--cue) }
 .notice { position: fixed; z-index: 50; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: min(640px, 90vw); padding: 8px 8px 8px 14px; border-radius: 8px; background: var(--raise); box-shadow: 0 8px 30px #0a1024aa }
-.big .notice { bottom: 104px }
 dialog { border: 0; padding: 0; border-radius: 12px; background: var(--flat); color: inherit; width: min(460px, 94vw) } dialog::backdrop { background: #00000080}
 .sheet { padding: 16px; display: grid; gap: 14px } .sheet header { display: flex; justify-content: space-between; align-items: center } .sheet h2 { font-size: 17px } .sheet fieldset { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px } .sheet footer { display: flex; justify-content: flex-end; gap: 8px }
 progress { width: 100%; height: 8px; accent-color: var(--cue) } .progress { display: grid; gap: 4px } .done video { width: 100%; border-radius: 7px; margin-bottom: 6px }
-@media (max-width: 900px) { .app { grid-template-columns: 0 minmax(0, 1fr) 240px } .library { display: none } }
 @media (prefers-reduced-motion: no-preference) { .app button { transition: background-color .12s } }
 
-.app.helped { grid-template-columns: 208px minmax(0, 1fr) 280px 320px; grid-template-areas: 'top top top top' 'lib main ins help' 'time time time help' }
-.helped .inspector { border-radius: 10px 10px 0 0 }
 button[aria-pressed=true] { background: var(--tint-high) } button[aria-pressed=true] svg { color: var(--claude) }
-.assistant { grid-area: help; display: flex; flex-direction: column; min-height: 0; margin-left: 8px; background: var(--tint); border-radius: 10px 0 0 0 }
+.assistant { height: 100%; display: flex; flex-direction: column; min-height: 0; background: var(--tint) }
 .assistant > header { display: flex; align-items: center; gap: 8px; padding: 10px 8px 6px 14px; min-height: 44px } .assistant > header .switch { flex: 1; min-width: 0 } .assistant > header .switch button { flex: 1 1 auto; min-width: 0; padding: 2px 4px } .assistant > header h2:only-of-type { flex: none } .assistant > header .icon { flex: none }
 .log { flex: 1; overflow: auto; padding: 6px 14px 14px; display: flex; flex-direction: column; gap: 12px; scrollbar-width: thin; scrollbar-color: var(--tint-high) transparent; overflow-wrap: anywhere }
 .msg { flex: none; display: grid; gap: 6px; justify-items: start; line-height: 1.5 } .msg.you { align-self: flex-end; max-width: 88%; padding: 8px 12px; border-radius: 12px 12px 3px 12px; background: var(--tint-high) } .msg p { white-space: pre-wrap }
@@ -112,8 +106,6 @@ button[aria-pressed=true] { background: var(--tint-high) } button[aria-pressed=t
 .assistant form > div { display: flex; align-items: center; gap: 6px; margin-top: 4px } .assistant form select { width: auto; background: none; color: var(--soft); padding: 2px } .assistant form select option { background: var(--tint); color: var(--ink) }
 .sees { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); padding-left: 4px; font-variant-numeric: tabular-nums }
 @media (prefers-reduced-motion: no-preference) { .spin { animation: spin 1s linear infinite } @keyframes spin { to { transform: rotate(360deg) } } }
-@media (max-width: 1240px) { .app.helped { grid-template-columns: 178px minmax(0, 1fr) 212px 276px } .helped .library { padding-left: 10px; padding-right: 10px } .helped .kinds.two { grid-template-columns: minmax(0, .84fr) minmax(0, 1fr) } .helped .kinds.two button { gap: 4px; padding: 0 5px } .helped .kinds.two svg { width: 14px; height: 14px } }
-@media (max-width: 900px) { .helped .library { display: none } .app.helped { grid-template-columns: 0 minmax(0, 1fr) 0 290px } .helped .inspector { display: none } }
 
 .kinds.two { grid-template-columns: repeat(2, minmax(0, 1fr)) } .kinds.two button, .kinds.two .button { flex-direction: row; justify-content: flex-start; gap: 7px; height: 32px; padding: 0 9px; font-size: 12px } .kinds.two svg { width: 16px; height: 16px }
 .bar { display: flex; height: 6px; border-radius: 3px; background: var(--well); overflow: hidden } .bar i { background: var(--soft); min-width: 0 } .bar b { background: var(--cue) }
@@ -172,7 +164,6 @@ dialog.borrow { width: min(760px, 94vw) } .borrow .from { display: grid; grid-te
 .solo button { grid-column: 1 / -1 } .library .solo { margin-top: -12px }
 
 /* The player on its own */
-.app.big { grid-template: 48px minmax(0, 1fr) / minmax(0, 1fr); grid-template-areas: 'top' 'main' } .app.big.helped { grid-template-columns: minmax(0, 1fr) 320px; grid-template-areas: 'top top' 'main help' } .big > :is(.library, .inspector, .timeline) { display: none }
 .transport { flex-wrap: wrap } .seek { flex: 1 0 100%; margin: 0 4px 4px }
 main:fullscreen { background: #000 } main:fullscreen .transport { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); width: min(620px, 90vw); padding: 10px 14px; border-radius: 12px; background: color-mix(in oklab, var(--flat) 92%, transparent); transition: opacity .2s } main:fullscreen .screen { box-shadow: none } main.idle { cursor: none } main.idle .transport { opacity: 0 }
 
@@ -226,3 +217,39 @@ dialog.markup { width: min(1000px, 94vw) } .markup canvas { display: block; max-
 .weak { display: flex; gap: 8px; padding: 9px 11px; border-radius: 8px; background: var(--tint-well); line-height: 1.45 } .weak svg { width: 15px; height: 15px; flex: none; margin-top: 2px; color: var(--cue) }
 .lines { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--edge) transparent } .lines li { display: grid; grid-template-columns: 52px 1fr; gap: 4px; align-items: center; content-visibility: auto; contain-intrinsic-height: 32px; min-height: 32px } .lines .icon { width: 52px; font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--soft) } .lines input { width: 100%; min-width: 0 }
 .again { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 8px } .again select { min-width: 0 }
+
+/* The workspace: every area is a panel that can be moved, stacked, floated or given its own window */
+.desk { flex: 1; min-height: 0; padding: 0 6px 6px } .slot { height: 100%; overflow: hidden; container-type: inline-size } .slot > :is(.library, .inspector) { height: 100% } body.popped { background: var(--wing) }
+.dockview-theme-cuelight {
+  --dv-group-view-background-color: var(--flat); --dv-tabs-and-actions-container-background-color: var(--flat); --dv-tabs-and-actions-container-height: 32px; --dv-tabs-and-actions-container-font-size: 12px; --dv-tab-font-size: 12px; --dv-tab-margin: 0; --dv-tab-divider-color: transparent; --dv-tab-border-radius: 0; --dv-border-radius: 9px; --dv-dropdown-border-radius: 6px; --dv-tab-close-icon-size: 12px;
+  --dv-activegroup-visiblepanel-tab-background-color: transparent; --dv-activegroup-hiddenpanel-tab-background-color: transparent; --dv-inactivegroup-visiblepanel-tab-background-color: transparent; --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-activegroup-visiblepanel-tab-color: var(--ink); --dv-inactivegroup-visiblepanel-tab-color: var(--ink); --dv-activegroup-hiddenpanel-tab-color: var(--soft); --dv-inactivegroup-hiddenpanel-tab-color: var(--soft);
+  --dv-separator-border: transparent; --dv-paneview-active-outline-color: transparent; --dv-paneview-header-border-color: transparent; --dv-tabs-container-scrollbar-color: var(--edge); --dv-scrollbar-background-color: var(--edge); --dv-icon-hover-background-color: var(--hover);
+  --dv-drag-over-background-color: color-mix(in oklab, var(--cue) 22%, transparent); --dv-drag-over-border: 2px solid var(--cue); --dv-drag-over-border-color: var(--cue); --dv-edge-dock-indicator-color: var(--cue); --dv-edge-drop-strip-size: 8px;
+  --dv-sash-color: transparent; --dv-active-sash-color: var(--cue); --dv-active-sash-transition-duration: .1s; --dv-active-sash-transition-delay: .15s; --dv-sash-border-radius: 3px; --dv-spacing-padding: 0; --dv-transition-duration: .12s;
+  --dv-floating-box-shadow: 0 10px 38px #0a102499; --dv-floating-border: 1px solid var(--edge); --dv-floating-group-border: none; --dv-floating-group-dragging-opacity: .8; --dv-floating-titlebar-height: 0; --dv-overlay-z-index: 30; --dv-context-menu-background-color: var(--raise); --dv-context-menu-color: var(--ink);
+  height: 100% }
+.dockview-theme-cuelight .dv-dockview, .dv-dockview.dockview-theme-cuelight { background: transparent }
+.dockview-theme-cuelight .dv-groupview { border-radius: 9px; overflow: hidden } .dv-popout-window .dv-groupview { border-radius: 0 }
+.dockview-theme-cuelight .dv-tab { padding: 0; cursor: grab } .dockview-theme-cuelight .dv-tab:focus-visible { outline-offset: -3px }
+.ptab { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 10px 0 12px; font-weight: 600 } .ptab svg { width: 14px; height: 14px; opacity: .75 }
+/* With several panels in one place, the one in view is underlined. */
+.dv-tab.dv-active-tab:not(:only-child) .ptab { box-shadow: inset 0 -2px var(--cue) }
+.pacts { display: flex; align-items: center; height: 100%; padding-right: 5px } .pacts > .icon { width: 24px; min-height: 24px; color: var(--soft); opacity: .7 } .pacts > .icon:hover { opacity: 1; color: var(--ink) } .pacts svg { width: 14px; height: 14px }
+.pmenu { position: fixed; inset: auto; margin: 0; width: 220px; padding: 5px; border: 1px solid var(--edge); border-radius: 9px; background: var(--raise); color: var(--ink); box-shadow: 0 10px 34px #0a102488; font-weight: 400 } .pmenu.wide { width: 260px }
+.pmenu button { width: 100%; justify-content: flex-start; background: transparent; font-size: 13px } .pmenu button > i { width: 16px } .pmenu button > span { overflow: hidden; text-overflow: ellipsis } .pmenu small { margin-left: auto; color: var(--soft) } .pmenu h3 { margin: 6px 10px 3px; font-size: 12px; font-weight: 600; color: var(--soft) } .pmenu hr { border: 0; border-top: 1px solid var(--edge); margin: 5px 6px }
+.pmenu .own { display: flex } .pmenu .own .icon { width: 28px; flex: none; justify-content: center } .pmenu .own button:first-child { min-width: 0 } .pmenu form { display: flex; gap: 5px; padding: 5px } .pmenu form button { width: auto; background: var(--hover) }
+.nothing { height: 100%; display: grid; place-content: center; justify-items: center; gap: 12px; color: var(--soft) }
+.glass .dv-resize-container { transition: opacity .15s; opacity: .72 } .glass .dv-resize-container:is(:hover, :focus-within) { opacity: 1 }
+/* Panels fit their contents to their own width, wherever they are. */
+@container (min-width: 460px) { .inspector .fields { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)) } }
+.library .kinds:not(.two) { grid-template-columns: repeat(auto-fit, minmax(58px, 1fr)) } .library .kinds.two { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)) } .library .files { grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)) }
+.library .kinds .menu > button { width: 100% }
+@container (max-width: 250px) { .inspector .fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) } .inspector .field > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap } }
+.slot button { max-width: 100% } .slot :is(.add, .chips button) { white-space: normal; line-height: 1.25 }
+
+/* Edges of a floating panel are easy to grab, and reach a little outside it. */
+.dv-resize-container { --g: 9px } .dv-resize-container > [class*=dv-resize-handle-] { z-index: 1000 }
+.dv-resize-container > .dv-resize-handle-top { height: var(--g); top: -6px } .dv-resize-container > .dv-resize-handle-bottom { height: var(--g); bottom: -6px } .dv-resize-container > .dv-resize-handle-left { width: var(--g); left: -6px } .dv-resize-container > .dv-resize-handle-right { width: var(--g); right: -6px }
+.dv-resize-container > :is(.dv-resize-handle-topleft, .dv-resize-handle-topright, .dv-resize-handle-bottomleft, .dv-resize-handle-bottomright) { width: 18px; height: 18px; z-index: 1001 }
+.dv-resize-container > .dv-resize-handle-topleft { top: -7px; left: -7px } .dv-resize-container > .dv-resize-handle-topright { top: -7px; right: -7px } .dv-resize-container > .dv-resize-handle-bottomleft { bottom: -7px; left: -7px } .dv-resize-container > .dv-resize-handle-bottomright { bottom: -7px; right: -7px }

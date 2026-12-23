@@ -4,7 +4,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { app, BrowserWindow, dialog, Menu, nativeTheme, safeStorage, session, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, dialog, Menu, nativeTheme, safeStorage, screen, session, shell, systemPreferences } from 'electron'
 import * as update from './update.ts'
 import * as recorder from './recorder.ts'
 
@@ -57,11 +57,11 @@ nativeTheme.on('updated', wear)
 /** Things the editor asks for that need the system: its folder window, and its Trash or Recycle Bin. */
 async function answer(what: string, target: string): Promise<unknown> {
   if (what === 'open') { const u = new URL(target); return u.protocol === 'https:' && /(^|\.)(openai|chatgpt)\.com$/.test(u.hostname) ? shell.openExternal(u.href).then(() => true, () => false) : false }
-  if (what === 'attention') { if (win && !win.isFocused()) { if (mac) app.dock?.bounce('informational'); else win.flashFrame(true) } return true }
+  if (what === 'attention') { if (win && !win.isFocused() && ![...pops].some(w => w.isFocused())) { if (mac) app.dock?.bounce('informational'); else win.flashFrame(true) } return true }
   if (what === 'sources') return recorder.sources(win)
   if (what === 'screen-settings') return recorder.screenSettings()
-  if (what === 'record') return recorder.start(target, origin(), win).catch(() => false)
-  if (what === 'recorded') return recorder.stop(win)
+  if (what === 'record') return recorder.start(target, origin(), win).then(ok => { if (ok) pops.forEach(w => w.hide()); return ok }).catch(() => false)
+  if (what === 'recorded') { pops.forEach(w => w.showInactive()); return recorder.stop(win) }
   if (what === 'menu') { if (win) Menu.getApplicationMenu()?.popup({ window: win, x: 8, y: 46 }); return true }
   if (what === 'film') return openFilm(target)
   if (what === 'film-over') { if (filmId === target) closeFilm(); return true }
@@ -113,22 +113,37 @@ async function openFilm(id: string) {
 }
 function closeFilm() { const w = filmWindow; filmWindow = null; filmId = ''; if (w && !w.isDestroyed()) w.destroy() }
 
+/** Windows that hold panels the person popped out of the main one. They share its page, and close with it. */
+const pops = new Set<BrowserWindow>()
+const POPOUT = () => origin() + '/popout.html'
+function adopt(w: BrowserWindow) {
+  pops.add(w); w.on('closed', () => pops.delete(w))
+  w.webContents.on('will-navigate', (e, url) => { if (url !== POPOUT()) e.preventDefault() })
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  // The screen it was on last time may be gone.
+  const b = w.getBounds(), a = screen.getDisplayMatching(b).workArea
+  if (b.x + b.width < a.x + 80 || b.x > a.x + a.width - 80 || b.y < a.y - 4 || b.y > a.y + a.height - 60 || b.width > a.width || b.height > a.height) { const width = Math.min(b.width, a.width), height = Math.min(b.height, a.height); w.setBounds({ width, height, x: Math.round(a.x + (a.width - width) / 2), y: Math.round(a.y + (a.height - height) / 2) }) }
+}
 function openWindow() {
   win = new BrowserWindow({ width: 1480, height: 920, minWidth: 940, minHeight: 620, show: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#212123' : '#dfe2ea', title: 'Cuelight', ...(windows ? { titleBarStyle: 'hidden' as const, titleBarOverlay: buttons(nativeTheme.shouldUseDarkColors ? 'graphite' : 'light') } : {}), webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   win.once('ready-to-show', () => win?.show())
-  win.on('closed', () => { win = null; if (recorder.recording()) recorder.stop(null); if (filmWindow) app.quit() })
+  win.on('closed', () => { win = null; for (const w of pops) w.destroy(); if (recorder.recording()) recorder.stop(null); if (filmWindow) app.quit() })
   win.webContents.on('will-navigate', (e, url) => { if (new URL(url).origin !== origin()) e.preventDefault() })
-  win.webContents.setWindowOpenHandler(({ url }) => { if (url.startsWith('https://')) void shell.openExternal(url); return { action: 'deny' } })
+  win.webContents.on('did-create-window', adopt)
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url === POPOUT()) return { action: 'allow', overrideBrowserWindowOptions: { minWidth: 240, minHeight: 160, autoHideMenuBar: true, title: 'Cuelight', backgroundColor: nativeTheme.shouldUseDarkColors ? '#212123' : '#dfe2ea', fullscreenable: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } } }
+    if (url.startsWith('https://')) void shell.openExternal(url); return { action: 'deny' }
+  })
   wear()
   void win.loadURL(origin())
 }
 
 /** Undo in a text box undoes typing; anywhere else it undoes the last edit to the video. */
 const history = (which: 'undo' | 'redo') => async () => {
-  const wc = win?.webContents
+  const over = [...pops].find(w => w.isFocused()), wc = (over ?? win)?.webContents
   if (!wc) return
   const typing = await wc.executeJavaScript(`!!document.activeElement?.matches('textarea,input:not([type=checkbox],[type=color],[type=range],[type=radio])')`)
-  if (typing) wc[which](); else void wc.executeJavaScript(`void window.cuelight?.${which}()`)
+  if (typing) wc[which](); else void win?.webContents.executeJavaScript(`void window.cuelight?.${which}()`)
 }
 function menu() {
   const show = (kind: string) => () => void fetch(`http://127.0.0.1:${port}/api/folders/show`, { method: 'POST', body: JSON.stringify({ kind }) }).catch(() => {})

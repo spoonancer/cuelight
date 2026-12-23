@@ -1,3 +1,4 @@
+import { arrange } from './workspace.tsx'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Bot, Check, Cpu, Download, Clapperboard, FolderOpen, Palette, Plug, SlidersHorizontal, AudioLines, X } from 'lucide-react'
 import { ACCENTS, QUALITIES, SIZES, THEMES, type AppSettings } from '../../shared/settings.ts'
@@ -19,7 +20,7 @@ function Pick<K extends keyof AppSettings>({ k, label, options }: { k: K; label:
   const s = useApp()
   return <label className="setting"><span>{label}</span><select value={String(s[k])} onChange={e => setApp({ [k]: options.find(o => String(o[0]) === e.target.value)![0] })}>{options.map(([v, name]) => <option key={String(v)} value={String(v)}>{name}</option>)}</select></label>
 }
-function Toggle({ k, children }: { k: 'snap' | 'follow' | 'reveal' | 'assistant' | 'aiImages' | 'tips' | 'updates'; children: ReactNode }) {
+function Toggle({ k, children }: { k: 'snap' | 'follow' | 'reveal' | 'aiImages' | 'tips' | 'updates'; children: ReactNode }) {
   const s = useApp()
   return <label className="setting"><span>{children}</span><input type="checkbox" checked={s[k]} onChange={e => setApp({ [k]: e.target.checked })} /></label>
 }
@@ -95,8 +96,8 @@ export function SettingsDialog({ page, setPage, close }: { page: SettingsPage; s
       {page === 'edit' && <>
         <Toggle k="snap">Snap to the playhead, sections and other clips</Toggle>
         <Toggle k="follow">Scroll along while playing</Toggle>
-        <div className="setting"><span>Timeline height</span><button disabled={!s.timeline} onClick={() => setApp({ timeline: 0 })}>Reset</button></div>
-        <p className="hint">Drag the top edge of the timeline to resize it. Hold {keyName('')}{keyName('').endsWith('+') ? ' ' : ' and '}scroll to zoom. Hold Alt while dragging to ignore snapping once.</p>
+        <div className="setting"><span>Panel layout</span><button onClick={() => arrange('edit')}>Reset</button></div>
+        <p className="hint">Drag a panel by its name to move it, or its edge to resize it. Hold {keyName('')}{keyName('').endsWith('+') ? ' ' : ' and '}scroll to zoom. Hold Alt while dragging to ignore snapping once.</p>
       </>}
       {page === 'video' && <>
         <h4>New projects</h4>
@@ -116,7 +117,6 @@ export function SettingsDialog({ page, setPage, close }: { page: SettingsPage; s
         <div className="setting"><span>Edit with</span><ProviderSwitch /></div>
         {talk && talk.account === 'plan' && talk.provider !== 'other' && talk.provider !== 'local' && <div className="setting picks"><span>Model and thinking</span><div><ModelPicker s={talk} /></div></div>}
         <p className="hint">Larger models and higher thinking levels use up your plan faster. Each model remembers its own level.</p>
-        <Toggle k="assistant">Show the assistant panel</Toggle>
         <Toggle k="tips">Show suggestions in an empty chat</Toggle>
         <h4>ChatGPT account</h4><div className="gate"><ChatGPTSignIn /></div>
         <Toggle k="aiImages">Let the assistant generate images with ChatGPT</Toggle>

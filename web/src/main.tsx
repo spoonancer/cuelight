@@ -1,10 +1,12 @@
 import { film } from './film.ts'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/instrument-sans'
+import 'dockview-react/dist/styles/dockview.css'
 import './style.css'
 import { Bot, Download, Camera, Expand, FolderOpen, Maximize2, Minimize2, MonitorDot, Plus, ImagePlus, LayoutGrid, Settings as Gear, Pause, Play, Redo2, SkipBack, Sparkles, Trash2, Undo2, Upload, Volume1, Volume2, VolumeX, X, Menu, BookmarkPlus } from 'lucide-react'
-import { addLayer, appSettings, connect, current, dismiss, duplicatePicked, edit, enlarge, importFiles, keyName, notify, placeAsset, post, redo, removePicked, select, selectAll, setApp, setTool, subscribe, undo, useApp, useUpdate, useView } from './client.ts'
+import { addLayer, appSettings, connect, current, dismiss, duplicatePicked, edit, importFiles, keyName, notify, placeAsset, post, redo, removePicked, select, selectAll, setTool, subscribe, undo, useUpdate, useView } from './client.ts'
 import { assetUses } from '../../shared/edits.ts'
 import type { Asset } from '../../shared/schema.ts'
 import { loadFonts, mediaUrl, player, useMuted, usePlaying, useVolume, useSpeed } from './player.ts'
@@ -19,6 +21,7 @@ import { PreviewDialog } from './preview.tsx'
 import { command, openRecorder, RecordDialog, RecorderBar } from './recorder.tsx'
 import { AssistantPanel } from './assistant.tsx'
 import { CaptionsButton, LocalJob } from './local.tsx'
+import { definePanels, enlarge, isFilled, LayoutMenu, onKeys, popouts, togglePanel, unfill, usePanels, useWindow, Workspace } from './workspace.tsx'
 import { SoundButtons, SoundDialog, type SoundTab, useSound } from './sound.tsx'
 
 const NAMES: Record<string, string> = { text: 'Text', terminal: 'Terminal', browser: 'Browser', chat: 'Chat', code: 'Code', notification: 'Alert', shape: 'Shape', cursor: 'Mouse' }
@@ -63,27 +66,29 @@ function DeleteFile({ id, remove, close }: { id: string; remove: (a: Asset) => v
     <footer><button autoFocus onClick={() => ref.current!.close()}>Cancel</button><button className="danger" onClick={() => { ref.current!.close(); if (a) remove(a) }}>Delete file</button></footer></div></dialog>
 }
 
-const fullscreen = () => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.querySelector('main')!.requestFullscreen().catch(() => notify('Full screen is not available here.', true)) }
+/** The player, in whichever window it is. */
+let screenOf: HTMLElement | null = null
+const fullscreen = () => { const m = screenOf, d = m?.ownerDocument; if (!m || !d) return; if (d.fullscreenElement) void d.exitFullscreen(); else void m.requestFullscreen().catch(() => notify('Full screen is not available here.', true)) }
 function Transport() {
-  const { project: p, big } = useView()!, [full, setFull] = useState(false), slide = useRef<HTMLInputElement>(null), bar = useRef<HTMLDivElement>(null), playing = usePlaying(), speed = useSpeed(), muted = useMuted(), loud = useVolume(), time = useRef<HTMLSpanElement>(null)
-  useEffect(() => { const f = () => { time.current!.textContent = clock(player.time); if (slide.current) slide.current.value = String(player.time) }; f(); return player.on(f) }, [big, full])
-  useEffect(() => { const f = () => setFull(!!document.fullscreenElement); document.addEventListener('fullscreenchange', f); return () => document.removeEventListener('fullscreenchange', f) }, [])
+  const { project: p, big } = useView()!, [full, setFull] = useState(false), slide = useRef<HTMLInputElement>(null), bar = useRef<HTMLDivElement>(null), playing = usePlaying(), speed = useSpeed(), muted = useMuted(), loud = useVolume(), time = useRef<HTMLSpanElement>(null), here = useWindow(), own = here !== window, seek = big || full || own
+  useEffect(() => { const f = () => { time.current!.textContent = clock(player.time); if (slide.current) slide.current.value = String(player.time) }; f(); return player.on(f) }, [seek])
+  useEffect(() => { const f = () => setFull(!!here.document.fullscreenElement); f(); here.document.addEventListener('fullscreenchange', f); return () => here.document.removeEventListener('fullscreenchange', f) }, [here])
   // In full screen the controls step aside while nothing is being touched.
   useEffect(() => {
-    const el = bar.current!.closest('main')!; el.classList.remove('idle')
+    const el = bar.current!.closest('main')!; screenOf = el; el.classList.remove('idle')
     if (!full) return
     let t = 0; const wake = () => { el.classList.remove('idle'); clearTimeout(t); t = window.setTimeout(() => { if (player.playing) el.classList.add('idle') }, 2200) }
     wake(); el.addEventListener('pointermove', wake); el.addEventListener('pointerdown', wake)
     return () => { clearTimeout(t); el.removeEventListener('pointermove', wake); el.removeEventListener('pointerdown', wake); el.classList.remove('idle') }
   }, [full])
   return <div className="transport" ref={bar}>
-    {(big || full) && <input ref={slide} type="range" className="seek" aria-label="Playhead" min={0} max={p.settings.duration} step={0.01} defaultValue={player.time} onChange={e => player.seek(+e.target.value)} />}
+    {seek && <input ref={slide} type="range" className="seek" aria-label="Playhead" min={0} max={p.settings.duration} step={0.01} defaultValue={player.time} onChange={e => player.seek(+e.target.value)} />}
     <button className="icon" aria-label="Go to the start" title="Go to the start (Home)" onClick={() => player.seek(0)}><SkipBack /></button>
     <button className="play" onClick={() => player.toggle()} title="Space. J, K and L play backward, stop and play forward">{playing ? <Pause /> : <Play />}{playing ? speed === 1 ? 'Pause' : `${speed < 0 ? 'Back ' : ''}${Math.abs(speed)}×` : 'Play'}</button>
     <div className="loud"><button className="icon" aria-label={muted ? 'Turn sound on' : 'Turn sound off'} title={muted ? 'Turn sound on' : 'Turn sound off'} onClick={() => player.mute()}>{muted ? <VolumeX /> : loud < 0.5 ? <Volume1 /> : <Volume2 />}</button>
       <span><span><input type="range" aria-label="Volume" min={0} max={1} step={0.01} value={loud} style={{ '--v': loud } as CSSProperties} onChange={e => player.setVolume(+e.target.value)} /></span></span></div>
     <span className="time"><span ref={time}>0:00.00</span><small>{clock(p.settings.duration)}</small></span>
-    {!full && <button className="icon" aria-label={big ? 'Make the player smaller' : 'Enlarge the player'} title={big ? 'Back to the editor (Escape)' : 'Enlarge the player'} onClick={() => enlarge(!big)}>{big ? <Minimize2 /> : <Maximize2 />}</button>}
+    {!full && !own && <button className="icon" aria-label={big ? 'Make the player smaller' : 'Enlarge the player'} title={big ? 'Back to the editor (Escape)' : 'Enlarge the player'} onClick={() => enlarge(!big)}>{big ? <Minimize2 /> : <Maximize2 />}</button>}
     <button className="icon" aria-label={full ? 'Leave full screen' : 'Full screen'} title={full ? 'Leave full screen (Escape)' : 'Full screen (F)'} onClick={fullscreen}>{full ? <Minimize2 /> : <Expand />}</button>
   </div>
 }
@@ -115,7 +120,9 @@ function ExportDialog({ close }: { close: () => void }) {
 }
 
 function App() {
-  const still = useRef(false), v = useView(), [exportOpen, setExport] = useState(false), [drop, setDrop] = useState(false), [soundTab, setSoundTab] = useState<SoundTab | null>(null), [settings, setSettings] = useState<SettingsPage | null>(null), app = useApp(), [browse, setBrowse] = useState(false), [drawing, setDrawing] = useState(false), [recording, setRecording] = useState(false), helper = app.assistant
+  const still = useRef(false), v = useView(), [exportOpen, setExport] = useState(false), [drop, setDrop] = useState(false), [soundTab, setSoundTab] = useState<SoundTab | null>(null), [settings, setSettings] = useState<SettingsPage | null>(null), [browse, setBrowse] = useState(false), [drawing, setDrawing] = useState(false), [recording, setRecording] = useState(false), panels = usePanels()
+  // These open in the main window, which may be behind the one that was clicked.
+  useEffect(() => { const f = () => { if (popouts().length) window.focus() }, all = ['record', 'image', 'sound', 'settings', 'projects']; all.forEach(n => addEventListener(n, f)); return () => all.forEach(n => removeEventListener(n, f)) }, [])
   useEffect(() => { const f = (e: Event) => setSoundTab((e as CustomEvent).detail), g = (e: Event) => { setSoundTab(null); setExport(false); setBrowse(false); setSettings((e as CustomEvent).detail) }, h = () => { setSettings(null); setExport(false); setSoundTab(null); setBrowse(true) }, i = () => setDrawing(true), j = () => { setSettings(null); setBrowse(false); setSoundTab(null); setRecording(true) }; addEventListener('record', j); addEventListener('image', i); addEventListener('sound', f); addEventListener('settings', g); addEventListener('projects', h); return () => { removeEventListener('sound', f); removeEventListener('settings', g); removeEventListener('projects', h); removeEventListener('image', i); removeEventListener('record', j) } }, [])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -130,6 +137,7 @@ function App() {
       if (mod && k === 'y') return go(() => void redo())
       if (mod && k === 'd') return go(duplicatePicked)
       if (mod && k === 'a') return go(() => selectAll([...v.project.camera, ...v.project.layers, ...v.project.audio].map(x => x.id)))
+      if (mod && k === 'j') return go(() => togglePanel('assistant'))
       if (mod || e.altKey) return
       if (k === ' ') return go(() => player.toggle())
       if (k === 'k') { if (!e.repeat) { still.current = true; player.pause() } return e.preventDefault() }
@@ -141,19 +149,21 @@ function App() {
       if (k === 's') return go(split)
       if (k === 'm') return go(() => void edit([{ op: 'add_marker', marker: { at: Math.round(player.time * 100) / 100, name: 'Section' } }], 'Add section'))
       if (k === 'f') return go(fullscreen)
-      if (k === 'escape') return v.tool ? setTool(null) : v.big ? enlarge(false) : select(null)
+      if (k === 'escape') return v.tool ? setTool(null) : isFilled() ? unfill() : select(null)
       if ((k === 'delete' || k === 'backspace') && v.picks.length) return go(() => removePicked(e.shiftKey))
     }
     // A clicked button would otherwise also be pressed by Space.
     const up = (e: KeyboardEvent) => { if (e.key.toLowerCase() === 'k') still.current = false; if (e.key === ' ' && (e.target as HTMLElement).closest('button')) e.preventDefault() }
     const away = () => { still.current = false }
-    addEventListener('keydown', key); addEventListener('keyup', up); addEventListener('blur', away)
-    return () => { removeEventListener('keydown', key); removeEventListener('keyup', up); removeEventListener('blur', away) }
+    // The same keys work in every window of the editor.
+    const listen = (w: Window) => { w.addEventListener('keydown', key); w.addEventListener('keyup', up); w.addEventListener('blur', away); return () => { w.removeEventListener('keydown', key); w.removeEventListener('keyup', up); w.removeEventListener('blur', away) } }
+    onKeys(listen); return listen(window)
   }, [])
   const update = useUpdate()
   if (!v) return <p className="boot">Connecting to Cuelight</p>
   const last = v.log.at(-1)
-  return <div className={`app ${helper ? 'helped' : ''} ${v.big ? 'big' : ''}`} style={app.timeline ? { '--timeline': `${app.timeline}px` } as CSSProperties : undefined} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrop(true) } }} onDragLeave={e => { if (!e.relatedTarget) setDrop(false) }}
+  const notice = v.notice && <div className={v.notice.bad ? 'notice bad' : 'notice'} role={v.notice.bad ? 'alert' : 'status'}>{v.notice.text}<button className="icon" aria-label="Dismiss" onClick={dismiss}><X /></button></div>
+  return <div className="app" onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrop(true) } }} onDragLeave={e => { if (!e.relatedTarget) setDrop(false) }}
     onDrop={async e => { e.preventDefault(); setDrop(false); const at = player.time; for (const a of await importFiles([...e.dataTransfer.files])) await placeAsset(a, at) }}>
     <header className="top">
       {ownBar && <button className="icon" aria-label="Menu" title="Menu" onClick={() => post('/api/menu').catch(() => {})}><Menu /></button>}
@@ -163,13 +173,14 @@ function App() {
       <span className="last" role="status">{last?.source === 'claude' && <Sparkles />}{last ? `${last.source === 'claude' ? 'Assistant: ' : ''}${last.label}` : ''}</span>
       <span className={v.connected && !v.saveError ? 'saved' : 'saved bad'}>{!v.connected ? 'Server stopped. Reconnecting' : v.saveError || 'Saved'}</span>
       {update?.state === 'ready' && <button className="fresh" title={`Version ${update.version} is ready to install`} onClick={() => openSettings('updates')}><Download />Update</button>}
-      <button aria-pressed={helper} onClick={() => setApp({ assistant: !helper })}><Bot />Assistant</button>
+      <LayoutMenu />
+      <button aria-pressed={panels.active.includes('assistant')} title={`Show or hide the assistant (${keyName('J')})`} onClick={() => togglePanel('assistant')}><Bot />Assistant</button>
       <button className="icon" aria-label="Settings" title={`Settings (${keyName(',')})`} onClick={() => openSettings()}><Gear /></button>
       <button className="primary" onClick={() => { player.pause(); setExport(true) }}>{v.exporting.status === 'running' ? `Exporting ${Math.round(v.exporting.done / v.exporting.total * 100)}%` : 'Export'}</button>
     </header>
-    <Library /><main><Stage /><Transport /></main><Inspector /><Timeline />{helper && <AssistantPanel />}
+    <Workspace />
     {drop && <div className="drop">Drop to add at the playhead</div>}
-    {v.notice && <div className={v.notice.bad ? 'notice bad' : 'notice'} role={v.notice.bad ? 'alert' : 'status'}>{v.notice.text}<button className="icon" aria-label="Dismiss" onClick={dismiss}><X /></button></div>}
+    {notice}{notice && panels.windows.map((w, i) => createPortal(notice, w.document.body, `notice${i}`))}
     {recording && <RecordDialog close={() => setRecording(false)} />}
     {drawing && <ImageDialog close={() => setDrawing(false)} />}
     {browse && <ProjectBrowser close={() => setBrowse(false)} />}
@@ -178,6 +189,7 @@ function App() {
     {exportOpen && <ExportDialog close={() => setExport(false)} />}
   </div>
 }
+definePanels({ media: () => <Library />, player: () => <main><Stage /><Transport /></main>, inspector: () => <Inspector />, timeline: () => <Timeline />, assistant: () => <AssistantPanel /> })
 /** On Windows the app draws its own title bar. Windows only adds its three buttons, in the app's colors. */
 const ownBar = !!(navigator as { windowControlsOverlay?: { visible: boolean } }).windowControlsOverlay?.visible
 if (ownBar) document.documentElement.dataset.bar = 'own'
