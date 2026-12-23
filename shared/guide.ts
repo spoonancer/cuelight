@@ -17,6 +17,15 @@ function field(k: string, v: J): string {
 }
 const json = (s: z.ZodType) => z.toJSONSchema(s, { io: 'input', unrepresentable: 'any' }) as J
 
+/** How to write a recipe. Also given to whoever makes a sound from the Sound window. */
+export const CODE_SOUNDS = `- A recipe is a list of parts played together or one after another. Each part is one tone or noise that rises over attack, stays for hold, then dies away by the end of seconds. All sounds come out equally strong, so set how loud they are with volume in "at".
+- You can't hear the result, so start from a recipe below and change it with care: pitch and cutoff lower for bigger and duller things, higher for smaller and brighter ones; seconds shorter for drier ones; layer a noise click with a short tone for anything pressed. Match its length to the action: a typing part has every = 1 / letters per second and repeat = letters.
+- A tune is one part per note: freq = 440 * 2^((note - 69) / 12), at = beat * 60 / tempo. Set kind to music.
+- Backgrounds: loop:true, 4 seconds or more, attack 0 and hold as long as seconds.
+${Object.entries(RECIPES).map(([name, r]) => `- ${name}: ${JSON.stringify(r)}`).join('\n')}
+- ${field('part', json(partSchema))}
+- ${field('room', json(recipeSchema).properties!.room)}`
+
 /** What Claude reads before editing. The field lists are generated from the schema, so they can't go out of date. */
 export function guide(): string {
   const all = Object.entries(layerSchemas), text = json(layerSchemas.text).properties!, image = json(layerSchemas.image).properties!
@@ -97,15 +106,10 @@ SOUND
 - Nearly right is fixed for free: a shorter duration, an offset to skip a slow beginning, volume, or a fade. Small differences nobody would notice are not worth credits, and clicks, pops and typing should stay the same sound through a whole video.
 - If it still doesn't fit, or the user says it sounds wrong, make a new one: a changed recipe with create_code_sounds, or create_sound_effects if it has to be realistic. Put right what the old one lacked, and give it a name that sets it apart. Exactly the same recipe or words return the saved one, so change them. Place it where the old one was, then take the old clips off the timeline with remove_audio. The new sound is saved to the library by itself, and the old one stays there for other videos. Don't make the same sound a third time unless the user asks.
 - Music and voiceovers only when the user asks. The same goes for them: look for saved music that fits the mood, pace and length first. Set voice:true on every clip where someone speaks, and duck:14 on music: it then gets quieter by itself while they speak, and comes back after. The sound of video layers counts as speech too. Give music with duck a volume of 0.25 to 0.4. Without duck, keep it at 0.12 to 0.2 under speech. Generated voiceovers and music are already set this way.
+- The user can make a sound without you: Effect or Music on the left, then Made by, which offers ElevenLabs, Claude, ChatGPT and the local model. Only ElevenLabs costs credits.
 
 MAKING SOUNDS WITH CODE (create_code_sounds)
-- A recipe is a list of parts played together or one after another. Each part is one tone or noise that rises over attack, stays for hold, then dies away by the end of seconds. All sounds come out equally strong, so set how loud they are with volume in "at".
-- You can't hear the result, so start from a recipe below and change it with care: pitch and cutoff lower for bigger and duller things, higher for smaller and brighter ones; seconds shorter for drier ones; layer a noise click with a short tone for anything pressed. Match its length to the action: a typing part has every = 1 / letters per second and repeat = letters.
-- A tune is one part per note: freq = 440 * 2^((note - 69) / 12), at = beat * 60 / tempo. Set kind to music.
-- Backgrounds: loop:true, 4 seconds or more, attack 0 and hold as long as seconds.
-${Object.entries(RECIPES).map(([name, r]) => `- ${name}: ${JSON.stringify(r)}`).join('\n')}
-- ${field('part', json(partSchema))}
-- ${field('room', json(recipeSchema).properties!.room)}
+${CODE_SOUNDS}
 
 FILES
 - assets in get_project lists every file with its id, size and length. The user adds more by dropping them in the window, with Import (from this computer or another project), Record screen or Record voice.

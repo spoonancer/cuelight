@@ -14,6 +14,8 @@ import { run } from '../server/ffmpeg.ts'
 import { applyEdits, newProject, upgrade } from '../shared/edits.ts'
 import { spoken, spokenKey } from '../shared/duck.ts'
 import { LOCAL_MODELS, type LocalState } from '../shared/local.ts'
+import { effectFrom, tuneFrom } from '../server/composer.ts'
+import { effort, lengthOf, recipeSchema } from '../shared/synth.ts'
 import { groups, quietParts, reword, wordsFrom } from '../shared/words.ts'
 
 const PORT = 5200 + Math.floor(Math.random() * 90), BASE = `http://127.0.0.1:${PORT}`
@@ -103,6 +105,14 @@ test('only one model is in memory, and it leaves after a quiet while', async () 
   // Long text goes through in parts.
   const long = await use('local_help', { instructions: 'Fix', text: 'word '.repeat(6000) }); assert.equal(long.data.result.split('\n').length, 3)
   await post('/api/settings', { localHelp: false }); assert.match((await use('local_help', { instructions: 'x', text: 'y' })).text, /turned off/); await post('/api/settings', { localHelp: true })
+})
+test('the local model can make effects and music for the Sound window', async () => {
+  const zap = await post('/api/sound/compose', { maker: 'local', kind: 'effect', text: 'A zap', at: [{ start: 8 }] }); assert.equal(zap.status, 200, zap.data.error); assert.equal(zap.data.sounds[0].name, 'Zap')
+  const calm = await post('/api/sound/compose', { maker: 'local', kind: 'music', text: 'Calm', seconds: 20, at: [{ start: 0, volume: 0.4 }] }); assert.equal(calm.status, 200, calm.data.error); assert.ok(Math.abs(calm.data.sounds[0].seconds - 20.3) < 0.1, calm.data.sounds[0].seconds)
+  const p = await project(); assert.equal(p.audio.find((c: { name: string }) => c.name === 'Calm').duck, 14); await post('/api/undo'); await post('/api/undo')
+  // Every choice it could make gives a tune that Cuelight accepts, up to the longest and fastest.
+  for (const tempo of [60, 150]) for (const instrument of ['soft', 'pluck', 'bell', 'retro']) { const r = recipeSchema.parse(tuneFrom({ tempo, key: 'G', scale: 'major', instrument, chords: [1, 5, 6, 4], melody: [1, 2, 3, 4, 5, 6, 7, 8], drums: true }, 60).recipe); assert.ok(lengthOf(r) <= 60.4 && effort(r) <= 400, `${tempo} ${instrument} ${lengthOf(r)} ${effort(r)}`) }
+  recipeSchema.parse(tuneFrom({}, 0.5).recipe); recipeSchema.parse(effectFrom({ parts: [{}] }, true).recipe)
 })
 test('it can only be the whole assistant after the warning was accepted', async () => {
   const no = await post('/api/settings', { provider: 'local' }); assert.equal(no.status, 400); assert.match(no.data.error, /weaker/)

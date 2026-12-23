@@ -2,7 +2,12 @@
 export type SoundKind = 'effect' | 'music' | 'speech'
 export type SoundModel = { id: string; name: string; description: string; rate: number; maxText: number }
 export type Voice = { id: string; name: string; detail: string; preview: string; rate: number }
-export type SoundPrefs = { effectModel: string; musicModel: string; speechModel: string; voice: string; autoEffects: boolean; cap: number }
+/** Who makes effects and music. All but ElevenLabs write a recipe that Cuelight turns into sound, which costs no credits. */
+export const MAKERS = [['elevenlabs', 'ElevenLabs'], ['claude', 'Claude'], ['chatgpt', 'ChatGPT'], ['local', 'Local model']] as const
+export type Maker = typeof MAKERS[number][0]
+/** The longest sound that can be made from a recipe, in seconds. */
+export const CODE_SECONDS = 60
+export type SoundPrefs = { /** '' until one is chosen: ElevenLabs if it is connected, otherwise the assistant in use. */ maker: Maker | ''; effectModel: string; musicModel: string; speechModel: string; voice: string; autoEffects: boolean; cap: number }
 export type SoundState = {
   account: 'none' | 'checking' | 'ready' | 'error'
   error: string; keyEnd: string

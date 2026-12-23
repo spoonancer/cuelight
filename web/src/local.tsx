@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Captions as CaptionsIcon, CircleAlert, Download, LoaderCircle, RotateCw, Trash2 } from 'lucide-react'
-import { LOCAL_MODELS, modelFor, type LocalModel, type Role } from '../../shared/local.ts'
+import { LOCAL_MODELS, modelFor, type LocalModel, type LocalState, type Role } from '../../shared/local.ts'
 import { CAPTION_LOOKS, type LayerOf } from '../../shared/schema.ts'
 import { spokenKey } from '../../shared/duck.ts'
 import { groups } from '../../shared/words.ts'
@@ -12,6 +12,8 @@ export const useLocal = () => useSyncExternalStore(subscribe, localAI)
 const ask = (what: string, body = {}) => post(`/api/local/${what}`, body).catch(e => notify(e.message, true))
 export const gigs = (n: number) => n < 1e9 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e9).toFixed(1)} GB`
 
+/** The model that suits this computer best. */
+export const bestModel = (s: LocalState | null, role: Role) => LOCAL_MODELS.find(m => m.role === role && s?.models.find(x => x.id === m.id)?.best)
 /** Getting a model, wherever it is offered. A stopped download carries on from where it was. */
 export function GetModel({ m, primary }: { m: LocalModel; primary?: boolean }) {
   const x = useLocal()?.models.find(x => x.id === m.id)

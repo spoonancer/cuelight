@@ -175,10 +175,10 @@ export class ChatGPT {
     if (this.state.busy) this.#set({ busy: false, messages: this.#settle('failed') })
   }
   close() { this.stop(); const c = this.#child; this.#child = null; this.#starting = null; c?.stdin?.end(); if (c) setTimeout(() => c.kill(), 1500).unref() }
-  #begin(instructions: string, images: boolean) {
+  #begin(instructions: string, may: 'edit' | 'draw' | 'talk') {
     const { model } = this.#model(), work = path.join(os.tmpdir(), `cuelight-chatgpt-${PORT}`)
     return this.#call('thread/start', { model, cwd: work, approvalPolicy: 'never', sandbox: 'read-only', environments: [], ephemeral: true, baseInstructions: instructions,
-      config: { 'features.image_generation': images, ...(images ? {} : { 'mcp_servers.cuelight': { command: process.execPath, args: [script('mcp')], env: { CUELIGHT_PORT: String(PORT), CUELIGHT_ASSISTANT: '1', ELECTRON_RUN_AS_NODE: '1' }, startup_timeout_sec: 30, tool_timeout_sec: 86400, default_tools_approval_mode: 'approve', disabled_tools: ['import_file'] } }) } }).then(r => String(r.thread.id))
+      config: { 'features.image_generation': may === 'draw', ...(may !== 'edit' ? {} : { 'mcp_servers.cuelight': { command: process.execPath, args: [script('mcp')], env: { CUELIGHT_PORT: String(PORT), CUELIGHT_ASSISTANT: '1', ELECTRON_RUN_AS_NODE: '1' }, startup_timeout_sec: 30, tool_timeout_sec: 86400, default_tools_approval_mode: 'approve', disabled_tools: ['import_file'] } }) } }).then(r => String(r.thread.id))
   }
 
   ended: Ended = 'stopped'
@@ -191,7 +191,7 @@ export class ChatGPT {
     const fail = (kind: 'limit' | 'credits' | 'error', why: string) => { if (!alive()) return; this.stop(); this.ended = 'failed'; this.#set({ notice: { kind, text: why } }) }
     try {
       await this.#ready(); if (!alive()) return
-      const thread = this.#thread ||= await this.#begin(PROMPT, false)
+      const thread = this.#thread ||= await this.#begin(PROMPT, 'edit')
       if (!alive()) return
       let writing = ''
       const spoken = new Set<string>()
@@ -217,6 +217,23 @@ export class ChatGPT {
     } catch (e) { fail(e instanceof Refused ? e.kind : 'error', (e as Error).message) }
   }
 
+  /** One question and its answer, apart from the conversation in the panel and without any tools. */
+  async quick(system: string, text: string): Promise<string> {
+    await this.#ready()
+    const thread = await this.#begin(system, 'talk'); let said = '', turn = ''
+    return await new Promise<string>((ok, no) => {
+      const timer = setTimeout(() => end(new Refused('error', 'ChatGPT took too long, so Cuelight stopped waiting.')), 300000)
+      const end = (e: Error | null) => { clearTimeout(timer); if (e) no(e); else ok(said) }
+      this.#threads.set(thread, (method, p) => {
+        if (method === 'item/completed' && p.item?.type === 'agentMessage') said = p.item.text
+        else if (method === 'over') end(p.why)
+        else if (method === 'gone') end(new Error('The ChatGPT engine stopped. Try again.'))
+        else if (method === 'turn/completed') { turn = ''; end(p.turn?.status === 'failed' ? new Refused('error', String(p.turn.error?.message || 'ChatGPT stopped before finishing. Try again.')) : null) }
+      })
+      this.#call('turn/start', { threadId: thread, input: [{ type: 'text', text, text_elements: [] }], ...this.#model() }).then(r => { turn = r.turn.id }, end)
+    }).finally(() => { this.#threads.delete(thread); if (turn) void this.#call('turn/interrupt', { threadId: thread, turnId: turn }).catch(() => {}); void this.readUsage(0) })
+  }
+
   /** Makes one picture and returns the file. The conversation in the panel is not involved. */
   async image(prompt: string, o: { shape: 'wide' | 'tall' | 'square'; transparent: boolean }): Promise<string> {
     if (this.state.imaging) throw new Refused('error', 'An image is already being made. Wait for it to finish.')
@@ -225,7 +242,7 @@ export class ChatGPT {
       await this.#ready()
       if (this.#plan === 'free') throw new Refused('error', 'OpenAI does not include image generation here on the Free plan. It needs a paid ChatGPT plan.')
       const shape = { wide: 'a wide landscape image, about 16:9', tall: 'a tall portrait image, about 9:16', square: 'a square image' }[o.shape]
-      const thread = await this.#begin('You make one image and nothing else. Call the image generation tool exactly once with the description you are given, unchanged apart from the shape and background asked for. Do not retry, and do not make variations. If it cannot be made, say why in one short sentence.', true)
+      const thread = await this.#begin('You make one image and nothing else. Call the image generation tool exactly once with the description you are given, unchanged apart from the shape and background asked for. Do not retry, and do not make variations. If it cannot be made, say why in one short sentence.', 'draw')
       let said = '', turn = ''
       const file = await new Promise<string>((ok, no) => {
         const timer = setTimeout(() => no(new Refused('error', 'The image took too long, so Cuelight stopped waiting.')), 480000)

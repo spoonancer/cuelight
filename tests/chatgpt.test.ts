@@ -47,6 +47,11 @@ test('an image goes into Files', async () => {
   assert.equal(status, 200, data.error); assert.deepEqual([data.kind, data.name, data.width], ['image', 'Apple.png', 320])
   assert.ok((await (await fetch(`${BASE}/api/state`)).json()).project.assets.some((a: { id: string }) => a.id === data.id))
 })
+test('the Sound window can have ChatGPT write a sound, and it is given no tools', async () => {
+  const n = asked().length, talk = JSON.stringify(state.messages), r = await post('/api/sound/compose', { maker: 'chatgpt', kind: 'effect', text: 'A soft bell', at: [{ start: 1 }] }); assert.equal(r.status, 200, r.data.error); assert.deepEqual([r.data.sounds[0].name, r.data.creditsUsed], ['Soft bell', 0])
+  const sent = asked().slice(n); assert.equal(sent.length, 1); const all = JSON.stringify(sent[0].body); assert.match(all, /A soft bell/); assert.ok(!all.includes('mcp__cuelight__')); assert.ok(!/image_gen__/.test(all)); assert.equal(JSON.stringify(state.messages), talk)
+  openai.set.used = 100; const no = await post('/api/sound/compose', { maker: 'chatgpt', kind: 'effect', text: 'x', at: [] }); assert.equal(no.status, 400); assert.match(no.data.error, /limit/); assert.equal(asked().length, n + 1); openai.set.used = 12
+})
 test('an attached picture and text reach the model with the message', async () => {
   const c = createCanvas(1600, 800); c.getContext('2d').fillRect(0, 0, 1600, 800); const at = asked().length
   const add = async (name: string, body: BodyInit) => (await (await fetch(`${BASE}/api/attach?name=${name}`, { method: 'POST', body })).json()).id

@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { DUCK } from '../shared/duck.ts'
 import { EditError } from '../shared/edits.ts'
-import { EFFECT_MODELS, EFFECT_SECONDS, estimate, letters, modelFor, MUSIC_MODELS, MUSIC_SECONDS, rateKey, remaining, savedMatch, soundKey, type SavedSound, type SoundModel, type SoundPrefs, type SoundRequest, type SoundState, type Voice } from '../shared/sound.ts'
+import { EFFECT_MODELS, EFFECT_SECONDS, estimate, letters, MAKERS, modelFor, MUSIC_MODELS, MUSIC_SECONDS, rateKey, remaining, savedMatch, soundKey, type SavedSound, type SoundModel, type SoundPrefs, type SoundRequest, type SoundState, type Voice } from '../shared/sound.ts'
 import type { Asset } from '../shared/schema.ts'
 import { effort, lengthOf, recipeSchema, render, wav } from '../shared/synth.ts'
 import { probe, run } from './ffmpeg.ts'
@@ -24,7 +24,7 @@ export type Item = SoundRequest & { at?: Placement[] }
 const local = process.env.CUELIGHT_ELEVENLABS ?? '', API = /^http:\/\/127\.0\.0\.1:\d+$/.test(local) ? local : 'https://api.elevenlabs.io'
 const FALLBACK: SoundModel[] = [['eleven_v4', 'Eleven v4', 1, 10000], ['eleven_v4_turbo', 'Eleven v4 Turbo', 0.5, 10000], ['eleven_v3', 'Eleven v3', 1, 5000], ['eleven_multilingual_v2', 'Multilingual v2', 1, 10000]]
   .map(([id, name, rate, maxText]) => ({ id, name, rate, maxText, description: '' }) as SoundModel)
-const DEFAULTS: SoundPrefs = { effectModel: EFFECT_MODELS[0].id, musicModel: MUSIC_MODELS[0].id, speechModel: 'eleven_v4', voice: '', autoEffects: true, cap: 5000 }
+const DEFAULTS: SoundPrefs = { maker: '', effectModel: EFFECT_MODELS[0].id, musicModel: MUSIC_MODELS[0].id, speechModel: 'eleven_v4', voice: '', autoEffects: true, cap: 5000 }
 /** Speech is marked as such, and music gets out of its way. */
 const manners = (kind: string) => kind === 'speech' ? { voice: true } : kind === 'music' ? { duck: DUCK } : {}
 const clip = (asset: Asset, name: string, at: Placement, kind: string) => { const len = asset.duration ?? 1; return { op: 'add_audio', clip: { assetId: asset.id, name, start: Math.max(0, at.start), duration: Math.max(0.05, Math.min(len, at.duration ?? len)), volume: at.volume ?? 1, fadeIn: at.fadeIn ?? 0, fadeOut: at.fadeOut ?? 0, ...manners(kind) } } }
@@ -99,9 +99,14 @@ export class Sound {
     if (edits.length) this.#store.edit(edits, label, source)
     return { sounds: out.map(o => ({ name: o.name, assetId: o.asset.id, seconds: Math.round((o.asset.duration ?? 0) * 100) / 100 })), creditsUsed: 0 }
   }
+  /** Shows that a sound is being made, and keeps this project open until it is. */
+  async during<T>(label: string, go: () => Promise<T>) {
+    const id = randomUUID(); this.#set({ working: [...this.state.working, { id, label }] })
+    try { return await go() } finally { this.#set({ working: this.state.working.filter(w => w.id !== id) }) }
+  }
   #clean(p: Json): SoundPrefs {
     const s = (k: keyof SoundPrefs) => typeof p[k] === 'string' ? (p[k] as string).slice(0, 100) : String(DEFAULTS[k])
-    return { effectModel: EFFECT_MODELS.some(m => m.id === p.effectModel) ? p.effectModel : DEFAULTS.effectModel, musicModel: MUSIC_MODELS.some(m => m.id === p.musicModel) ? p.musicModel : DEFAULTS.musicModel,
+    return { maker: MAKERS.some(m => m[0] === p.maker) ? p.maker : '', effectModel: EFFECT_MODELS.some(m => m.id === p.effectModel) ? p.effectModel : DEFAULTS.effectModel, musicModel: MUSIC_MODELS.some(m => m.id === p.musicModel) ? p.musicModel : DEFAULTS.musicModel,
       speechModel: s('speechModel'), voice: s('voice'), autoEffects: p.autoEffects !== false, cap: Number.isFinite(p.cap) ? Math.min(1e6, Math.max(0, Math.round(p.cap))) : DEFAULTS.cap }
   }
   #savePrefs() { return saveSection({ sound: this.state.prefs, rates: this.state.rates }) }

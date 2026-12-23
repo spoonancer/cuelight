@@ -130,3 +130,16 @@ test('stop ends a request at once, and a new project starts a new conversation',
   await new Promise(r => setTimeout(r, 600)); await post('/api/assistant/stop'); await until(() => !state.busy, 'stops')
   await post('/api/projects/create', { name: 'Other' }); await until(() => !state.messages.length, 'clears')
 })
+test('the Sound window can have Claude write a sound, with no tools and on the plan alone', async () => {
+  await mode('plan')
+  const make = async (text: string, more = {}) => { const r = await post('/api/sound/compose', { maker: 'claude', kind: 'effect', text, at: [{ start: 2 }], ...more }); return { status: r.status, data: await r.json() } }, now = async () => (await (await fetch(`${BASE}/api/state`)).json()).project, talk = JSON.stringify(state.messages)
+  const r = await make('Two knocks on a door'); assert.equal(r.status, 200, r.data.error); assert.equal(r.data.creditsUsed, 0); assert.equal(r.data.sounds[0].name, 'Door knock')
+  const c = (await now()).audio.at(-1); assert.deepEqual([c.name, c.start], ['Door knock', 2]); assert.equal(JSON.stringify(state.messages), talk)
+  const { env, args, input } = JSON.parse(await readFile(path.join(dir, 'quick.json'), 'utf8')); assert.deepEqual(env.filter((k: string) => /ANTHROPIC|TOKEN|KEY|BEDROCK/i.test(k)), []); assert.equal(args[args.indexOf('--tools') + 1], ''); assert.ok(!args.includes('--mcp-config')); assert.match(input, /Two knocks/)
+  // A recipe that can't be used is sent back once, with the reason.
+  assert.equal((await make('Knock twice')).status, 200); assert.match(JSON.parse(await readFile(path.join(dir, 'quick.json'), 'utf8')).input, /could not be used: "Bad": parts\.0\.wave/)
+  const n = (await now()).audio.length; assert.match((await make('never')).data.error, /didn't come out right/)
+  for (const [m, why] of [['sneaky', /API key/], ['limit', /limit/], ['out', /Connect Claude/]] as const) { await mode(m); const r = await make('x'); assert.equal(r.status, 400); assert.match(r.data.error, why) }
+  await mode('plan'); await post('/api/assistant/check'); assert.equal((await now()).audio.length, n)
+  assert.match((await make('x', { seconds: 90 })).data.error, /up to 60/); assert.match((await make('x', { maker: 'elevenlabs' })).data.error, /Choose Claude/)
+})

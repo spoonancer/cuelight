@@ -29,6 +29,8 @@ import { voiceIn } from './voice.ts'
 import { Local } from './local.ts'
 import { Speech } from './captions.ts'
 import { LocalAssistant } from './local-assistant.ts'
+import { MAKERS } from '../shared/sound.ts'
+import { Composer } from './composer.ts'
 import { Sound, type Item, type Placement } from './sound.ts'
 import { isMedia, Store, type Source } from './store.ts'
 import { countFrames, type Job } from './mux.ts'
@@ -82,7 +84,7 @@ function useModels() {
   assistant.choose(app.model, app.levels[`claude:${app.model}`] ?? '')
   const m = app.gptModel || gpt.state.models[0]?.id || ''; gpt.choose(app.gptModel, app.levels[`chatgpt:${m}`] ?? '')
 }
-const sound = new Sound(store, () => tellSound())
+const sound = new Sound(store, () => tellSound()), composer = new Composer(assistant, gpt, local, sound)
 const attached = new Attachments(store)
 const DIST = path.join(ROOT, 'web', 'dist')
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif', '.svg': 'image/svg+xml', '.flac': 'audio/flac', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.mov': 'video/quicktime' }
@@ -379,6 +381,12 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       if (!items.length) throw new EditError('Describe a sound to make first.')
       return send(res, 200, await sound.code(items, String(b.label || 'Add sound').slice(0, 120), source(b.source)))
     }
+    case 'POST /api/sound/compose': {
+      const maker = MAKERS.find(m => m[0] === b.maker && m[0] !== 'elevenlabs')?.[0]
+      if (!maker) throw new EditError('Choose Claude, ChatGPT or the local model.')
+      const seconds = b.seconds === undefined || b.seconds === null ? undefined : Number(b.seconds)
+      return send(res, 200, await composer.make(maker, { kind: b.kind === 'music' ? 'music' : 'effect', text: String(b.text ?? '').slice(0, 4000), seconds, loop: b.loop === true }, places(b.at), String(b.label || 'Add sound').slice(0, 120)))
+    }
     case 'POST /api/sound/save': return send(res, 200, await sound.save(b.assetId))
     case 'POST /api/sound/unsave': await sound.unsave(b.id); return send(res, 200, {})
     case 'POST /api/assistant/usage': await helper().readUsage(5000); return send(res, 200, {})
@@ -555,4 +563,4 @@ for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, quit)
 // The desktop app starts this server, and closing the app must close it too.
 process.on('disconnect', quit)
 setInterval(() => { if ([...visitors.values()].some(v => Date.now() - v.at > 70000 && Date.now() - v.at < 120000)) tell() }, 20000).unref()
-function quit() { halt(); assistant.stop(); gpt.close(); local.close(); cancelExport(); void Promise.all([store.close(), settingsSaved()]).finally(() => process.exit(0)) }
+function quit() { halt(); assistant.close(); gpt.close(); local.close(); cancelExport(); void Promise.all([store.close(), settingsSaved()]).finally(() => process.exit(0)) }

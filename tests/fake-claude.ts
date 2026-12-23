@@ -22,6 +22,15 @@ if (args.includes('--input-format') && !args.includes('--mcp-config')) {
   process.exit(0)
 }
 let input = ''; for await (const d of process.stdin.setEncoding('utf8')) input += d
+if (!args.includes('--mcp-config')) {
+  // A sound for the Sound window. The first answer is wrong when asked for "twice".
+  writeFileSync(path.join(dir, 'quick.json'), JSON.stringify({ args, input, env: Object.keys(process.env) }))
+  say({ type: 'system', subtype: 'init', session_id: 'aside', apiKeySource: mode === 'sneaky' ? 'ANTHROPIC_API_KEY' : 'none' })
+  if (mode === 'limit') say({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1800000000 } })
+  if (mode !== 'plan') await new Promise(r => setTimeout(r, 30000))
+  const bad = /never/.test(input) || (/twice/.test(input) && !/could not be used/.test(input))
+  say({ type: 'result', subtype: 'success', is_error: false, result: bad ? '{"name":"Bad","recipe":{"parts":[{"wave":"piano"}]}}' : '```json\n{"name":"Door knock","recipe":{"parts":[{"freq":160,"seconds":0.2,"repeat":2,"every":0.3}]}}\n```' }); process.exit(0)
+}
 writeFileSync(path.join(dir, 'seen.json'), JSON.stringify({ args, input, env: Object.keys(process.env) }))
 say({ type: 'system', subtype: 'init', session_id: 'session-1', apiKeySource: mode === 'sneaky' ? 'ANTHROPIC_API_KEY' : 'none' })
 if (mode === 'plan') say({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.21, resetsAt: 1798890600 } })

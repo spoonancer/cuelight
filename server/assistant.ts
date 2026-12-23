@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline'
 import { installClaude, installedClaude } from './claude-setup.ts'
 import { NOTHING, type Attached } from './attach.ts'
 import { PORT, ROOT, script } from './paths.ts'
+import { EditError } from '../shared/edits.ts'
 
 export type Step = { id: string; label: string; state: 'running' | 'done' | 'failed' }
 export type Part = { kind: 'text'; text: string } | { kind: 'step'; step: Step } | { kind: 'file'; file: Attached }
@@ -261,6 +262,31 @@ export class Assistant {
       void this.readUsage(0)
     } catch (e) { fail('error', (e as Error).message) }
   }
+
+  #aside = new Set<ChildProcess>()
+  /** One question and its answer, apart from the conversation in the panel and without any tools. The same rules about the plan apply. */
+  async quick(system: string, text: string): Promise<string> {
+    if (!await this.check()) throw new EditError('Connect Claude first, in the Assistant panel.')
+    const child = this.#spawn(['-p', '--output-format', 'stream-json', '--verbose', '--system-prompt', system, '--tools', '', '--strict-mcp-config', '--permission-prompts', 'none', '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence',
+      ...(this.state.model === 'default' ? [] : ['--model', this.state.model]), ...(this.state.models.find(m => m.id === this.state.model)?.levels.includes(this.state.effort) ? ['--effort', this.state.effort] : [])], os.tmpdir())
+    this.#aside.add(child)
+    try {
+      return await new Promise<string>((ok, no) => {
+        const end = (why: string) => { no(new EditError(why)); child.kill() }, timer = setTimeout(() => end('Claude took too long, so Cuelight stopped waiting.'), 300000)
+        let err = ''
+        child.stderr!.on('data', d => { err = (err + d).slice(-2000) }); child.stdin!.on('error', () => {})
+        createInterface({ input: child.stdout! }).on('line', line => {
+          let e: Json; try { e = JSON.parse(line) } catch { return }
+          if (e.type === 'system' && e.subtype === 'init' && e.apiKeySource && e.apiKeySource !== 'none') end('Claude Code tried to use an API key instead of your plan, so Cuelight stopped it before anything was sent.')
+          else if (e.type === 'rate_limit_event') this.#limits(e.rate_limit_info ?? {}, (_, why) => end(why))
+          else if (e.type === 'result') { if (e.is_error || e.subtype !== 'success') end(String(e.result || e.errors?.join(' ') || 'Claude stopped before finishing. Try again.')); else ok(String(e.result ?? '')) }
+        })
+        child.on('error', no); child.on('close', () => { clearTimeout(timer); setImmediate(() => no(new EditError(err.trim().split('\n').at(-1) || 'Claude Code closed unexpectedly. Try again.'))) })
+        child.stdin!.end(text)
+      })
+    } finally { this.#aside.delete(child); void this.readUsage(0) }
+  }
+  close() { this.stop(); for (const c of this.#aside) c.kill() }
 
   /** Stops rather than let usage spill past the plan into paid credits. */
   #limits(r: Json, fail: (kind: 'limit' | 'credits', why: string) => void) {

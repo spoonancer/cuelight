@@ -72,6 +72,8 @@ Import sounds, record your voice, or generate effects, music and voiceovers with
 
 The assistants can also make clicks, pops, whooshes, chimes and simple tunes with code. That needs no key and no credits, and it's what they try first. ElevenLabs is for voices and realistic recordings.
 
+You can ask for one yourself: press **Effect** or **Music**, then choose Claude, ChatGPT or the local model under **Made by**. These can be up to 60 seconds long.
+
 ## Captions
 
 Press **Captions** to have the speech in your video written out, timed to each word. Click the captions to correct a line or change how they look. If you add or move speech later, press **Captions** again to update them. That replaces your corrections, and one undo brings them back.

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { AudioLines, KeyRound, Library, LoaderCircle, Mic, Music, Pause, Play, Plus, Search, Trash2, Upload, X } from 'lucide-react'
-import { EFFECT_MODELS, estimate, letters, modelFor, MUSIC_MODELS, remaining, savedMatch, searchSounds, type SavedSound, type SoundKind, type SoundPrefs, type SoundRequest, type SoundState } from '../../shared/sound.ts'
-import { importFiles, notify, placeAsset, post, sounds, subscribe, useView } from './client.ts'
+import { CODE_SECONDS, EFFECT_MODELS, estimate, letters, MAKERS, modelFor, MUSIC_MODELS, remaining, savedMatch, searchSounds, type Maker as Who, type SavedSound, type SoundKind, type SoundPrefs, type SoundRequest, type SoundState } from '../../shared/sound.ts'
+import { bestModel, GetModel, useLocal } from './local.tsx'
+import { importFiles, notify, placeAsset, post, sounds, subscribe, useApp, useView } from './client.ts'
+import { LOCAL_MODELS } from '../../shared/local.ts'
 import { mediaUrl, player } from './player.ts'
 import { clock } from './timeline.tsx'
 
@@ -92,43 +94,57 @@ export function Account({ s }: { s: SoundState }) {
     <KeyForm s={s} /></div>
 }
 
-type Made = { name: string; assetId: string; seconds: number; credits: number }
+type Made = { name: string; assetId: string; seconds: number; credits?: number }
 const COPY = {
   effect: { label: 'Describe the sound', hint: 'Heavy wooden door creaks open slowly, then clicks shut', max: 450 },
   music: { label: 'Describe the music', hint: 'Warm lo-fi beat with soft keys and vinyl crackle, relaxed, 80 BPM', max: 4000 },
   speech: { label: 'Words to speak', hint: 'It started as a joke. By midnight, it was a product.', max: 100000 },
 }
 
+/** Who makes it: what was chosen last, or else whatever is already set up. */
+function useMaker(s: SoundState, kind: SoundKind): Who { const { provider } = useApp(); return kind === 'speech' ? 'elevenlabs' : s.prefs.maker || (s.account === 'ready' || s.account === 'checking' ? 'elevenlabs' : provider === 'other' ? 'claude' : provider) }
+const ABOUT: Record<Who, string> = {
+  elevenlabs: '', claude: 'Uses a little of your Claude plan, with the model chosen in the Assistant panel.', chatgpt: 'Uses a little of your ChatGPT plan, with the model chosen in the Assistant panel.',
+  local: 'Runs on this computer and uses no plan. Its sounds are simpler than Claude\'s or ChatGPT\'s.',
+}
+function MadeBy({ who }: { who: Who }) {
+  return <label className="field"><span>Made by</span><select value={who} onChange={e => setPrefs({ maker: e.target.value as Who })}>{MAKERS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
+}
 function Maker({ s, kind }: { s: SoundState; kind: SoundKind }) {
-  const { project: p } = useView()!, [text, setText] = useState(''), [seconds, setSeconds] = useState(kind === 'music' ? Math.min(600, Math.max(3, Math.round(p.settings.duration))) : 2), [auto, setAuto] = useState(false), [loop, setLoop] = useState(false), [vocals, setVocals] = useState(false)
+  const who = useMaker(s, kind), code = who !== 'elevenlabs', local = useLocal(), missing = who === 'local' && !local?.models.some(m => m.ready && LOCAL_MODELS.find(x => x.id === m.id)?.role === 'write'), by = who === 'local' ? 'the local model' : MAKERS.find(m => m[0] === who)![1]
+  const { project: p } = useView()!, [text, setText] = useState(''), [seconds, setSeconds] = useState(kind === 'music' ? Math.min(code ? CODE_SECONDS : 600, Math.max(3, Math.round(p.settings.duration))) : 2), [own, setAuto] = useState<boolean | null>(null), [loop, setLoop] = useState(false), [vocals, setVocals] = useState(false)
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [made, setMade] = useState<Made | null>(null), { on, listen } = useListen()
+  const auto = own ?? code, most = code ? CODE_SECONDS : kind === 'music' ? 600 : 30
   const c = COPY[kind], speech = kind === 'speech', key = kind === 'effect' ? 'effectModel' : kind === 'music' ? 'musicModel' : 'speechModel'
   const req: SoundRequest = { kind, text, seconds: speech || (kind === 'effect' && auto) ? undefined : seconds, loop, instrumental: !vocals }
-  const cost = estimate(s, req), left = remaining(s), model = s.models.find(m => m.id === modelFor(s, req)), over = speech && model ? letters(text) > model.maxText : false, short = left !== null && cost.credits > left
-  const models = speech ? s.models : kind === 'music' ? MUSIC_MODELS : EFFECT_MODELS, ready = !!text.trim() && !over && !short && !busy && (speech ? !!s.prefs.voice : seconds >= (kind === 'music' ? 3 : 0.5) && seconds <= (kind === 'music' ? 600 : 30))
+  const cost = estimate(s, req), left = remaining(s), model = s.models.find(m => m.id === modelFor(s, req)), over = speech && model ? letters(text) > model.maxText : false, short = !code && left !== null && cost.credits > left
+  const models = speech ? s.models : kind === 'music' ? MUSIC_MODELS : EFFECT_MODELS, ready = !!text.trim() && !over && !short && !busy && (speech ? !!s.prefs.voice : seconds >= (kind === 'music' ? 3 : 0.5) && (seconds <= most || (auto && kind === 'effect'))) && !missing
   const go = async () => {
     setBusy(true); setError(''); setMade(null)
     const at = Math.round(player.time * 100) / 100, what = kind === 'effect' ? 'sound effect' : kind === 'music' ? 'music' : 'voiceover'
-    try { const r = await post<{ sounds: Made[] }>('/api/sound/generate', { label: `Add ${what}`, items: [{ ...req, at: [{ start: at, volume: kind === 'music' ? 0.4 : 1, fadeOut: kind === 'music' ? 1.5 : 0 }] }] }); setMade(r.sounds[0]) }
+    const places = [{ start: at, volume: kind === 'music' ? 0.4 : 1, fadeOut: kind === 'music' ? 1.5 : 0 }], label = `Add ${what}`
+    try { const r = await (code ? post<{ sounds: Made[] }>('/api/sound/compose', { ...req, maker: who, label, at: places }) : post<{ sounds: Made[] }>('/api/sound/generate', { label, items: [{ ...req, at: places }] })); setMade(r.sounds[0]) }
     catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
-  const had = text.trim() && !made && !busy ? savedMatch(s, req) : undefined, asset = made && p.assets.find(a => a.id === made.assetId)
+  const had = !code && text.trim() && !made && !busy ? savedMatch(s, req) : undefined, asset = made && p.assets.find(a => a.id === made.assetId)
   return <div className="pane">
     <label className="field"><span>{c.label}</span><textarea rows={speech ? 5 : 3} maxLength={c.max} placeholder={c.hint} value={text} onChange={e => setText(e.target.value)} /></label>
     <div className="fields">
-      <label className="field"><span>Model</span><select value={s.prefs[key]} onChange={e => setPrefs({ [key]: e.target.value })}>{models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
-      {!speech && <label className="field"><span>Length (s)</span><input type="number" min={kind === 'music' ? 3 : 0.5} max={kind === 'music' ? 600 : 30} step={kind === 'music' ? 1 : 0.5} disabled={auto && kind === 'effect'} value={seconds} onChange={e => setSeconds(+e.target.value)} /></label>}
-      {kind === 'effect' && <><label className="check"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} />Let ElevenLabs choose the length</label><label className="check"><input type="checkbox" checked={loop} onChange={e => setLoop(e.target.checked)} />Loops smoothly, for backgrounds</label></>}
-      {kind === 'music' && <label className="check"><input type="checkbox" checked={vocals} onChange={e => setVocals(e.target.checked)} />Allow singing</label>}
+      {!speech && <MadeBy who={who} />}
+      {!code && <label className="field"><span>Model</span><select value={s.prefs[key]} onChange={e => setPrefs({ [key]: e.target.value })}>{models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
+      {!speech && <label className="field"><span>Length (s)</span><input type="number" min={kind === 'music' ? 3 : 0.5} max={most} step={kind === 'music' ? 1 : 0.5} disabled={auto && kind === 'effect'} value={seconds} onChange={e => setSeconds(+e.target.value)} /></label>}
+      {kind === 'effect' && <><label className="check"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} />Let {by} choose the length</label><label className="check"><input type="checkbox" checked={loop} onChange={e => setLoop(e.target.checked)} />Loops smoothly, for backgrounds</label></>}
+      {kind === 'music' && !code && <label className="check"><input type="checkbox" checked={vocals} onChange={e => setVocals(e.target.checked)} />Allow singing</label>}
       {speech && <p className={over ? 'bad count' : 'hint count'}>{letters(text).toLocaleString()}{model && ` of ${model.maxText.toLocaleString()}`} characters</p>}
     </div>
     {speech && <Voices s={s} />}
-    <Credits s={s} cost={text.trim() || !speech ? cost.credits : 0} />
-    <div className="go"><p role="status">{busy ? 'Generating. You can close this and keep editing.' : speech && !text.trim() ? 'Write something to see what it will cost.' : <><strong>{cost.exact ? '' : 'About '}{n(cost.credits)} credits</strong>{left !== null && (short ? ', more than you have left' : `, leaving ${n(left - cost.credits)}`)}</>}</p>
+    {code ? <p className="hint">Built with code, so it uses no ElevenLabs credits. Good for {kind === 'music' ? 'simple tunes and backgrounds, but not for singing or real instruments' : 'clicks, pops, whooshes, chimes and alerts, but not for lifelike sounds such as rain or a crowd'}. {ABOUT[who]}</p> : <Credits s={s} cost={text.trim() || !speech ? cost.credits : 0} />}
+    {missing && <div className="made"><p>This needs a model on your computer.</p>{bestModel(local, 'write') && <GetModel m={bestModel(local, 'write')!} primary />}</div>}
+    <div className="go"><p role="status">{busy ? `${code ? `${by[0].toUpperCase()}${by.slice(1)} is making it` : 'Generating'}. You can close this and keep editing.` : code ? seconds > most && !(auto && kind === 'effect') ? `Up to ${most} seconds with ${by}.` : 'No credits needed' : speech && !text.trim() ? 'Write something to see what it will cost.' : <><strong>{cost.exact ? '' : 'About '}{n(cost.credits)} credits</strong>{left !== null && (short ? ', more than you have left' : `, leaving ${n(left - cost.credits)}`)}</>}</p>
       <button className="primary" disabled={!ready} onClick={go}>{busy && <LoaderCircle className="spin" />}{busy ? 'Generating' : 'Generate'}</button></div>
     {had && <div className="made" role="status"><p>You already have this one in your library.</p><button onClick={() => placeSaved(had).then(() => notify(`Added ${had.name}. No credits used.`)).catch(e => notify(e.message, true))}>Use it for free</button></div>}
     {error && <p className="bad" role="alert">{error}</p>}
-    {made && <div className="made" role="status"><button className="icon" aria-label={on ? 'Stop' : 'Play'} disabled={!asset} onClick={() => listen(made.assetId, mediaUrl(asset!.file))}>{on ? <Pause /> : <Play />}</button><p>Added to the timeline, {clock(made.seconds)} long. Used {n(made.credits)} credits.</p></div>}
+    {made && <div className="made" role="status"><button className="icon" aria-label={on ? 'Stop' : 'Play'} disabled={!asset} onClick={() => listen(made.assetId, mediaUrl(asset!.file))}>{on ? <Pause /> : <Play />}</button><p>Added to the timeline, {clock(made.seconds)} long. {made.credits ? `Used ${n(made.credits)} credits` : 'No credits used'}.</p></div>}
   </div>
 }
 
@@ -156,11 +172,12 @@ function Saved({ s }: { s: SoundState }) {
 export function SoundDialog({ tab, setTab, close }: { tab: SoundTab; setTab: (t: SoundTab) => void; close: () => void }) {
   const s = useSound(), said = useView()?.notice, ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { player.pause(); ref.current!.showModal() }, [])
-  const need = !!s && tab !== 'account' && tab !== 'library' && s.account !== 'ready'
+  const making = tab !== 'account' && tab !== 'library', { provider } = useApp(), who = s?.prefs.maker || (s?.account === 'none' || s?.account === 'error' ? provider : 'elevenlabs')
+  const need = !!s && making && s.account !== 'ready' && (tab === 'speech' || who === 'elevenlabs')
   return <dialog ref={ref} className="sound" onClose={close} onClick={e => { if (e.target === ref.current) ref.current!.close() }}><div className="sheet">
     <header><h2>Sound</h2><button className="icon" aria-label="Close" onClick={() => ref.current!.close()}><X /></button></header>
     <nav>{TABS.map(([id, name, Icon]) => <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}><Icon />{name}</button>)}</nav>
-    {!s ? null : tab === 'library' ? <Saved s={s} /> : need && s.account === 'checking' ? <p className="hint">Connecting to ElevenLabs</p> : need || tab === 'account' ? <Account s={s} key={s.account} /> : <Maker s={s} kind={tab as SoundKind} key={tab} />}
+    {!s ? null : tab === 'library' ? <Saved s={s} /> : need && s.account === 'checking' ? <p className="hint">Connecting to ElevenLabs</p> : need || tab === 'account' ? <>{need && tab !== 'speech' && <div className="pane"><div className="fields"><MadeBy who="elevenlabs" /></div><p className="hint">Or choose Claude, ChatGPT or the local model, which need no key.</p></div>}<Account s={s} key={s.account} /></> : <Maker s={s} kind={tab as SoundKind} key={tab} />}
     {said && <p className={said.bad ? 'bad' : 'hint'} role="status">{said.text}</p>}
   </div></dialog>
 }
