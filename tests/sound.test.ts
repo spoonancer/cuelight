@@ -201,9 +201,9 @@ test('projects move to a new folder without overwriting, exports follow, and a m
   assert.equal((await post('/api/folders', { kind: 'projects', path: null })).status, 200)
 })
 test('app settings apply to new projects, ignore nonsense, and share a file with sound choices', async () => {
-  await post('/api/settings', { size: '1080x1920', fps: 30, length: 12, theme: 'plum', accent: 'javascript:x' }); await post('/api/projects/create', { name: 'Tall' })
+  await post('/api/settings', { size: '1080x1920', fps: 30, length: 12, theme: 'plum', accent: 'javascript:x', tips: false }); await post('/api/projects/create', { name: 'Tall' })
   const s = (await get('/api/state')).project.settings; assert.deepEqual([s.width, s.height, s.fps, s.duration], [1080, 1920, 30, 12])
-  const file = JSON.parse(await readFile(path.join(dir, 'settings.json'), 'utf8')); assert.deepEqual([file.app.theme, file.app.accent, file.sound.voice], ['plum', '#ffbe55', 'v2'])
+  const file = JSON.parse(await readFile(path.join(dir, 'settings.json'), 'utf8')); assert.deepEqual([file.app.theme, file.app.accent, file.app.tips, file.sound.voice], ['plum', '#ffbe55', false, 'v2'])
 })
 test('a saved key reconnects after a restart, with the same choices', async () => {
   const kept = (await sound()).library; assert.ok(kept.length)

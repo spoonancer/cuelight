@@ -15,6 +15,8 @@ export const appSettingsSchema = z.object({
   exportFormat: z.enum(['mp4', 'prores']).catch('mp4'), exportHeight: z.union([z.literal(0), z.literal(720), z.literal(1080), z.literal(1440), z.literal(2160)]).catch(0), reveal: z.boolean().catch(false),
   /** Whether the assistant may use image generation. The Create button always can. */
   aiImages: z.boolean().catch(true),
+  /** The heading and ready-made requests in an empty chat. */
+  tips: z.boolean().catch(true),
   updates: z.boolean().catch(true),
   /** Whether to get beta versions. null: only if this is one. */
   betas: z.boolean().nullable().catch(null),

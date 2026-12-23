@@ -42,7 +42,7 @@ function useListen() {
 function Voices({ s }: { s: SoundState }) {
   const [find, setFind] = useState(''), { on, listen } = useListen()
   const list = s.voices.filter(v => `${v.name} ${v.detail}`.toLowerCase().includes(find.toLowerCase().trim()))
-  if (!s.voices.length) return <p className="hint">{s.missing.includes('Voices') ? 'This key isn\'t allowed to list your voices. Turn on Voices access for it in ElevenLabs.' : 'This account has no voices yet. Add some in ElevenLabs, then refresh under Account.'}</p>
+  if (!s.voices.length) return <p className="hint">{s.missing.includes('Voices') ? 'This key isn\'t allowed to list your voices. Turn on Voices access for it in ElevenLabs.' : 'This account has no voices yet. Add some in ElevenLabs, then press Refresh under Account.'}</p>
   return <div className="voices"><label className="find"><Search /><input aria-label="Search voices" placeholder={`Search ${s.voices.length} voices`} value={find} onChange={e => setFind(e.target.value)} /></label>
     <div role="radiogroup" aria-label="Voice">{list.map(v => <div key={v.id} className={v.id === s.prefs.voice ? 'voice on' : 'voice'}>
       <label><input type="radio" name="voice" checked={v.id === s.prefs.voice} onChange={() => setPrefs({ voice: v.id })} /><span>{v.name}</span><small>{v.detail}</small></label>
@@ -62,6 +62,16 @@ function KeyForm({ s }: { s: SoundState }) {
   </form>
 }
 
+/** What is used unless something else is asked for. The same choices as in the Sound window. */
+function Defaults({ s }: { s: SoundState }) {
+  const cost = (r: number) => r === 1 ? '' : `, ${Math.round(r * 100) / 100}× credits`, speech = s.models.find(m => m.id === s.prefs.speechModel)
+  const rows = [['effectModel', 'Sound effects model', EFFECT_MODELS], ['musicModel', 'Music model', MUSIC_MODELS], ['speechModel', 'Voiceover model', s.models.map(m => ({ id: m.id, name: m.name + cost(m.rate) }))]] as const
+  return <><h3>Defaults</h3><p className="hint">Used by you and the assistant, unless you ask it for something else. Changing one in the Sound window changes it here too.</p>
+    {rows.map(([key, label, list]) => <label key={key} className="setting"><span>{label}</span><select value={s.prefs[key]} onChange={e => setPrefs({ [key]: e.target.value })}>{list.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>)}
+    {speech?.description && <p className="hint">{speech.description}</p>}
+    <h4>Voice</h4><Voices s={s} /></>
+}
+
 export function Account({ s }: { s: SoundState }) {
   const [cap, setCap] = useState(String(s.prefs.cap))
   if (s.account !== 'ready') return <div className="pane"><h3>Connect ElevenLabs</h3>
@@ -75,6 +85,7 @@ export function Account({ s }: { s: SoundState }) {
     <Credits s={s} />
     <p className="hint">{s.saved === 'system' ? 'The key is encrypted on this computer using its built-in protected storage.' : 'This key is only kept until Cuelight closes, because protected storage isn\'t available here. The installed app can remember it.'}</p>
     {s.missing.length > 0 && <p className="hint">This key has no access to: {s.missing.join(', ')}.</p>}
+    <Defaults s={s} />
     <h3>Assistant</h3>
     <label className="check"><input type="checkbox" checked={s.prefs.autoEffects} onChange={e => setPrefs({ autoEffects: e.target.checked })} />Add sound effects to scenes it builds</label>
     <label className="field short"><span>Most credits it can use for one request</span><input type="number" min={0} step={500} value={cap} onChange={e => setCap(e.target.value)} onBlur={() => { if (cap.trim() && +cap >= 0) void setPrefs({ cap: +cap }); else setCap(String(s.prefs.cap)) }} /></label>

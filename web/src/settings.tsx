@@ -18,7 +18,7 @@ function Pick<K extends keyof AppSettings>({ k, label, options }: { k: K; label:
   const s = useApp()
   return <label className="setting"><span>{label}</span><select value={String(s[k])} onChange={e => setApp({ [k]: options.find(o => String(o[0]) === e.target.value)![0] })}>{options.map(([v, name]) => <option key={String(v)} value={String(v)}>{name}</option>)}</select></label>
 }
-function Toggle({ k, children }: { k: 'snap' | 'follow' | 'reveal' | 'assistant' | 'aiImages' | 'updates'; children: ReactNode }) {
+function Toggle({ k, children }: { k: 'snap' | 'follow' | 'reveal' | 'assistant' | 'aiImages' | 'tips' | 'updates'; children: ReactNode }) {
   const s = useApp()
   return <label className="setting"><span>{children}</span><input type="checkbox" checked={s[k]} onChange={e => setApp({ [k]: e.target.checked })} /></label>
 }
@@ -114,8 +114,9 @@ export function SettingsDialog({ page, setPage, close }: { page: SettingsPage; s
       {page === 'assistant' && <>
         <div className="setting"><span>Edit with</span><ProviderSwitch /></div>
         {talk && talk.account === 'plan' && talk.provider !== 'other' && <div className="setting picks"><span>Model and thinking</span><div><ModelPicker s={talk} /></div></div>}
-        <Toggle k="assistant">Show the assistant panel</Toggle>
         <p className="hint">Larger models and higher thinking levels use up your plan faster. Each model remembers its own level.</p>
+        <Toggle k="assistant">Show the assistant panel</Toggle>
+        <Toggle k="tips">Show suggestions in an empty chat</Toggle>
         <h4>ChatGPT account</h4><div className="gate"><ChatGPTSignIn /></div>
         <Toggle k="aiImages">Let the assistant generate images with ChatGPT</Toggle>
         <p className="hint">It draws with code first, and only generates an image when a scene needs one or you ask.</p>

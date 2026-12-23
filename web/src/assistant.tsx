@@ -117,7 +117,7 @@ export function Gauge({ s }: { s: AssistantState }) {
 }
 
 export function AssistantPanel() {
-  const s = useSyncExternalStore(subscribe, chat), { project: p, selected, picks, log: history } = useView()!, att = useChips(p.id), [over, setOver] = useState(false), pick = useRef<HTMLInputElement>(null), [text, setText] = useState(''), log = useRef<HTMLDivElement>(null), time = useRef<HTMLSpanElement>(null)
+  const { tips } = useApp(), s = useSyncExternalStore(subscribe, chat), { project: p, selected, picks, log: history } = useView()!, att = useChips(p.id), [over, setOver] = useState(false), pick = useRef<HTMLInputElement>(null), [text, setText] = useState(''), log = useRef<HTMLDivElement>(null), time = useRef<HTMLSpanElement>(null)
   const asked = useRef(''), stick = useRef(true), [fresh, setFresh] = useState(false)
   useEffect(() => { if (s && asked.current !== s.provider) { asked.current = s.provider; if (s.account === 'checking' && s.provider !== 'other') void run('check') } }, [s])
   useEffect(() => { if (stick.current && log.current) log.current.scrollTop = log.current.scrollHeight }, [s])
@@ -140,7 +140,7 @@ export function AssistantPanel() {
     {ready && <Gauge s={s} />}
     <div className="log" ref={log} onScroll={e => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 }}>
       {!ready && !s.busy && <Account s={s} />}
-      {ready && !s.messages.length && <div className="gate"><h3>What should happen on screen?</h3><p>Ask for a scene, a change or an opinion. You'll see each edit as it's made, and you can undo it.</p>{IDEAS.map(i => <button key={i} className="idea" onClick={() => void send(i)}>{i}</button>)}</div>}
+      {ready && tips && !s.messages.length && <div className="gate"><h3>What should happen on screen?</h3><p>Ask for a scene, a change or an opinion. You'll see each edit as it's made, and you can undo it.</p>{IDEAS.map(i => <button key={i} className="idea" onClick={() => void send(i)}>{i}</button>)}</div>}
       {s.messages.map(m => <div key={m.id} className={`msg ${m.role}`}>{m.parts.map((x, i) => <PartView key={i} part={x} />)}</div>)}
       {s.busy && !s.question && !s.messages.at(-1)?.parts.length && <p className="hint" role="status">Starting {s.provider === 'chatgpt' ? 'ChatGPT' : 'Claude'}</p>}
       {s.question && <Ask key={s.question.id} q={s.question} />}

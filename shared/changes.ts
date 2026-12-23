@@ -2,6 +2,8 @@
 export type Change = { version: string; date: string; added?: string[]; fixed?: string[]; notes?: string[] }
 
 export const CHANGES: Change[] = [
+  { version: '0.3.0-beta.6', date: '2026-12-23',
+    added: ['Choose your default sound effects, music and voiceover models and your voice in Settings > ElevenLabs, and listen to each voice first', 'Hide the suggestions in an empty chat, in Settings > Assistant'] },
   { version: '0.3.0-beta.5', date: '2026-12-23',
     added: ['The assistant finds more of the sounds you already have, so it spends fewer ElevenLabs credits', "When a saved sound doesn't suit the moment, the assistant makes a better one, swaps it in and saves it to your library"] },
   { version: '0.3.0-beta.4', date: '2026-12-23',
