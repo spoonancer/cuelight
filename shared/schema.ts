@@ -8,7 +8,7 @@ export const EFFECTS = ['pulse', 'shake', 'bounce', 'wiggle', 'glitch', 'flash']
 export const REVEALS = ['none', 'type', 'words', 'letters', 'lines'] as const
 export const FONTS = ['sans', 'mono', 'serif', 'poster'] as const
 export const ANIMATABLE = ['x', 'y', 'scale', 'rotation', 'opacity', 'w', 'h', 'scroll'] as const
-export const LAYER_TYPES = ['text', 'image', 'video', 'terminal', 'browser', 'chat', 'code', 'notification', 'shape', 'cursor'] as const
+export const LAYER_TYPES = ['text', 'image', 'video', 'terminal', 'browser', 'chat', 'code', 'notification', 'shape', 'cursor', 'captions'] as const
 
 const num = z.number().finite()
 const pos = num.min(0)
@@ -178,8 +178,20 @@ const cursor = z.strictObject({
   over: z.strictObject({ id: z.string(), x: num, y: num, w: num.min(1), h: num.min(1) }).nullable().default(null).describe('set by screen recordings: positions were made for this layer at this centre and size, so the cursor stays on it when it moves or resizes'),
 })
 
-export const layerSchemas = { text, image, video, terminal, browser, chat, code, notification, shape, cursor }
-export const layerSchema = z.discriminatedUnion('type', [text, image, video, terminal, browser, chat, code, notification, shape, cursor])
+export const CAPTION_LOOKS = ['plain', 'color', 'pop', 'box'] as const
+const captions = z.strictObject({
+  ...base, type: z.literal('captions'),
+  space: z.enum(['world', 'screen']).default('screen').describe('screen layers ignore the camera'),
+  words: z.array(z.strictObject({ text: z.string().min(1).max(200), start: pos, end: pos })).max(30000).default([]).describe('made by add_captions. Times are seconds from the start of the layer\'s own content'),
+  heard: z.string().max(200000).default('').describe('leave alone. Notes which speech the words came from'),
+  look: z.enum(CAPTION_LOOKS).default('color').describe('how the word being said stands out: not at all, in activeColor, in activeColor and a little larger, or on an activeColor box'),
+  font: z.enum(FONTS).default('sans'), size: num.min(8).max(600).default(67), weight: z.union([z.literal(400), z.literal(600), z.literal(800)]).default(800),
+  color: color.default('#ffffff'), activeColor: color.default('#ffd24a'),
+  outline: num.min(0).max(60).default(8).describe('black edge around the letters'), background: color.default('transparent').describe('box behind each caption'),
+  uppercase: z.boolean().default(false), perCaption: z.number().int().min(1).max(120).default(32).describe('most letters shown at once'), maxWidth: num.min(50).max(20000).default(1570),
+})
+export const layerSchemas = { text, image, video, terminal, browser, chat, code, notification, shape, cursor, captions }
+export const layerSchema = z.discriminatedUnion('type', [text, image, video, terminal, browser, chat, code, notification, shape, cursor, captions])
 
 export const cameraMoveSchema = z.strictObject({
   id,
@@ -248,7 +260,7 @@ export const settingsSchema = z.strictObject({
 })
 
 /** Raise this when saved projects change shape, and add the step to `upgrade` in edits.ts. */
-export const FORMAT = 4
+export const FORMAT = 5
 export const projectSchema = z.strictObject({
   version: z.literal(FORMAT),
   id,

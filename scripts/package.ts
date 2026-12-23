@@ -62,23 +62,41 @@ async function icon(theme: string, file: string, size = 1024) {
   await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, await c.encode('png'))
 }
 
+/** Everything a package needs to run, without what only matters while compiling it. */
+function closure(name: string) {
+  const all = json(at('package-lock.json')).packages as Record<string, { dependencies?: Record<string, string>; optional?: boolean }>, found = new Set<string>()
+  const add = (n: string, from: string) => {
+    let base = from, key = ''
+    for (;;) { key = `${base ? base + '/' : ''}node_modules/${n}`; if (all[key]) break; if (!base) throw new Error(`${n} is not installed.`); base = base.includes('/node_modules/') ? base.slice(0, base.lastIndexOf('/node_modules/')) : '' }
+    if (found.has(key)) return
+    found.add(key); for (const d of Object.keys(all[key].dependencies ?? {})) add(d, key)
+  }
+  add(name, ''); return [...found]
+}
+const UNUSED = /\.(d\.[cm]?ts|map|ts|tsbuildinfo)$|\/(?!licen[sc]e|notice)[^/]*\.(md|markdown)$|\/node-llama-cpp\/(llama\/(?!(binariesGithubRelease|llama\.cpp\.info)\.json)|templates\/)|\/@fugood\/whisper\.node\/(src|scripts|CMakeLists\.txt)/i
 await Promise.all([OUT, NATIVE].map(d => rm(d, { recursive: true, force: true })))
 await Promise.all(['server', 'bin', 'web', 'desktop', 'fonts'].map(d => mkdir(path.join(OUT, d), { recursive: true })))
 await mkdir(path.join(NATIVE, '@napi-rs'), { recursive: true })
 const v = (n: string) => json(at('node_modules', n, 'package.json')).version as string
 const triple = target === 'mac' ? 'aarch64-apple-darwin' : 'x86_64-pc-windows-msvc'
 const [codex, canvas, ff] = await Promise.all([native('@openai/codex', `${v('@openai/codex')}-${os}-${arch}`, `@openai/codex-${os}-${arch}`), native(`@napi-rs/canvas-${os}-${arch}${target === 'win' ? '-msvc' : ''}`, v('@napi-rs/canvas')), ffmpeg(), icon('graphite', at('build', target + '-icon.png')), ...Object.keys(ICONS).map(t => icon(t, path.join(OUT, 'desktop', 'icons', t + '.png'), 512))])
+// Vulkan runs on NVIDIA and AMD cards alike. The plain copies are for computers without a usable card.
+const LOCAL: [string, string][] = target === 'mac' ? [['@fugood/node-whisper-darwin-arm64', v('@fugood/whisper.node')], ['@node-llama-cpp/mac-arm64-metal', v('node-llama-cpp')]]
+  : [['@fugood/node-whisper-win32-x64', v('@fugood/whisper.node')], ['@fugood/node-whisper-win32-x64-vulkan', v('@fugood/whisper.node')], ['@node-llama-cpp/win-x64', v('node-llama-cpp')], ['@node-llama-cpp/win-x64-vulkan', v('node-llama-cpp')]]
+const localParts: string[] = []
+for (const [n, version] of LOCAL) localParts.push(await native(n, version))
 const engine = json(at('package-lock.json')).packages[`node_modules/@anthropic-ai/claude-code-${os}-${arch}`]
 if (!engine?.integrity) throw new Error('package-lock.json has no fingerprint for Claude Code.')
 const ENGINE = ['codex-package.json', `bin/codex${exe}`, `bin/codex-code-mode-host${exe}`]
-const common = { bundle: true, platform: 'node' as const, format: 'esm' as const, target: 'node24', outExtension: { '.js': '.mjs' }, external: ['@napi-rs/canvas', 'electron', 'ffmpeg-static'], logLevel: 'warning' as const,
+const common = { bundle: true, platform: 'node' as const, format: 'esm' as const, target: 'node24', outExtension: { '.js': '.mjs' }, external: ['@napi-rs/canvas', 'electron', 'ffmpeg-static', 'node-llama-cpp', '@fugood/whisper.node'], logLevel: 'warning' as const,
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" } }
 await Promise.all([
-  bundle({ ...common, entryPoints: ['index', 'export-worker', 'mcp'].map(f => at('server', f + '.ts')), outdir: path.join(OUT, 'server') }),
+  bundle({ ...common, entryPoints: ['index', 'export-worker', 'mcp', 'local-worker'].map(f => at('server', f + '.ts')), outdir: path.join(OUT, 'server') }),
   bundle({ ...common, entryPoints: [at('desktop', 'main.ts')], outdir: path.join(OUT, 'desktop') }),
   cp(at('web', 'dist'), path.join(OUT, 'web', 'dist'), { recursive: true }),
   cp(at('node_modules', '@napi-rs', 'canvas'), path.join(NATIVE, '@napi-rs/canvas'), { recursive: true }),
   cp(canvas, path.join(NATIVE, '@napi-rs', `canvas-${os}-${arch}${target === 'win' ? '-msvc' : ''}`), { recursive: true }),
+  ...LOCAL.map(([n], i) => cp(localParts[i], path.join(NATIVE, n), { recursive: true })),
   ...Object.values(FONT_FILES).map(async f => { await mkdir(path.dirname(path.join(OUT, 'fonts', f)), { recursive: true }); await copyFile(at('node_modules', f), path.join(OUT, 'fonts', f)) }),
   copyFile(ff, path.join(OUT, 'bin', 'ffmpeg' + exe)).then(() => chmod(path.join(OUT, 'bin', 'ffmpeg' + exe), 0o755)),
   // Claude Code itself is left out: see server/claude-setup.ts.
@@ -89,6 +107,10 @@ await Promise.all([
   copyFile(at('node_modules', 'ffmpeg-static', 'LICENSE'), path.join(OUT, 'bin', 'ffmpeg-LICENSE.txt')),
   writeFile(path.join(OUT, 'package.json'), JSON.stringify({ name: 'cuelight', productName: 'Cuelight', version: pkg.version, description: pkg.description, author: 'Cuelight', type: 'module', main: 'desktop/main.mjs' })),
 ])
+
+// Parents before the packages inside them.
+for (const k of [...new Set([...closure('node-llama-cpp'), ...closure('@fugood/whisper.node')])].sort((a, b) => a.length - b.length))
+  await cp(at(k), path.join(NATIVE, k.slice('node_modules/'.length)), { recursive: true, filter: f => !UNUSED.test(f.replaceAll('\\', '/')) && !(f !== at(k) && path.basename(f) === 'node_modules') })
 
 // Compiled here because it only exists to be loaded by the Mac app.
 if (target === 'mac') execFileSync('clang', ['-bundle', '-fobjc-arc', '-O2', '-arch', arch, '-mmacosx-version-min=12.3', '-undefined', 'dynamic_lookup', '-framework', 'ScreenCaptureKit', '-framework', 'Foundation', at('desktop', 'pointer.m'), '-o', path.join(OUT, 'desktop', 'pointer.node')], { stdio: 'inherit' })
@@ -109,6 +131,7 @@ const unpacked = target === 'mac' ? at('release', 'mac-arm64', 'Cuelight.app', '
 if (existsSync(path.join(unpacked, 'bin', 'claude' + exe))) throw new Error('Claude Code must not be handed out inside the app.')
 for (const f of ENGINE) if (await sha(path.join(unpacked, 'bin', 'codex', f)) !== await sha(path.join(codex, 'vendor', triple, f))) throw new Error('Packaging changed the ChatGPT engine.')
 if (existsSync(path.join(unpacked, 'node_modules'))) throw new Error('Development packages ended up in the app.')
+for (const [n] of LOCAL) if (!existsSync(path.join(unpacked, 'server/node_modules', n, 'package.json'))) throw new Error(`${n} is missing from the app.`)
 if (!existsSync(path.join(unpacked, 'server/node_modules/@napi-rs/canvas/package.json'))) throw new Error('The drawing library is missing from the app.')
 // Otherwise the Mac lists this working copy as a second Cuelight.
 if (!quick && target === 'mac') await rm(at('release', 'mac-arm64'), { recursive: true, force: true })

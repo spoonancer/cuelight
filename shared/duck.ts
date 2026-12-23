@@ -13,6 +13,17 @@ const speaks = (p: Project) => [
   ...p.audio.filter(c => c.voice && c.volume > 0 && !silent(p, c)).map(c => ({ assetId: c.assetId, start: c.start, end: c.start + c.duration, from: c.offset, speed: 1 })),
   ...p.layers.flatMap(l => l.type === 'video' && !l.hidden && l.volume > 0 && !silent(p, l) && p.assets.find(a => a.id === l.assetId)?.hasAudio ? [{ assetId: l.assetId, start: l.start, end: endOf(p, l), from: l.trim * l.speed, speed: l.speed }] : []),
 ]
+/**
+ * Everything someone may be talking in. An imported voiceover isn't marked as speech, so any sound counts
+ * unless it is known to be something else: music that makes way for speech, or an effect from the library.
+ */
+export const spoken = (p: Project, library: { id: string; kind: string }[]) => [...speaks(p), ...p.audio.filter(c => {
+  if (c.voice || c.duck || c.volume <= 0 || c.duration < 1 || silent(p, c)) return false
+  const from = p.assets.find(a => a.id === c.assetId)?.library, kind = from && library.find(s => s.id === from)?.kind
+  return kind !== 'effect' && kind !== 'music'
+}).map(c => ({ assetId: c.assetId, start: c.start, end: c.start + c.duration, from: c.offset, speed: 1 }))].sort((a, b) => a.start - b.start)
+/** The same as long as the same things are said at the same times, so it shows when captions are out of date. */
+export const spokenKey = (p: Project, library: { id: string; kind: string }[]) => spoken(p, library).map(s => [s.assetId, s.start, s.end, s.from, s.speed].map(v => typeof v === 'number' ? Math.round(v * 100) : v).join(',')).join(' ')
 /** The files that have to be listened to before anything can be lowered. */
 export const spokenFiles = (p: Project) => p.audio.some(c => c.duck > 0) ? [...new Set(speaks(p).map(s => s.assetId))] : []
 

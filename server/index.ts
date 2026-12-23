@@ -26,6 +26,9 @@ import { app, loadSettings, saveApp, saveSection, section, settingsSaved } from 
 import { SOUNDS } from './library.ts'
 import { Attachments, NOTHING, type Enclosed } from './attach.ts'
 import { voiceIn } from './voice.ts'
+import { Local } from './local.ts'
+import { Speech } from './captions.ts'
+import { LocalAssistant } from './local-assistant.ts'
 import { Sound, type Item, type Placement } from './sound.ts'
 import { isMedia, Store, type Source } from './store.ts'
 import { countFrames, type Job } from './mux.ts'
@@ -34,7 +37,8 @@ import { WindowExport, WindowFailed } from './window-export.ts'
 const store = new Store()
 const assistant = new Assistant(() => tell())
 const gpt = new ChatGPT(() => tell(), url => void askDesktop('open', url).then(ok => { if (ok !== true) openIt(url) }))
-const helper = () => app.provider === 'chatgpt' ? gpt : assistant
+const local = new Local(() => tellLocal()), speech = new Speech(store, local, () => sound.state.library), small = new LocalAssistant(() => tell(), local, speech, store)
+const helper = () => app.provider === 'chatgpt' ? gpt : app.provider === 'local' ? small : assistant
 const work = new Work(() => tell())
 
 /** Other apps using the editing tools right now, newest first. They check in every half a minute. */
@@ -96,6 +100,8 @@ async function startExport(o: Record<string, unknown>) {
   exporting = { status: 'running', done: 0, total: 1, file: '', error: '', encoder: '', seconds: 0 }
   let job: Job
   try {
+    // Exporting needs the memory and the graphics card more.
+    await local.unload()
     const quality = Math.round(Math.min(4320, Math.max(16, num(o.quality, s.quality))) / 2) * 2, { W, H } = outputSize(p, quality)
     const list = (await encoders()).filter(e => fits(e, W, H)), encoder = list.find(e => e.id === o.encoder) ?? list[0]
     if (!encoder) throw new EditError('No working video encoder was found. Run "npm run doctor".')
@@ -169,6 +175,10 @@ function soundItem(v: Record<string, unknown>): Item {
   return { kind: v.kind as Item['kind'], text: String(v.text ?? ''), seconds: typeof v.seconds === 'number' && v.seconds > 0 ? v.seconds : undefined, model: text('model', 100), voice: text('voice', 100), name: text('name', 80), loop: v.loop === true, instrumental: v.instrumental !== false,
     at: places(v.at) }
 }
+/** Only how captions look. What they say and when comes from listening. */
+function looks(v: unknown) { const { words: _, id: __, type: ___, start: ____, duration: _____, trim: ______, heard: _______, ...look } = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>; return look }
+/** Fires if whoever asked goes away before the answer. */
+function gone(res: ServerResponse) { const c = new AbortController(); res.on('close', () => { if (!res.writableEnded) c.abort() }); return c.signal }
 const places = (at: unknown) => (Array.isArray(at) ? at.slice(0, 200) : []).map((a): Placement => ({ start: amount(a?.start, 0, 7200) ?? 0, volume: amount(a?.volume, 0, 4), fadeIn: amount(a?.fadeIn, 0, 60), fadeOut: amount(a?.fadeOut, 0, 60), duration: amount(a?.duration, 0.05, 7200) }))
 /** The person's own starting point for a new project. */
 function fresh() { const [width, height] = app.size.split('x').map(Number); return { width, height, quality: app.quality, fps: app.fps, duration: app.length, desktop: { style: app.style, bar: false, clock: '9:41', app: 'Finder' } } }
@@ -334,6 +344,17 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       return send(res, 200, await upload(Readable.from([Buffer.from(String(b.svg))]) as IncomingMessage, safeName(String(b.name || 'drawing')).replace(/\.svg$/i, '') + '.svg'))
     }
     case 'POST /api/settings': await change(b); return send(res, 200, {})
+    case 'POST /api/local/get': await local.get(b.id); return send(res, 200, {})
+    case 'POST /api/local/pause': local.pause(b.id); return send(res, 200, {})
+    case 'POST /api/local/remove': await local.remove(b.id); return send(res, 200, {})
+    case 'POST /api/local/unload': await local.unload(); return send(res, 200, {})
+    case 'POST /api/local/help': {
+      if (!app.localHelp) throw new EditError('The user has turned off the local helper. Do this job yourself.')
+      if (app.provider === 'local' && small.state.busy) throw new EditError('The local model is busy as the assistant.')
+      return send(res, 200, await speech.help({ instructions: String(b.instructions ?? '').slice(0, 6000), text: String(b.text ?? '').slice(0, 400000), transcript: b.transcript === true, list: b.list === true }, gone(res)))
+    }
+    case 'POST /api/transcript': return send(res, 200, { lines: await speech.lines(String(b.language ?? '')) })
+    case 'POST /api/captions': return send(res, 200, await speech.caption(String(b.language ?? ''), looks(b.look), source(b.source)))
     case 'POST /api/sound/key': {
       const key = String(b.key ?? '')
       await sound.connect(key)
@@ -352,6 +373,11 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       const items = (Array.isArray(b.items) ? b.items.slice(0, 50) : []).map((i: Record<string, unknown>) => ({ id: String(i?.id ?? ''), at: places(i?.at) }))
       if (!items.length) throw new EditError('Choose a sound first.')
       return send(res, 200, await sound.place(items, String(b.label || 'Add sound').slice(0, 120), source(b.source)))
+    }
+    case 'POST /api/sound/code': {
+      const items = (Array.isArray(b.items) ? b.items.slice(0, 30) : []).map((i: Record<string, unknown>) => ({ name: String(i?.name ?? ''), text: String(i?.text ?? ''), kind: i?.kind === 'music' ? 'music' as const : 'effect' as const, recipe: i?.recipe, at: places(i?.at) }))
+      if (!items.length) throw new EditError('Describe a sound to make first.')
+      return send(res, 200, await sound.code(items, String(b.label || 'Add sound').slice(0, 120), source(b.source)))
     }
     case 'POST /api/sound/save': return send(res, 200, await sound.save(b.assetId))
     case 'POST /api/sound/unsave': await sound.unsave(b.id); return send(res, 200, {})
@@ -398,7 +424,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     case 'POST /api/record/settings': await askDesktop('screen-settings', 'all'); return send(res, 200, {})
     case 'POST /api/record/start': return send(res, 200, { ok: await askDesktop('record', String(b.id ?? 'none')) === true })
     case 'POST /api/record/stop': return send(res, 200, await askDesktop('recorded', 'all') ?? { mouse: [], area: null })
-    case 'POST /api/assistant/model': { const other = app.provider === 'chatgpt', model = String(b.model ?? (other ? app.gptModel : app.model)); await change({ [other ? 'gptModel' : 'model']: model, ...(typeof b.effort === 'string' ? { levels: { ...app.levels, [`${app.provider}:${model}`]: b.effort } } : {}) }) } return send(res, 200, {})
+    case 'POST /api/assistant/model': if (app.provider === 'local') { await change({ localWriter: String(b.model ?? '') }); return send(res, 200, {}) } { const other = app.provider === 'chatgpt', model = String(b.model ?? (other ? app.gptModel : app.model)); await change({ [other ? 'gptModel' : 'model']: model, ...(typeof b.effort === 'string' ? { levels: { ...app.levels, [`${app.provider}:${model}`]: b.effort } } : {}) }) } return send(res, 200, {})
     case 'POST /api/assistant/continue':
     case 'POST /api/assistant/send': {
       if (working()) throw new EditError('The assistant is still working. Wait for it to finish, or stop it first.')
@@ -422,11 +448,13 @@ async function route(req: IncomingMessage, res: ServerResponse) {
 function scene(b: Record<string, unknown>): Context {
   const p = store.project, l = p.layers.find(l => l.id === b.selected), q = sound.state
   return { project: p.settings.name, playhead: Number(b.playhead) || 0, selected: Array.isArray(b.selected) ? b.selected.slice(0, 100).join(', ').slice(0, 3000) : l ? `${l.id} (${l.type})` : String(b.selected ?? '').slice(0, 80) || 'nothing',
-    sound: q.account !== 'ready' ? 'not connected' : q.prefs.autoEffects ? 'add effects by default' : 'only when asked', images: !app.aiImages ? 'turned off' : gpt.connected ? 'available' : 'not connected' }
+    sound: `${q.prefs.autoEffects ? 'add effects by default' : 'only when asked'}, ElevenLabs ${q.account === 'ready' ? 'connected' : 'not connected'}`, images: !app.aiImages ? 'turned off' : gpt.connected ? 'available' : 'not connected',
+    captions: local.using('listen') ? 'ready' : 'not downloaded', helper: !app.localHelp ? 'turned off' : local.using('write') ? 'ready' : 'not downloaded' }
 }
 /** Which updates to look for. Until the person chooses, the desktop app decides from its own version. */
 const channel = () => app.betas === null ? 'check' : app.betas ? 'betas' : 'finished'
 async function change(patch: { provider?: unknown; [k: string]: unknown }, check = true) {
+  if (patch.provider === 'local' && !app.localAssistant && patch.localAssistant !== true) throw new EditError('The local model is much weaker than Claude and ChatGPT. Choose Local in the Assistant panel to read the warning first.')
   if (patch.provider && patch.provider !== app.provider && working()) {
     if (patch.stop !== true) throw new EditError('The assistant is still working. Stop it before switching.')
     halt()
@@ -434,7 +462,7 @@ async function change(patch: { provider?: unknown; [k: string]: unknown }, check
   const theme = app.theme, betas = app.betas, saved = saveApp(patch), s = JSON.stringify({ settings: app })
   if (app.theme !== theme) void askDesktop('theme', app.theme)
   if (app.betas !== betas && check) void askDesktop('update', channel())
-  useModels()
+  useModels(); small.refresh()
   for (const c of sockets.clients) if (c.readyState === 1) c.send(s)
   tell(); await saved
 }
@@ -459,7 +487,7 @@ server.on('upgrade', (req, socket, head) => {
     if (!f || at.searchParams.get('id') !== f.id) return socket.destroy()
     return films.handleUpgrade(req, socket, head, ws => { ws.on('error', () => {}); void f.connect(ws).catch(() => f.fail()) })
   }
-  sockets.handleUpgrade(req, socket, head, ws => { ws.on('error', () => {}); ws.send(JSON.stringify({ settings: app })); if (update) ws.send(JSON.stringify({ update })); ws.send(JSON.stringify({ folders: folderState() })); ws.send(snapshot()); ws.send(talk()); ws.send(JSON.stringify({ sound: sound.state })) })
+  sockets.handleUpgrade(req, socket, head, ws => { ws.on('error', () => {}); ws.send(JSON.stringify({ settings: app })); if (update) ws.send(JSON.stringify({ update })); ws.send(JSON.stringify({ folders: folderState() })); ws.send(snapshot()); ws.send(talk()); ws.send(JSON.stringify({ sound: sound.state })); ws.send(JSON.stringify({ local: local.state })) })
 })
 const snapshot = () => JSON.stringify({ ...store.state(), exporting })
 const talk = () => JSON.stringify({ assistant: { ...helper().state, busy: working(), tasks: work.tasks, group: working() ? '' : reply, question: work.question, unfinished: !working() && !!work.request && work.left.length > 0, provider: app.provider, visitors: [...visitors.values()].filter(v => Date.now() - v.at < 75000).sort((a, b) => b.at - a.at) }, chatgpt: { ...gpt.state, messages: [] } })
@@ -469,6 +497,13 @@ function tell() {
   if (telling) return
   telling = true
   setTimeout(() => { telling = false; const s = talk(); for (const c of sockets.clients) if (c.readyState === 1) c.send(s) }, 40)
+}
+let locals = false
+function tellLocal() {
+  small.refresh()
+  if (locals) return
+  locals = true
+  setTimeout(() => { locals = false; const s = JSON.stringify({ local: local.state }); for (const c of sockets.clients) if (c.readyState === 1) c.send(s) }, 30)
 }
 let sounding = false
 function tellSound() {
@@ -485,12 +520,12 @@ function broadcast() {
 }
 store.onChange = () => {
   // A conversation is about one project, so opening another starts fresh.
-  if (conversationFor && conversationFor !== store.project.id) { halt(); work.clear(); assistant.reset(); gpt.reset(); reply = ''; void attached.clear() }
+  if (conversationFor && conversationFor !== store.project.id) { halt(); work.clear(); assistant.reset(); gpt.reset(); small.reset(); reply = ''; void attached.clear() }
   conversationFor = store.project.id
   broadcast()
 }
 
-await loadSettings(); await loadFolders(); sound.loadPrefs(); await sound.loadLibrary(); await attached.clear(); useModels()
+await loadSettings(); await loadFolders(); sound.loadPrefs(); await sound.loadLibrary(); await attached.clear(); useModels(); void local.look()
 await store.openLatest()
 let update: Update | null = null
 // Looks shortly after opening, then a few times a day.
@@ -520,4 +555,4 @@ for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, quit)
 // The desktop app starts this server, and closing the app must close it too.
 process.on('disconnect', quit)
 setInterval(() => { if ([...visitors.values()].some(v => Date.now() - v.at > 70000 && Date.now() - v.at < 120000)) tell() }, 20000).unref()
-function quit() { halt(); assistant.stop(); gpt.close(); cancelExport(); void Promise.all([store.close(), settingsSaved()]).finally(() => process.exit(0)) }
+function quit() { halt(); assistant.stop(); gpt.close(); local.close(); cancelExport(); void Promise.all([store.close(), settingsSaved()]).finally(() => process.exit(0)) }

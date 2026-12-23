@@ -18,6 +18,7 @@ import { ImageDialog, openImage } from './image.tsx'
 import { PreviewDialog } from './preview.tsx'
 import { command, openRecorder, RecordDialog, RecorderBar } from './recorder.tsx'
 import { AssistantPanel } from './assistant.tsx'
+import { CaptionsButton, LocalJob } from './local.tsx'
 import { SoundButtons, SoundDialog, type SoundTab, useSound } from './sound.tsx'
 
 const NAMES: Record<string, string> = { text: 'Text', terminal: 'Terminal', browser: 'Browser', chat: 'Chat', code: 'Code', notification: 'Alert', shape: 'Shape', cursor: 'Mouse' }
@@ -34,7 +35,7 @@ function Library() {
       {Object.keys(NAMES).map(k => { const Icon = ICONS[k as keyof typeof ICONS]; return <button key={k} onClick={() => addLayer({ x: p.settings.width / 2, y: p.settings.height / 2, ...STARTERS[k] }, player.time)}><Icon />{NAMES[k]}</button> })}
       <button onClick={() => addCamera(p, selected)}><Camera />Camera</button>
     </div>
-    <SoundButtons /><div className="kinds two solo"><button onClick={openRecorder} title="Record a window or the whole screen"><MonitorDot />Record screen</button></div>
+    <SoundButtons /><div className="kinds two solo"><button onClick={openRecorder} title="Record a window or the whole screen"><MonitorDot />Record screen</button><CaptionsButton /></div><LocalJob />
     <div className="fileshead"><h2>Files</h2></div><div className="kinds two files2"><button onClick={openImage} title="Make a picture with your ChatGPT plan"><ImagePlus />Create</button><div className="menu" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false) }} onKeyDown={e => { if (e.key === 'Escape' && menu) { e.stopPropagation(); setMenu(false) } }}>
         <button aria-expanded={menu} aria-haspopup="menu" onClick={() => setMenu(!menu)}><Upload />Import</button>
         {menu && <div role="menu"><button role="menuitem" autoFocus onClick={() => { setMenu(false); picker.current!.click() }}><Upload />From this computer</button><button role="menuitem" onClick={() => { setMenu(false); setFrom(true) }}><FolderOpen />From another project</button></div>}

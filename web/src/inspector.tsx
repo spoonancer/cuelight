@@ -9,6 +9,7 @@ import { setAt, type Perform } from '../../shared/record.ts'
 import { framing } from './stage.tsx'
 import { duplicatePicked, edit, notify, removals, removePicked, select, setTool, useView } from './client.ts'
 import { player } from './player.ts'
+import { CaptionLines, CAPTION_STYLES } from './local.tsx'
 
 type Opt = { v: string | number; label: string }
 type Field = { key: string; label: string; kind: 'num' | 'text' | 'area' | 'color' | 'pick' | 'check' | 'range'; options?: Opt[]; step?: number; min?: number; max?: number; wide?: boolean; slide?: [number, number] }
@@ -97,13 +98,14 @@ function own(l: Layer, p: Project): Field[] {
     case 'code': return [t('filename', 'File name'), area('code', 'Code'), n('typingSpeed', 'Typing speed', 5, 0, 1000), n('fontSize', 'Text size', 1, 6, 200), n('scroll', 'Scroll', 20), THEME, check('diff', 'Color + and − lines')]
     case 'notification': return [t('app', 'App'), t('title', 'Title'), area('body', 'Message'), t('icon', 'Icon letters'), c('iconColor', 'Icon color'), n('fontSize', 'Text size', 1, 6, 200), THEME]
     case 'shape': return [pick('shape', 'Shape', [{ v: 'rect', label: 'Rectangle' }, { v: 'ellipse', label: 'Ellipse' }, { v: 'line', label: 'Line' }, { v: 'arrow', label: 'Arrow' }]), c('fill', 'Fill'), c('stroke', 'Outline'), n('strokeWidth', 'Outline width', 1, 0, 200), n('radius', 'Corners', 2, 0, 1000), n('draw', 'Draw-on time', 0.1, 0, 30)]
+    case 'captions': return [pick('look', 'Word being said', CAPTION_STYLES), pick('font', 'Font', FONTS), pick('weight', 'Weight', [{ v: 400, label: 'Regular' }, { v: 600, label: 'Semibold' }, { v: 800, label: 'Heavy' }]), n('size', 'Size', 2, 8, 600), c('color', 'Color'), c('activeColor', 'Highlight'), n('perCaption', 'Letters at once', 2, 1, 120), n('maxWidth', 'Wrap at', 10, 50), n('outline', 'Outline', 1, 0, 60), c('background', 'Box color'), check('uppercase', 'All capitals')]
     case 'cursor': return [pick('style', 'Pointer', ['arrow', 'hand']), n('size', 'Size', 2, 8, 400)]
   }
 }
 const now = (l: Layer) => Math.max(0, r2(player.time - l.start + l.trim))
 const r2 = (v: number) => Math.round(v * 100) / 100
 /** The settings most people want. The rest wait under "More options". */
-const MAIN: Record<Layer['type'], string[]> = { text: ['text', 'font', 'size', 'color', 'align', 'reveal'], image: ['assetId', 'radius', 'shadow'], video: ['assetId', 'volume', 'speed'], terminal: ['title', 'fontSize', 'theme'], browser: ['url', 'tab', 'theme'], chat: ['contact', 'theme'], code: ['filename', 'code', 'theme'], notification: ['app', 'title', 'body'], shape: ['shape', 'fill', 'stroke'], cursor: ['style', 'size'] }
+const MAIN: Record<Layer['type'], string[]> = { text: ['text', 'font', 'size', 'color', 'align', 'reveal'], image: ['assetId', 'radius', 'shadow'], video: ['assetId', 'volume', 'speed'], terminal: ['title', 'fontSize', 'theme'], browser: ['url', 'tab', 'theme'], chat: ['contact', 'theme'], code: ['filename', 'code', 'theme'], notification: ['app', 'title', 'body'], shape: ['shape', 'fill', 'stroke'], cursor: ['style', 'size'], captions: ['look', 'size', 'color', 'activeColor', 'perCaption'] }
 
 const PERFORM: [Perform, string, typeof Move][] = [['move', 'Moving it', Move], ['size', 'Resizing it', Scaling], ['spin', 'Turning it', RotateCw]]
 /** One press makes a common animation, starting at the playhead. */
@@ -167,6 +169,7 @@ function LayerPanel({ l, p }: { l: Layer; p: Project }) {
     {l.type === 'chat' && <List title="Messages" add="Add a message" rows={l.messages} set={messages => set({ messages })} blank={() => ({ from: l.messages.at(-1)?.from === 'them' ? 'me' : 'them', text: 'New message', delay: 0.6, typing: 0.8 })} fields={[t('text', 'Message'), pick('from', 'From', [{ v: 'them', label: 'Them' }, { v: 'me', label: 'Me' }]), n('delay', 'Pause before', 0.1, 0), n('typing', 'Typing dots', 0.1, 0)]} />}
     {l.type === 'browser' && <List title="Page" add="Add to the page" rows={l.blocks} set={blocks => set({ blocks })} blank={() => ({ kind: 'text', text: 'A paragraph.', assetId: '', height: 0 })}
       fields={r => [pick('kind', 'Kind', ['heading', 'text', 'image', 'button', 'divider', 'space']), ...(['heading', 'text', 'button'].includes(String(r.kind)) ? [t('text', 'Text')] : r.kind === 'image' ? [pick('assetId', 'Picture', [{ v: '', label: 'Choose a file' }, ...p.assets.filter(a => a.kind === 'image').map(a => ({ v: a.id, label: a.name }))]), n('height', 'Height', 10, 0)] : r.kind === 'space' ? [n('height', 'Height', 10, 0)] : [])]} />}
+    {l.type === 'captions' && <CaptionLines l={l} />}
     {l.type === 'cursor' ? <MouseJobs l={l} set={set} /> : <Quick l={l} set={set} />}
     {l.type === 'cursor' && <List title="Mouse jobs" add="Add a job at the playhead" open={l.moves.length < 25} rows={clocked(l.moves)} set={moves => set({ moves: stored(moves) })} blank={() => ({ at: here(), duration: 0.7, x: p.settings.width / 2, y: p.settings.height / 2, action: 'move', target: '' })}
       fields={r => [{ ...pick('action', 'Job', [{ v: 'move', label: 'Move to' }, { v: 'click', label: 'Click' }, ...(windows.length > 1 ? [{ v: 'drag', label: 'Drag window' }, { v: 'close', label: 'Close window' }] : [])]) }, pick('target', 'Window', r.action === 'drag' || r.action === 'close' ? windows.slice(1) : windows), n('at', 'Starts at', 0.1, 0), n('duration', 'Takes', 0.1, 0), ...(r.action === 'close' || (r.action === 'click' && r.target) ? [] : [n('x', 'To x', 10), n('y', 'To y', 10)])]} />}

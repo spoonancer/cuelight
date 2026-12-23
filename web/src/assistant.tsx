@@ -7,8 +7,10 @@ import { clock } from './timeline.tsx'
 import { OtherApps } from './others.tsx'
 import { player } from './player.ts'
 import { Chips, Thumb, useChips } from './attach.tsx'
+import { LocalGate, LocalWarning } from './local.tsx'
 
 const IDEAS = ['Build a 15 second intro where a terminal opens, runs a command and the mouse closes it', 'Zoom in on what I have selected', 'Look at the whole video and tell me what feels slow']
+const SIMPLE = ['Add a title that says Hello at the start', 'Make what I have selected bigger', 'Add captions']
 const LEVEL: Record<string, string> = { none: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
 const levelName = (l: string) => LEVEL[l] ?? l[0].toUpperCase() + l.slice(1)
 const run = (path: string, body = {}) => post(`/api/assistant/${path}`, body).catch(e => notify(e.message, true))
@@ -34,6 +36,7 @@ function Account({ s }: { s: Talk }) {
     {s.detail && <p className="bad">{s.detail}</p>}
     <div className="acts"><button className="primary" disabled={s.setup != null} onClick={() => run('set-up')}><Download />{s.setup == null ? 'Set up Claude' : `Downloading ${s.setup}%`}</button></div>
   </div>
+  if (s.provider === 'local') return <LocalGate />
   if (s.provider === 'chatgpt') return <div className="gate"><h3>{s.account === 'other' ? 'This account pays by use' : 'Sign in to edit with ChatGPT'}</h3><ChatGPTSignIn /></div>
   return <div className="gate">
     <h3>{s.account === 'other' ? 'Sign in with your Claude plan' : 'Sign in to edit with Claude'}</h3>
@@ -65,12 +68,14 @@ export function ModelPicker({ s }: { s: Talk }) {
     {!!m.levels.length && <select aria-label="Thinking level" title="Thinking level. Higher levels think longer and use more of your plan." value={m.levels.includes(s.effort) ? s.effort : ''} onChange={e => run('model', { model: m.id, effort: e.target.value || 'default' })}>
       <option value="">{m.standard ? `${levelName(m.standard)} thinking (default)` : 'Default thinking'}</option>{m.levels.map(l => <option key={l} value={l}>{levelName(l)} thinking</option>)}</select>}</>
 }
-const PROVIDERS = [['claude', 'Claude'], ['chatgpt', 'ChatGPT'], ['other', 'Other']] as const
+const PROVIDERS = [['claude', 'Claude'], ['chatgpt', 'ChatGPT'], ['local', 'Local'], ['other', 'Other']] as const
 type Provider = (typeof PROVIDERS)[number][0]
-const called = (p: Provider) => p === 'chatgpt' ? 'ChatGPT' : 'Claude'
+const called = (p: Provider) => p === 'chatgpt' ? 'ChatGPT' : p === 'local' ? 'the local model' : 'Claude'
 export function ProviderSwitch() {
-  const app = useApp(), s = useSyncExternalStore(subscribe, chat), [to, setTo] = useState<Provider | null>(null)
-  return <><div className="switch" role="radiogroup" aria-label="Assistant">{PROVIDERS.map(([id, name]) => <button key={id} role="radio" aria-checked={app.provider === id} onClick={() => { if (app.provider === id) return; if (s?.busy) setTo(id); else setApp({ provider: id }) }}>{name}</button>)}</div>
+  const app = useApp(), s = useSyncExternalStore(subscribe, chat), [to, setTo] = useState<Provider | null>(null), [warn, setWarn] = useState(false)
+  const choose = (id: Provider) => { if (app.provider === id) return; if (s?.busy) setTo(id); else setApp({ provider: id }) }
+  return <><div className="switch" role="radiogroup" aria-label="Assistant">{PROVIDERS.map(([id, name]) => <button key={id} role="radio" aria-checked={app.provider === id} onClick={() => { if (id === 'local' && !app.localAssistant) setWarn(true); else choose(id) }}>{name}</button>)}</div>
+    {warn && <LocalWarning close={() => setWarn(false)} go={() => { setWarn(false); setApp({ localAssistant: true }); choose('local') }} />}
     {to && s && <StopFirst who={called(s.provider)} act="Stop and switch" stay={() => setTo(null)} go={() => { setTo(null); setApp({ provider: to, stop: true } as object) }}>Switching to {to === 'other' ? 'another app' : called(to)} stops this request. What's been done so far stays in your video, and you can continue the rest from there.</StopFirst>}</>
 }
 /** Asked before anything that would cut a running request short. */
@@ -137,12 +142,13 @@ export function AssistantPanel() {
     <header aria-label="Assistant"><ProviderSwitch />{ready && <small title={s.detail && `Your ${s.detail} plan`}>{s.detail && `${s.detail} plan`}</small>}
       <button className="icon" title="New conversation" aria-label="New conversation" disabled={!s.messages.length} onClick={() => s.busy ? setFresh(true) : run('new')}><RotateCcw /></button></header>
     {fresh && <StopFirst who={called(s.provider)} act="Stop and start over" stay={() => setFresh(false)} go={() => { setFresh(false); void run('new') }}>A new conversation stops this request. What's been done so far stays in your video.</StopFirst>}
-    {ready && <Gauge s={s} />}
+    {ready && s.provider !== 'local' && <Gauge s={s} />}
     <div className="log" ref={log} onScroll={e => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 }}>
       {!ready && !s.busy && <Account s={s} />}
-      {ready && tips && !s.messages.length && <div className="gate"><h3>What should happen on screen?</h3><p>Ask for a scene, a change or an opinion. You'll see each edit as it's made, and you can undo it.</p>{IDEAS.map(i => <button key={i} className="idea" onClick={() => void send(i)}>{i}</button>)}</div>}
+      {ready && s.provider === 'local' && !s.messages.length && <p className="weak"><CircleAlert />The local model only manages simple single edits. Switch to Claude or ChatGPT for anything more.</p>}
+      {ready && tips && !s.messages.length && <div className="gate"><h3>What should happen on screen?</h3><p>{s.provider === 'local' ? 'Ask for one small change at a time.' : 'Ask for a scene, a change or an opinion.'} You'll see each edit as it's made, and you can undo it.</p>{(s.provider === 'local' ? SIMPLE : IDEAS).map(i => <button key={i} className="idea" onClick={() => void send(i)}>{i}</button>)}</div>}
       {s.messages.map(m => <div key={m.id} className={`msg ${m.role}`}>{m.parts.map((x, i) => <PartView key={i} part={x} />)}</div>)}
-      {s.busy && !s.question && !s.messages.at(-1)?.parts.length && <p className="hint" role="status">Starting {s.provider === 'chatgpt' ? 'ChatGPT' : 'Claude'}</p>}
+      {s.busy && !s.question && !s.messages.at(-1)?.parts.length && <p className="hint" role="status">Starting {called(s.provider)}</p>}
       {s.question && <Ask key={s.question.id} q={s.question} />}
       {!s.busy && !!s.group && history.at(-1)?.group === s.group && <button className="takeback" title="Takes back everything the assistant changed in its last reply" onClick={undo}><Undo2 />Undo this reply's changes</button>}
       {s.notice && <div className="limit" role="alert"><CircleAlert /><p>{s.notice.text}</p></div>}

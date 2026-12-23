@@ -20,7 +20,13 @@ export const appSettingsSchema = z.object({
   updates: z.boolean().catch(true),
   /** Whether to get beta versions. null: only if this is one. */
   betas: z.boolean().nullable().catch(null),
-  provider: z.enum(['claude', 'chatgpt', 'other']).catch('claude'),
+  /** The person's own choice of model for each local job. Empty picks the best one for this computer. */
+  localWriter: z.string().max(40).catch(''), localListener: z.string().max(40).catch(''),
+  /** Whether the assistants may hand small text jobs to the local model. */
+  localHelp: z.boolean().catch(true),
+  /** Whether the local model may be the whole assistant. Turned on only after a warning. */
+  localAssistant: z.boolean().catch(false),
+  provider: z.enum(['claude', 'chatgpt', 'local', 'other']).catch('claude'),
   model: z.string().regex(/^[\w.\[\]-]{1,80}$/).catch('default'), gptModel: z.string().regex(/^[\w.-]{0,80}$/).catch(''),
   /** The thinking level picked for each model, as "claude:opus". A model that isn't here uses its own default. */
   levels: z.record(z.string().max(100), z.string().regex(/^[a-z]{1,12}$/)).catch({}), assistant: z.boolean().catch(true),

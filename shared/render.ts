@@ -1,6 +1,8 @@
 import type { Layer, LayerOf, Project } from './schema.ts'
 import { alongPath, actionsOf, cameraAt, clamp, easing, hash, isLive, lerp, noise, poseAt, typed, valueAt, type CameraState, type Pose } from './motion.ts'
 
+import { between, groups, type Word } from './words.ts'
+
 type Ctx = CanvasRenderingContext2D
 export type Picture = { source: CanvasImageSource; width: number; height: number }
 /** What differs between the browser and Node. Everything else is shared, so the preview and the export match. */
@@ -155,6 +157,45 @@ function drawText(ctx: Ctx, _env: Env, p: Project, l: LayerOf<'text'>, o: Pose) 
     }
   })
   ctx.globalAlpha = alpha; ctx.letterSpacing = '0px'; noShadow(ctx)
+}
+
+const captionGroups = new WeakMap<Word[], Map<number, Word[][]>>()
+/** The caption on screen at a moment, laid out in lines. It stays a little after its last word unless the next one begins. */
+function captionAt(ctx: Ctx, l: LayerOf<'captions'>, t: number) {
+  let sizes = captionGroups.get(l.words); if (!sizes) captionGroups.set(l.words, sizes = new Map())
+  let all = sizes.get(l.perCaption); if (!all) sizes.set(l.perCaption, all = groups(l.words, l.perCaption))
+  let lo = 0, hi = all.length
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (all[mid][0].start <= t) lo = mid + 1; else hi = mid }
+  const g = all[lo - 1]
+  if (!g || t > g.at(-1)!.end + 0.5) return null
+  ctx.font = font(l.font, l.size, l.weight); ctx.letterSpacing = '0px'
+  const lines: { w: number; words: { text: string; x: number; w: number; word: Word }[] }[] = [{ w: 0, words: [] }]
+  for (const word of g) {
+    const text = l.uppercase ? word.text.toUpperCase() : word.text, w = width(ctx, text); let line = lines.at(-1)!
+    const prev = line.words.at(-1), gap = prev ? width(ctx, between(prev.text, text) || '\u200b') * (between(prev.text, text) ? 1 : 0) : 0
+    if (prev && line.w + gap + w > l.maxWidth) { line = { w, words: [{ text, x: 0, w, word }] }; lines.push(line) } else { line.words.push({ text, x: line.w + gap, w, word }); line.w += gap + w }
+  }
+  return { lines, now: g.findLast(w => w.start <= t)!, w: Math.max(...lines.map(x => x.w)), h: lines.length * l.size * 1.22 }
+}
+function drawCaptions(ctx: Ctx, l: LayerOf<'captions'>, o: Pose) {
+  const c = captionAt(ctx, l, o.time)
+  if (!c) return
+  const lh = l.size * 1.22, pad = l.size * 0.32
+  if (l.background !== 'transparent') { ctx.fillStyle = l.background; box(ctx, -c.w / 2 - pad, -c.h / 2 - pad * 0.5, c.w + pad * 2, c.h + pad, l.size * 0.22); ctx.fill() }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'
+  c.lines.forEach((line, i) => {
+    const y = -c.h / 2 + lh * (i + 0.5)
+    // The word being said goes last, so a larger one or its box isn't covered by its neighbors.
+    for (const w of [...line.words].sort((a, b) => +(a.word === c.now) - +(b.word === c.now))) {
+      const on = l.look !== 'plain' && w.word === c.now, x = -line.w / 2 + w.x + w.w / 2, q = easing('out', clamp((o.time - w.word.start) / 0.12))
+      ctx.save(); ctx.translate(x, y)
+      if (on && l.look === 'pop') ctx.scale(1 + 0.12 * q, 1 + 0.12 * q)
+      if (on && l.look === 'box') { ctx.fillStyle = l.activeColor; box(ctx, -w.w / 2 - pad * 0.55, -lh * 0.47, w.w + pad * 1.1, lh * 0.94, l.size * 0.18); ctx.fill() }
+      if (l.outline) { ctx.strokeStyle = '#000000'; ctx.lineWidth = l.outline * 2; ctx.strokeText(w.text, 0, 0) }
+      ctx.fillStyle = on && l.look !== 'box' ? l.activeColor : l.color; ctx.fillText(w.text, 0, 0); ctx.restore()
+    }
+  })
+  ctx.textAlign = 'left'
 }
 
 function drawImage(ctx: Ctx, env: Env, _p: Project, l: LayerOf<'image'>, o: Pose) {
@@ -453,6 +494,7 @@ function drawLayer(ctx: Ctx, env: Env, p: Project, l: Layer, o: Pose) {
   ctx.scale(o.scaleX, o.scaleY)
   switch (l.type) {
     case 'text': return drawText(ctx, env, p, l, o)
+    case 'captions': return drawCaptions(ctx, l, o)
     case 'image': return drawImage(ctx, env, p, l, o)
     case 'video': return drawVideo(ctx, env, p, l, o)
     case 'terminal': return drawTerminal(ctx, env, p, l, o)
@@ -536,6 +578,7 @@ export function boundsAt(ctx: Ctx, env: Env, p: Project, l: Layer, t: number): B
   let { x, y, w, h } = o
   ctx.save()
   if (l.type === 'text') { const m = textLayout(ctx, l); w = m.w + l.padding * 2; h = m.h + l.padding * 2; ctx.letterSpacing = '0px' }
+  if (l.type === 'captions') { const c = captionAt(ctx, l, o.time); w = c?.w ?? Math.min(l.maxWidth, l.size * 8); h = c?.h ?? l.size * 1.22 }
   if (l.type === 'notification') h = notificationLayout(ctx, l, w, h).h
   if (l.type === 'image' && l.fit === 'contain') { const pic = env.picture(l.assetId); if (pic) { const k = Math.min(w / pic.width, h / pic.height); w = pic.width * k; h = pic.height * k } }
   if (l.type === 'shape' && (l.shape === 'line' || l.shape === 'arrow')) h = l.strokeWidth * (l.shape === 'arrow' ? 6 : 1)

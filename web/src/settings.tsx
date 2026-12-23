@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Bot, Check, Download, Clapperboard, FolderOpen, Palette, Plug, SlidersHorizontal, AudioLines, X } from 'lucide-react'
+import { Bot, Check, Cpu, Download, Clapperboard, FolderOpen, Palette, Plug, SlidersHorizontal, AudioLines, X } from 'lucide-react'
 import { ACCENTS, QUALITIES, SIZES, THEMES, type AppSettings } from '../../shared/settings.ts'
 import { ChatGPTSignIn, ModelPicker, ProviderSwitch } from './assistant.tsx'
 import { graphics } from './gpu.ts'
@@ -7,10 +7,11 @@ import { isBeta } from '../../shared/update.ts'
 import { CHANGES } from '../../shared/changes.ts'
 import { chat, keyName, notify, post, setApp, subscribe, useApp, useFolders, useUpdate, useView } from './client.ts'
 import { OtherApps } from './others.tsx'
+import { LocalSettings } from './local.tsx'
 import { player } from './player.ts'
 import { Account, useSound } from './sound.tsx'
 
-const PAGES = [['look', 'Appearance', Palette], ['edit', 'Timeline', SlidersHorizontal], ['video', 'Projects and export', Clapperboard], ['folders', 'Save locations', FolderOpen], ['assistant', 'Assistant', Bot], ['apps', 'Other AI apps', Plug], ['sound', 'ElevenLabs', AudioLines], ['updates', 'Updates', Download]] as const
+const PAGES = [['look', 'Appearance', Palette], ['edit', 'Timeline', SlidersHorizontal], ['video', 'Projects and export', Clapperboard], ['folders', 'Save locations', FolderOpen], ['assistant', 'Assistant', Bot], ['local', 'Local AI', Cpu], ['apps', 'Other AI apps', Plug], ['sound', 'ElevenLabs', AudioLines], ['updates', 'Updates', Download]] as const
 export type SettingsPage = (typeof PAGES)[number][0]
 export const openSettings = (page: SettingsPage = 'look') => dispatchEvent(new CustomEvent('settings', { detail: page }))
 
@@ -113,7 +114,7 @@ export function SettingsDialog({ page, setPage, close }: { page: SettingsPage; s
       {page === 'folders' && <><Folder kind="projects" title="Projects" /><Folder kind="exports" title="Exported videos" /></>}
       {page === 'assistant' && <>
         <div className="setting"><span>Edit with</span><ProviderSwitch /></div>
-        {talk && talk.account === 'plan' && talk.provider !== 'other' && <div className="setting picks"><span>Model and thinking</span><div><ModelPicker s={talk} /></div></div>}
+        {talk && talk.account === 'plan' && talk.provider !== 'other' && talk.provider !== 'local' && <div className="setting picks"><span>Model and thinking</span><div><ModelPicker s={talk} /></div></div>}
         <p className="hint">Larger models and higher thinking levels use up your plan faster. Each model remembers its own level.</p>
         <Toggle k="assistant">Show the assistant panel</Toggle>
         <Toggle k="tips">Show suggestions in an empty chat</Toggle>
@@ -121,6 +122,7 @@ export function SettingsDialog({ page, setPage, close }: { page: SettingsPage; s
         <Toggle k="aiImages">Let the assistant generate images with ChatGPT</Toggle>
         <p className="hint">It draws with code first, and only generates an image when a scene needs one or you ask.</p>
       </>}
+      {page === 'local' && <LocalSettings />}
       {page === 'apps' && <OtherApps />}
       {page === 'updates' && <Updates />}
       {page === 'sound' && sound && <Account s={sound} key={sound.account} />}

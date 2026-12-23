@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import https from 'node:https'
@@ -8,6 +8,7 @@ import { DUCK } from '../shared/duck.ts'
 import { EditError } from '../shared/edits.ts'
 import { EFFECT_MODELS, EFFECT_SECONDS, estimate, letters, modelFor, MUSIC_MODELS, MUSIC_SECONDS, rateKey, remaining, savedMatch, soundKey, type SavedSound, type SoundModel, type SoundPrefs, type SoundRequest, type SoundState, type Voice } from '../shared/sound.ts'
 import type { Asset } from '../shared/schema.ts'
+import { effort, lengthOf, recipeSchema, render, wav } from '../shared/synth.ts'
 import { probe, run } from './ffmpeg.ts'
 import { Library } from './library.ts'
 import { safeName } from './paths.ts'
@@ -65,6 +66,35 @@ export class Sound {
   async place(items: { id: string; at: Placement[] }[], label: string, source: 'you' | 'claude') {
     const wanted = items.map(i => ({ ...i, saved: this.#library.find(i.id) })), out: { name: string; asset: Asset; at: Placement[]; kind: string }[] = []
     for (const w of wanted) out.push({ name: w.saved.name, asset: await this.#borrow(w.saved), at: w.at, kind: w.saved.kind })
+    const edits = out.flatMap(o => o.at.map(at => clip(o.asset, o.name, at, o.kind)))
+    if (edits.length) this.#store.edit(edits, label, source)
+    return { sounds: out.map(o => ({ name: o.name, assetId: o.asset.id, seconds: Math.round((o.asset.duration ?? 0) * 100) / 100 })), creditsUsed: 0 }
+  }
+  /** Makes sounds from recipes, right here. This never costs credits and works without a key. */
+  async code(items: { name: string; text: string; kind: 'effect' | 'music'; recipe: unknown; at: Placement[] }[], label: string, source: 'you' | 'claude') {
+    const ready = items.map(i => {
+      const r = recipeSchema.safeParse(i.recipe), name = i.name.trim().slice(0, 80) || 'Sound'
+      if (!r.success) throw new EditError(`"${name}": ${r.error.issues.slice(0, 5).map(x => `${x.path.join('.') || 'recipe'} - ${x.message}`).join('; ')}`)
+      if (lengthOf(r.data) > 60) throw new EditError(`"${name}" is longer than 60 seconds. Make a shorter one, with loop on if it should go on.`)
+      if (effort(r.data) > 400) throw new EditError(`"${name}" has too many long parts. Use fewer or shorter ones.`)
+      return { ...i, name, recipe: r.data, key: `code:${createHash('sha256').update(JSON.stringify(r.data)).digest('hex').slice(0, 32)}` }
+    })
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'cuelight-')), out: { name: string; asset: Asset; at: Placement[]; kind: string }[] = []
+    try {
+      for (const [n, i] of ready.entries()) {
+        const had = this.state.library.find(s => s.key === i.key); let asset = had && await this.#borrow(had).catch(() => null)
+        if (!asset) {
+          // Lets everything else have a turn between sounds.
+          await new Promise(ok => setImmediate(ok))
+          const both = render(i.recipe), file = path.join(dir, `${n}.wav`)
+          if (!both[0].some(v => Math.abs(v) > 0.01) && !both[1].some(v => Math.abs(v) > 0.01)) throw new EditError(`"${i.name}" came out silent. Check its volumes, filters and lengths.`)
+          await writeFile(file, wav(both))
+          const kept = await this.#keep(file, { name: i.name, kind: i.kind, text: i.text.trim().slice(0, 500) || i.name, seconds: both[0].length / 48000, key: i.key }).catch(e => { console.error(`The sound could not be saved to the library: ${(e as Error).message}`) })
+          asset = await this.#store.importFile(file, `${safeName(i.name, 'Sound')}.wav`, kept?.id)
+        }
+        out.push({ name: i.name, asset, at: i.at, kind: i.kind })
+      }
+    } finally { await rm(dir, { recursive: true, force: true }).catch(() => {}) }
     const edits = out.flatMap(o => o.at.map(at => clip(o.asset, o.name, at, o.kind)))
     if (edits.length) this.#store.edit(edits, label, source)
     return { sounds: out.map(o => ({ name: o.name, assetId: o.asset.id, seconds: Math.round((o.asset.duration ?? 0) * 100) / 100 })), creditsUsed: 0 }

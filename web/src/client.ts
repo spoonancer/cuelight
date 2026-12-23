@@ -3,13 +3,14 @@ import { applyEdits, type Edit } from '../../shared/edits.ts'
 import type { AssistantState } from '../../server/assistant.ts'
 import type { Question, Task } from '../../server/work.ts'
 import type { Perform } from '../../shared/record.ts'
-export type Talk = AssistantState & { provider: 'claude' | 'chatgpt' | 'other'; tasks: Task[]; question: Question | null; group: string; unfinished: boolean; visitors: { name: string; at: number; steps: { text: string; at: number }[] }[] }
+export type Talk = AssistantState & { provider: 'claude' | 'chatgpt' | 'local' | 'other'; tasks: Task[]; question: Question | null; group: string; unfinished: boolean; visitors: { name: string; at: number; steps: { text: string; at: number }[] }[] }
 export type Gpt = AssistantState & { imaging: boolean }
 import { appSettingsSchema, type AppSettings } from '../../shared/settings.ts'
 import type { Update } from '../../shared/update.ts'
 import type { Folders } from '../../server/folders.ts'
 import type { SoundState } from '../../shared/sound.ts'
 import type { Asset, Project } from '../../shared/schema.ts'
+import type { LocalState } from '../../shared/local.ts'
 
 export type Exporting = { status: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'; done: number; total: number; file: string; error: string; encoder: string; seconds: number }
 export type Server = { project: Project; revision: number; canUndo: boolean; canRedo: boolean; log: { id: number; label: string; source: 'you' | 'claude'; group?: string }[]; saveError: string; exporting: Exporting }
@@ -72,6 +73,8 @@ export function setApp(patch: Partial<AppSettings>) {
   takeApp({ ...app, ...patch }); sending++
   void post('/api/settings', patch).catch(e => notify(e.message, true)).finally(() => { sending-- })
 }
+let onboard: LocalState | null = null
+export const localAI = () => onboard
 let audio: SoundState | null = null
 export const sounds = () => audio
 export const useView = () => useSyncExternalStore(subscribe, current)
@@ -119,6 +122,7 @@ export function connect() {
     if (data.settings) { if (!sending) takeApp(data.settings); return }
     if (data.update) { update = data.update; listeners.forEach(f => f()); return }
     if (data.folders) { folders = data.folders; listeners.forEach(f => f()); return }
+    if (data.local) { onboard = data.local; listeners.forEach(f => f()); return }
     if (data.sound) { audio = data.sound; listeners.forEach(f => f()); return }
     if (!data.project) return
     server = data; local.connected = true; refresh() }

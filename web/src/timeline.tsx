@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react'
-import { AppWindow, AudioLines, Bell, Code, Eye, EyeOff, Flag, Globe, Image, Layers, Link2, LoaderCircle, Lock, LockOpen, Magnet, MessageCircle, Mic, MousePointer2, Music, Scissors, Shapes, Square, Terminal, Type, Video, Volume2, VolumeX, ZoomIn, ZoomOut } from 'lucide-react'
+import { AppWindow, AudioLines, Bell, Code, Eye, EyeOff, Flag, Globe, Image, Layers, Link2, LoaderCircle, Lock, LockOpen, Magnet, MessageCircle, Mic, MousePointer2, Music, Scissors, Shapes, Square, Terminal, Type, Video, Volume2, VolumeX, ZoomIn, ZoomOut, Captions } from 'lucide-react'
 import { applyEdits, type Edit } from '../../shared/edits.ts'
 import type { AudioClip, Layer, Track } from '../../shared/schema.ts'
 import { actionsOf, endOf } from '../../shared/motion.ts'
@@ -8,8 +8,8 @@ import { edit, current, importFiles, keyName, notify, placeAsset, preview, selec
 import { player, startVoice, stopVoice } from './player.ts'
 import { openSound, useSound } from './sound.tsx'
 
-export const ICONS = { text: Type, image: Image, video: Video, terminal: Terminal, browser: Globe, chat: MessageCircle, code: Code, notification: Bell, shape: Shapes, cursor: MousePointer2 }
-const KINDS = { text: 'Text', image: 'Pictures', video: 'Videos', terminal: 'Terminals', browser: 'Browsers', chat: 'Chats', code: 'Code', notification: 'Alerts', shape: 'Shapes', cursor: 'Mouse' }
+export const ICONS = { text: Type, image: Image, video: Video, terminal: Terminal, browser: Globe, chat: MessageCircle, code: Code, notification: Bell, shape: Shapes, cursor: MousePointer2, captions: Captions }
+const KINDS = { text: 'Text', image: 'Pictures', video: 'Videos', terminal: 'Terminals', browser: 'Browsers', chat: 'Chats', code: 'Code', notification: 'Alerts', shape: 'Shapes', cursor: 'Mouse', captions: 'Captions' }
 export const clock = (t: number) => { const s = Math.floor(t + 1e-6); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}.${String(Math.floor((t - s + 1e-6) * 100)).padStart(2, '0')}` }
 const r = (n: number) => Math.round(n * 1000) / 1000
 const label = (l: Layer) => l.name || (l.type === 'text' ? l.text.split('\n')[0] : l.type === 'terminal' ? l.title : l.type === 'browser' ? l.tab : l.type === 'chat' ? l.contact : l.type === 'code' ? l.filename : l.type === 'notification' ? l.title : l.type === 'cursor' ? 'Mouse' : l.type)

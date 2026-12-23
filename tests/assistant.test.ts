@@ -36,7 +36,7 @@ test('a request edits the project, with no way to reach paid API credits', async
   const { env, args, input } = JSON.parse(await readFile(path.join(dir, 'seen.json'), 'utf8'))
   assert.deepEqual(env.filter((k: string) => /ANTHROPIC|TOKEN|KEY|BEDROCK|VERTEX|FOUNDRY/i.test(k)), [])
   assert.ok(!args.includes('--bare')); assert.equal(args[args.indexOf('--tools') + 1], ''); assert.equal(args[args.indexOf('--setting-sources') + 1], '')
-  assert.match(input, /playhead="1.50s"/); assert.match(input, /sound="not connected"/); assert.ok(!args.includes('--resume'))
+  assert.match(input, /playhead="1.50s"/); assert.match(input, /sound="add effects by default, ElevenLabs not connected"/); assert.ok(!args.includes('--resume'))
   await ask('Again')
   const again = JSON.parse(await readFile(path.join(dir, 'seen.json'), 'utf8')).args
   assert.equal(again[again.indexOf('--resume') + 1], 'session-1')

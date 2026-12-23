@@ -11,6 +11,7 @@ import WebSocket from 'ws'
 import { ROOT } from '../server/paths.ts'
 import { run } from '../server/ffmpeg.ts'
 import { closeSounds, estimate, type SavedSound, type SoundState } from '../shared/sound.ts'
+import { recipeSchema, RECIPES, render } from '../shared/synth.ts'
 import { fakeElevenLabs, GOOD_KEY } from './fake-elevenlabs.ts'
 
 const PORT = 5000 + Math.floor(Math.random() * 90), BASE = `http://127.0.0.1:${PORT}`
@@ -44,6 +45,24 @@ test('without a key nothing is generated, and a refused key is not kept', async 
   const bad = await post('/api/sound/key', { key: 'sk_wrong_0123456789abcdef' })
   assert.equal(bad.status, 400); assert.doesNotMatch(JSON.stringify(bad.data), /sk_wrong/); assert.equal((await sound()).account, 'none')
   assert.equal(saved.length, 0); assert.equal(made().length, 0)
+})
+test('sounds made with code are free, land on time, are kept, and need no key', async () => {
+  const [name, recipe] = Object.entries(RECIPES)[0], n = made().length, r = await use('create_code_sounds', { label: 'Clicks', sounds: [{ name: 'Soft click', description: 'Dry mouse click', recipe, at: [{ start: 1 }, { start: 2.5, volume: 0.2 }] }] }); assert.ok(!r.error, name + r.text); assert.equal(r.data.creditsUsed, 0)
+  const p = (await get('/api/state')).project; assert.deepEqual(p.audio.map((c: { start: number; volume: number }) => [c.start, c.volume]), [[1, 0.4], [2.5, 0.2]]); assert.equal(p.assets.length, 1)
+  const again = await use('create_code_sounds', { label: 'Clicks', sounds: [{ name: 'Other name', recipe, at: [] }] }); assert.equal(again.data.sounds[0].assetId, r.data.sounds[0].assetId)
+  const kept = (await sound()).library; assert.equal(kept.length, 1); assert.deepEqual([kept[0].name, kept[0].text, kept[0].kind], ['Soft click', 'Dry mouse click', 'effect']); assert.equal(made().length, n)
+  assert.match((await use('create_code_sounds', { label: 'x', sounds: [{ name: 'Nothing', recipe: { parts: [{ volume: 0 }] }, at: [] }] })).text, /silent/)
+  assert.match((await use('create_code_sounds', { label: 'x', sounds: [{ name: 'Long', recipe: { parts: [{ seconds: 1, repeat: 300, every: 30 }] }, at: [] }] })).text, /longer than 60/)
+  await post('/api/sound/unsave', { id: kept[0].id }); await post('/api/undo'); await post('/api/undo')
+})
+test('every recipe in the guide makes a clean sound, the same one each time', () => {
+  for (const [name, r] of Object.entries(RECIPES)) {
+    const p = recipeSchema.parse(r), [L, R] = render(p), top = Math.max(...[L, R].map(c => c.reduce((m, v) => Math.max(m, Math.abs(v)), 0)))
+    assert.ok(Math.abs(top - 0.84) < 0.001, `${name} ${top}`); assert.ok(L.every(Number.isFinite)); assert.ok(Math.abs(L.at(-1)!) < 0.001, name); assert.deepEqual(render(p)[0].slice(0, 500), L.slice(0, 500))
+  }
+  // A 440 Hz tone really is one, and a loop meets its own beginning.
+  const [a] = render(recipeSchema.parse({ parts: [{ freq: 440, seconds: 1, hold: 0.9 }] })); let up = 0; for (let i = 1; i < 24000; i++) if (a[i - 1] < 0 && a[i] >= 0) up++; assert.ok(Math.abs(up - 220) <= 1)
+  const [l] = render(recipeSchema.parse({ loop: true, parts: [{ freq: 100, seconds: 4, attack: 0, hold: 4 }] })); assert.ok(Math.abs(l[0] - l.at(-1)!) < 0.05)
 })
 test('connecting loads models, every page of voices, and credits', async () => {
   assert.equal((await post('/api/sound/key', { key: ` ${GOOD_KEY} ` })).status, 200)

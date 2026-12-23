@@ -3,7 +3,9 @@ export type Change = { version: string; date: string; added?: string[]; fixed?: 
 
 export const CHANGES: Change[] = [
   { version: '0.3.0-beta.6', date: '2026-12-23',
-    added: ['Choose your default sound effects, music and voiceover models and your voice in Settings > ElevenLabs, and listen to each voice first', 'Hide the suggestions in an empty chat, in Settings > Assistant'] },
+    added: ['Captions: press Captions and Cuelight listens to your video and adds them, timed to each word. Correct any line in the right panel. It runs on your computer, for free', 'The assistants can read what is said in your video, so they can cut talking footage by its words', 'The assistants make clicks, pops, whooshes, chimes and simple tunes with code, without ElevenLabs credits or a key', 'Local AI, in Settings: Claude and ChatGPT can hand small text jobs to a model on your computer. It leaves memory after 5 quiet minutes, or when an export starts', 'The local model can also be the whole assistant, but it is much weaker than Claude or ChatGPT and only manages simple edits',
+      'Choose your default sound effects, music and voiceover models and your voice in Settings > ElevenLabs, and listen to each voice first', 'Hide the suggestions in an empty chat, in Settings > Assistant'],
+    notes: ['Projects opened in this version no longer open in earlier ones. The old project file is kept beside the new one', 'The local models are downloaded only when you ask: 574 MB for captions and 2.5 GB for text jobs'] },
   { version: '0.3.0-beta.5', date: '2026-12-23',
     added: ['The assistant finds more of the sounds you already have, so it spends fewer ElevenLabs credits', "When a saved sound doesn't suit the moment, the assistant makes a better one, swaps it in and saves it to your library"] },
   { version: '0.3.0-beta.4', date: '2026-12-23',

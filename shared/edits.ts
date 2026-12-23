@@ -4,6 +4,7 @@ import {
   type AudioClip, type Layer, type LayerOf, type Project,
 } from './schema.ts'
 import { stack } from './lanes.ts'
+import { groups, reword } from './words.ts'
 import { draggedBy, endOf } from './motion.ts'
 import { settle } from './tracks.ts'
 
@@ -19,6 +20,7 @@ export const editSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('duplicate_layer'), id: ref, newId: ref.optional(), start: z.number().min(0).optional() }),
   z.strictObject({ op: z.literal('split_layer'), id: ref, at: z.number().describe('timeline seconds'), newId: ref.optional() }),
   z.strictObject({ op: z.literal('reorder_layer'), id: ref, index: z.number().int().min(0) }),
+  z.strictObject({ op: z.literal('caption_text'), id: ref, at: z.number().describe('timeline seconds at which the caption is showing'), text: z.string().max(500).describe('what that caption should say; empty removes it') }),
   z.strictObject({ op: z.literal('add_camera'), move: rec }),
   z.strictObject({ op: z.literal('update_camera'), id: ref, patch: rec }),
   z.strictObject({ op: z.literal('remove_camera'), id: ref }),
@@ -67,6 +69,8 @@ const STEPS: Record<number, (p: Saved) => Saved> = {
     return { ...p, tracks: [...make('video', rows), ...make('audio', lanes)], audio: audio.map(c => ({ ...c, track: `a-${lanes.get(c.id)! + 1}`, link: '' })),
       layers: layers.map(l => ({ ...l, track: `v-${rows.get(l.id)! + 1}` })).sort((a, b) => rows.get(a.id)! - rows.get(b.id)!) }
   },
+  // Caption layers are new. Nothing else changes.
+  4: p => p,
   // Before this, music had no way to know which sounds are speech. Sound separated from a video always was what someone filmed.
   3: p => ({ ...p, audio: ((p.audio ?? []) as { link?: string }[]).map(c => ({ ...c, voice: !!c.link, duck: 0 })) }),
 }
@@ -251,6 +255,15 @@ function applyOne(p: Project, e: Edit): Project {
       const at = Math.min(e.index, rest.length)
       return { ...p, layers: [...rest.slice(0, at), { ...p.layers[i], track: '' }, ...rest.slice(at)] }
     }
+    case 'caption_text': {
+      const i = find(p.layers, e.id, 'layer'), l = p.layers[i]
+      unlocked(p, l)
+      if (l.type !== 'captions') throw new EditError(`layer "${e.id}" has no captions`)
+      const t = e.at - l.start + l.trim, g = groups(l.words, l.perCaption).findLast(g => g[0].start <= t + 0.002)
+      if (!g || t > g.at(-1)!.end + 0.5) throw new EditError(`no caption is showing at ${e.at}s`)
+      const at = l.words.indexOf(g[0])
+      return { ...p, layers: replace(p.layers, i, parse(layerSchema, { ...l, words: [...l.words.slice(0, at), ...reword(g, e.text), ...l.words.slice(at + g.length)] }, 'captions')) }
+    }
     case 'add_camera': {
       const move = parse(cameraMoveSchema, { x: p.settings.width / 2, y: p.settings.height / 2, ...e.move, id: claimId(p, e.move.id, 'camera') }, 'camera move')
       return { ...p, camera: [...p.camera, move].sort((a, b) => a.at - b.at) }
@@ -343,6 +356,11 @@ function applyOne(p: Project, e: Edit): Project {
         ...p,
         settings: parse(settingsSchema, { ...p.settings, duration: round(p.settings.duration + e.by) }, 'project length'),
         layers: p.layers.map(l => {
+          if (l.type === 'captions' && l.start < e.from && l.start + l.duration > e.from) {
+            // One layer holds the captions of the whole video. What was said in a part that is cut out goes with it.
+            const shift = l.start - l.trim, cut = Math.min(e.from, e.from + e.by)
+            return { ...l, duration: round(Math.max(0.05, l.duration + e.by)), words: l.words.flatMap(w => { const mid = (w.start + w.end) / 2 + shift; return mid >= e.from ? [{ ...w, start: round(Math.max(0, w.start + e.by)), end: round(Math.max(0, w.end + e.by)) }] : mid >= cut ? [] : [w] }) }
+          }
           if (l.type !== 'cursor' || l.over || l.start >= e.from || l.start + l.duration <= e.from) return { ...l, start: move(l.start) }
           // One mouse usually works through the whole video, so its later jobs stay with the windows they are for.
           const shift = l.start - l.trim, later = (a: number) => round(Math.max(0, move(a + shift) - shift)), timed = <T extends { at: number }>(list: T[]) => list.map(x => ({ ...x, at: later(x.at) }))

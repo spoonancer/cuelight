@@ -52,6 +52,8 @@ Choose who to edit with at the top of the panel.
 
 **Other** connects any AI app that supports MCP, such as Cursor, VS Code, Windsurf, Gemini CLI, LM Studio or the Claude app. You talk to it there, and its edits appear in Cuelight. Keep Cuelight open while you use it.
 
+**Local** runs a small model on your own computer, described [below](#local-ai). It is much weaker than Claude or ChatGPT, and only manages one small edit at a time.
+
 Claude and ChatGPT use your plan, not paid API credits:
 
 - API keys are never passed on.
@@ -67,6 +69,27 @@ It draws pictures with code by default. With ChatGPT connected it can also gener
 ## Sound
 
 Import sounds, record your voice, or generate effects, music and voiceovers with ElevenLabs. Add your key in Settings > ElevenLabs. The app encrypts it with your computer's own key storage. You see the credits left and the cost before you generate. Every generated sound is kept in a library that all your projects share, so using it again is free.
+
+The assistants can also make clicks, pops, whooshes, chimes and simple tunes with code. That needs no key and no credits, and it's what they try first. ElevenLabs is for voices and realistic recordings.
+
+## Captions
+
+Press **Captions** to have the speech in your video written out, timed to each word. Click the captions to correct a line or change how they look. If you add or move speech later, press **Captions** again to update them. That replaces your corrections, and one undo brings them back.
+
+Turn on **Lower for speech** for music with singing, so it isn't captioned.
+
+## Local AI
+
+Captions need a model that runs on your computer. Get it in Settings > Local AI. Your sound is never sent anywhere.
+
+| Model | Used for | Download | Memory while working |
+| --- | --- | --- | --- |
+| Whisper large v3 turbo | Captions and transcripts | 574 MB | 1.2 GB |
+| Whisper small | The same, on older computers | 190 MB | 600 MB |
+| Qwen3 4B | Small text jobs | 2.5 GB | 3.4 GB |
+| Qwen3 8B | Small text jobs, done better | 5.0 GB | 6.2 GB |
+
+With a Qwen3 model, Claude and ChatGPT can hand over dull work such as tidying a transcript, which uses less of your plan. Only one model is in memory at a time. It leaves after 5 quiet minutes, or when an export starts.
 
 ## Projects
 
@@ -132,4 +155,4 @@ Installers are saved in `release`. Run `npm install` on each computer instead of
 
 ## Other people's work
 
-Cuelight is not made or endorsed by Anthropic, OpenAI or ElevenLabs. The installers include [FFmpeg](https://ffmpeg.org) (GPL 3, built by [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static)) and OpenAI Codex (Apache 2.0), unchanged and with their licenses. Claude Code is not included and has [its own terms](https://code.claude.com/docs/en/legal-and-compliance).
+Cuelight is not made or endorsed by Anthropic, OpenAI or ElevenLabs. The installers include [FFmpeg](https://ffmpeg.org) (GPL 3, built by [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static)) and OpenAI Codex (Apache 2.0), [whisper.node](https://github.com/whisper-node/whisper.node) and [node-llama-cpp](https://github.com/withcatai/node-llama-cpp) (MIT), unchanged and with their licenses. Claude Code is not included and has [its own terms](https://code.claude.com/docs/en/legal-and-compliance).

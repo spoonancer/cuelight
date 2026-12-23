@@ -4,7 +4,9 @@ import http from 'node:http'
 import { z } from 'zod'
 import { editSchema } from '../shared/edits.ts'
 import { guide } from '../shared/guide.ts'
-import type { Project } from '../shared/schema.ts'
+import { CAPTION_LOOKS, color, FONTS, type Layer, type Project } from '../shared/schema.ts'
+import { groups } from '../shared/words.ts'
+import { recipeSchema } from '../shared/synth.ts'
 import { stepLabel } from '../shared/steps.ts'
 import { closeSounds, remaining, type SoundState } from '../shared/sound.ts'
 import { VERSION } from '../shared/version.ts'
@@ -36,6 +38,13 @@ const EMPTY = new Set(['trim', 'rotation', 'hidden', 'space', 'name', 'letterSpa
 const brief = (o: object) => Object.fromEntries(Object.entries(o).filter(([k, v]) =>
   !(Array.isArray(v) && !v.length) && !(EMPTY.has(k) && (!v || v === 'world')) && !((k === 'scale' || k === 'opacity') && v === 1) && !((k === 'enter' || k === 'exit') && v.preset === 'none')))
 
+/** Captions as lines instead of thousands of single words. */
+const readable = (l: Layer, whole: boolean) => {
+  if (l.type !== 'captions') return l
+  const { words, heard: _, ...rest } = l, lines = groups(words, l.perCaption)
+  return { ...rest, captions: whole ? lines.map(g => ({ at: Math.round((g[0].start + l.start - l.trim) * 100) / 100, text: g.map(w => w.text).join(' ') })) : `${lines.length} captions. Read this layer by its id to see them` }
+}
+
 const server = new McpServer({ name: 'cuelight', version: VERSION }, {
   instructions: 'Cuelight is the video editor open on the user\'s screen. Call get_guide once before your first edit, then get_project. Edit with edit_project, and check your work with render_frames. The user sees every change live and can undo it. For anything only they can do, such as recording the screen, the guide names the button to press.',
 })
@@ -57,8 +66,8 @@ server.registerTool('get_project', {
   inputSchema: { layerIds: z.array(z.string()).optional() }, annotations: read,
 }, async ({ layerIds }) => {
   const s = await call<State>('/api/state'), p = s.project
-  if (layerIds) return say(text(p.layers.filter(l => layerIds.includes(l.id))))
-  return say(text({ settings: p.settings, layers: p.layers.map(brief), camera: p.camera, audio: p.audio.map(brief), tracks: p.tracks.map(brief), markers: p.markers, assets: p.assets.map(({ file: _, original: o, ...a }) => o ? { ...a, original: { width: o.width, height: o.height } } : a), recentChanges: s.log.slice(-10).map(l => `${l.source}: ${l.label}`) }))
+  if (layerIds) return say(text(p.layers.filter(l => layerIds.includes(l.id)).map(l => readable(l, true))))
+  return say(text({ settings: p.settings, layers: p.layers.map(l => brief(readable(l, false))), camera: p.camera, audio: p.audio.map(brief), tracks: p.tracks.map(brief), markers: p.markers, assets: p.assets.map(({ file: _, original: o, ...a }) => o ? { ...a, original: { width: o.width, height: o.height } } : a), recentChanges: s.log.slice(-10).map(l => `${l.source}: ${l.label}`) }))
 })
 
 server.registerTool('edit_project', {
@@ -91,6 +100,20 @@ server.registerTool('create_image', {
   inputSchema: { name: z.string().max(60), prompt: z.string().max(4000).describe('what the picture shows, its style, light and framing'), shape: z.enum(['wide', 'tall', 'square']).default('wide'), transparent: z.boolean().default(false).describe('cut out, with nothing behind it') }, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 }, async a => say(text(await call('/api/image', { ...a, source: 'claude' }))))
 
+const language = z.string().regex(/^[a-z]{2,3}$/).optional().describe('the language spoken, such as "en" or "es". Leave out to have it recognized')
+server.registerTool('get_transcript', {
+  title: 'Read what is said', description: 'Listens to the speech in the video and returns it as lines with the timeline seconds each one is heard. Runs on the user\'s computer for free, the first time in about a tenth of the length of the footage, then at once. Use it to find moments, cut talking footage and time things to words. Needs the listening model from Settings > Local AI.',
+  inputSchema: { language }, annotations: read,
+}, async a => say(text(await call('/api/transcript', a))))
+server.registerTool('add_captions', {
+  title: 'Add captions', description: 'Listens to the speech in the video and adds one captions layer timed to every word, as one undo step. If there already is one, its words are made again, which loses corrections, and its look is kept. To only change how captions look or fix a word, use edit_project with update_layer or caption_text instead. Free, on the user\'s computer.',
+  inputSchema: { language, look: z.object({ look: z.enum(CAPTION_LOOKS).optional().describe('how the word being said stands out'), font: z.enum(FONTS).optional(), size: z.number().min(8).max(600).optional(), color: color.optional(), activeColor: color.optional(), background: color.optional(), outline: z.number().min(0).max(60).optional(), uppercase: z.boolean().optional(), perCaption: z.number().int().min(1).max(120).optional().describe('most letters shown at once: 32 for wide videos, 18 for tall ones, 10 for one or two words at a time'), y: z.number().optional() }).default({}) }, annotations: write,
+}, async a => { const r = await call<{ id: string; words: number }>('/api/captions', { ...a, source: 'claude' }); return say(text({ ...r, next: 'Read the layer by its id to check names and unusual words, and fix them with caption_text.' })) })
+server.registerTool('local_help', {
+  title: 'Hand off a small job', description: 'Gives a small, dull text job to a model on the user\'s computer, which uses none of their plan. Good for long text with simple rules: fixing spelling, tidying a transcript, pulling out names, sorting or shortening lines, first drafts of chapters. It is much weaker than you, sees only what you send, and can\'t edit the video. Give exact instructions with a short example, and check the answer.',
+  inputSchema: { instructions: z.string().min(1).max(6000), text: z.string().max(400000).default('').describe('the text to work on'), transcript: z.boolean().default(false).describe('work on what is said in the video instead of text. Each line starts with its time, as [m:ss]'), list: z.boolean().default(false).describe('true to get a list back instead of text') }, annotations: read,
+}, async a => say(text(await call('/api/local/help', a))))
+
 const spends = { readOnlyHint: false, destructiveHint: false, openWorldHint: true }
 const level = z.number().min(0).max(4), fades = { fadeIn: z.number().min(0).max(60).optional(), fadeOut: z.number().min(0).max(60).optional() }
 const short = z.string().max(80).describe('short description the user sees, such as "Add clicks and whooshes"')
@@ -100,7 +123,7 @@ server.registerTool('sound_info', { title: 'Check sound', description: 'Whether 
   return say(text({ connected: s.account === 'ready', creditsLeft: remaining(s), chosen: s.prefs, limitPerRequest: s.prefs.cap, speechModels: s.models.map(({ id, name }) => ({ id, name })), voices: s.voices.slice(0, 120).map(({ id, name, detail }) => ({ id, name, detail })) }))
 })
 server.registerTool('sound_library', {
-  title: 'Look in the sound library', description: 'Sounds the user already has from earlier videos: effects, music, voiceovers and their own. Free. Look here before create_sound_effects or create_music. Use one only if its description and length fit the moment on screen; if nothing does, make a better one, which is then saved here too.',
+  title: 'Look in the sound library', description: 'Sounds the user already has from earlier videos: effects, music, voiceovers and their own. Free. Look here before making a sound. Use one only if its description and length fit the moment on screen; if nothing does, make a better one, which is then saved here too.',
   inputSchema: { search: z.string().max(100).default('').describe('what you need, in a few words, such as "mouse click". Anything sharing a word comes back, closest first, so read the descriptions before choosing. Leave empty for everything'), kind: z.enum(['effect', 'music', 'speech', 'other']).optional() }, annotations: read,
 }, async ({ search, kind }) => {
   const s = await call<SoundState>('/api/sound'), found = closeSounds(s.library, search).filter(x => !kind || x.kind === kind)
@@ -110,8 +133,15 @@ server.registerTool('use_saved_sounds', {
   title: 'Use sounds from the library', description: 'Places sounds from sound_library on the timeline as one undo step. Costs no credits and needs no ElevenLabs key. Returns asset ids to reuse with add_audio.',
   inputSchema: { label: short, sounds: z.array(z.object({ id: z.string().describe('id from sound_library'), at: z.array(z.object({ start: z.number().min(0).describe('timeline seconds'), volume: level.default(0.5), duration: z.number().min(0.05).optional().describe('shorter than the sound, to cut it off'), ...fades })).min(1).max(200) })).min(1).max(50) }, annotations: write,
 }, async ({ label, sounds }) => say(text(await call('/api/sound/place', { label, source: 'claude', items: sounds }))))
+server.registerTool('create_code_sounds', {
+  title: 'Make sounds with code', description: 'Makes sounds from tones, noise, filters and envelopes you describe, and places them on the timeline as one undo step. Free: no ElevenLabs key and no credits. The first choice when sound_library has nothing that fits. It does clicks, pops, typing, whooshes, chimes, alerts, impacts, risers, hums, retro sounds and simple tunes well. It can\'t do voices, real instruments, animals, crowds or recordings of the real world. get_guide has recipes to start from. Each sound is saved to the library. Returns asset ids to reuse with add_audio.',
+  inputSchema: { label: short, sounds: z.array(z.object({
+    name: z.string().min(1).max(60).describe('says what sets it apart, such as "Soft laptop click"'), description: z.string().max(300).default('').describe('what it sounds like, to find it again later'), kind: z.enum(['effect', 'music']).default('effect').describe('music gets quieter by itself while someone speaks'),
+    recipe: recipeSchema, at: z.array(z.object({ start: z.number().min(0).describe('timeline seconds'), volume: level.default(0.4), duration: z.number().min(0.05).optional().describe('shorter than the sound, to cut it off'), ...fades })).max(200).default([]),
+  })).min(1).max(20) }, annotations: write,
+}, async ({ label, sounds }) => say(text(await call('/api/sound/code', { label, source: 'claude', items: sounds.map(({ description, ...s }) => ({ ...s, text: description })) }))))
 server.registerTool('create_sound_effects', {
-  title: 'Make sound effects', description: 'Generates sound effects with ElevenLabs and places them on the timeline as one undo step. Check sound_library first, and make one only if nothing there fits. Each is saved to the library for later videos. Costs the user about 40 credits per second of each different effect, so list one effect once and give it every start time where it repeats. Silence at the beginning is trimmed, so "start" is when the sound is heard. Returns asset ids to reuse with add_audio.',
+  title: 'Make sound effects', description: 'Generates sound effects with ElevenLabs and places them on the timeline as one undo step. Costs credits, so only for realistic or complex sounds that sound_library doesn\'t have and create_code_sounds can\'t do well. Each is saved to the library for later videos. Costs the user about 40 credits per second of each different effect, so list one effect once and give it every start time where it repeats. Silence at the beginning is trimmed, so "start" is when the sound is heard. Returns asset ids to reuse with add_audio.',
   inputSchema: { label: short, effects: z.array(z.object({
     name: z.string().max(60).describe('says what sets it apart, so it is easy to find and choose later: "Soft laptop click", not "Click 2"'), prompt: z.string().min(1).max(450).describe('what is heard, concretely: source, character, length. "Single crisp mouse click, close, dry"'),
     seconds: z.number().min(0.5).max(30).describe('0.5 to 2 suits most effects'), loop: z.boolean().default(false).describe('for room tone and other backgrounds'),
