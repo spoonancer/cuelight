@@ -2,6 +2,8 @@
 export type Change = { version: string; date: string; added?: string[]; fixed?: string[]; notes?: string[] }
 
 export const CHANGES: Change[] = [
+  { version: '0.3.1', date: '2026-12-23',
+    fixed: ['The chat box grows as you type, so you can see your whole message. Very long messages scroll'] },
   { version: '0.3.0', date: '2026-12-23',
     added: ['Move every part of the window. Drag a panel by its name to another place, stack panels as tabs, and drag the edges between them to resize', 'Open the player, the assistant, the timeline or any other panel in its own window, for example on a second screen. Close it and it goes back where it was', 'Float a panel over the others, and make it see-through', 'Layouts, at the top: four ready-made ones, and you can save your own', 'The assistant shows and hides with ⌘J, or Ctrl J on Windows',
       'Coming from 0.2.2: 2K and 4K videos, exports drawn by your graphics card, real tracks, captions made on your computer, a sound library, free sounds made with code, attachments in the chat, and one undo for everything the assistant did in a reply. The beta entries below have the details'],
