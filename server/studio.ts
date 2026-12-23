@@ -4,7 +4,7 @@ import { EditError, type Edit } from '../shared/edits.ts'
 import { contentAt, fileAt } from '../shared/ramp.ts'
 import { fromStage, isLive, poseAt } from '../shared/motion.ts'
 import { spoken } from '../shared/duck.ts'
-import { besides, joined, pausesIn, type Pause } from '../shared/pauses.ts'
+import { besides, joined, pausesIn, within, type Pause } from '../shared/pauses.ts'
 import type { SavedCharacter } from '../shared/presets.ts'
 import type { Asset, LayerOf, Project } from '../shared/schema.ts'
 import type { Word } from '../shared/words.ts'
@@ -88,12 +88,13 @@ export class Studio {
   #ears() { return !!this.#local.using('listen') }
   /** Words with their times, and the pauses and filler words between them that could go. Without a model for listening, only the quiet parts. */
   async transcript(language: string, o: { least?: number; keep?: number; fillers?: boolean } = {}, signal?: AbortSignal): Promise<{ words: Word[]; pauses: Pause[]; heard: boolean }> {
-    if (this.#ears()) { const words = await this.#speech.timeline(language, signal); return { words, pauses: pausesIn(words, this.#p.settings.duration, o), heard: true } }
+    const inside = (p: Project, list: Pause[]) => within(list, spoken(p, this.#library()).map(s => [s.start, s.end]), (o.least ?? 0.35) / 2)
+    if (this.#ears()) { const words = await this.#speech.timeline(language, signal); return { words, pauses: inside(this.#p, pausesIn(words, this.#p.settings.duration, o)), heard: true } }
     return this.#steady(async p => {
       const all = spoken(p, this.#library()), loud: [number, number][] = []
       if (!all.length) throw new EditError('There is no speech to listen to. Add a video with sound, a voiceover or a recording first.')
       for (const s of all) for (const [a, b] of await voiceIn(assetPath(p, p.assets.find(a => a.id === s.assetId)!.file))) { const x = s.start + (a - s.from) / s.speed, y = s.start + (b - s.from) / s.speed; if (y > s.start && x < s.end) loud.push([Math.max(s.start, x), Math.min(s.end, y)]) }
-      return { words: [], pauses: pausesIn(joined(loud).map(([start, end]) => ({ text: 'x', start, end })), p.settings.duration, { ...o, fillers: false }), heard: false }
+      return { words: [], pauses: inside(p, pausesIn(joined(loud).map(([start, end]) => ({ text: 'x', start, end })), p.settings.duration, { ...o, fillers: false })), heard: false }
     })
   }
   /** Takes parts out of the whole video and closes the gaps, as one step. */

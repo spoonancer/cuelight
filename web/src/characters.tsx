@@ -26,7 +26,7 @@ function Figure({ cast, p, size, face, pose, mark, ...rest }: { cast: Cast; p: P
   const ref = useRef<HTMLCanvasElement>(null), alive = useCanvasKey(ref), [, again] = useState(0)
   useEffect(() => {
     const g = ref.current!.getContext('2d')!, px = size * 2
-    const l = layerSchema.parse({ id: 'figure', type: 'character', duration: 9, x: 0, y: 0, cast, idle: false, blink: false, poses: [{ at: 0, duration: 0, ...(pose ? { pose } : {}), ...(face ? { face } : {}) }] }) as Acting
+    const l = layerSchema.parse({ id: 'figure', type: 'character', duration: 9, x: 0, y: 0, cast: { ...cast, wear: Object.fromEntries(Object.entries(cast.wear).filter(([, w]) => w)) }, idle: false, blink: false, poses: [{ at: 0, duration: 0, ...(pose ? { pose } : {}), ...(face ? { face } : {}) }] }) as Acting
     const q = resolve({ ...newProject('figure', 'Figure'), settings: p.settings, layers: [l] } as Project), on = q.layers[0] as Acting, b = characterBox(on), k = px * 0.8 / Math.max(b.h, 420)
     const env = { picture: (id: string) => { const a = p.assets.find(a => a.id === id); if (!a) return null; let im = pictures.get(a.id); if (!im) { pictures.set(a.id, im = new Image()); im.src = mediaUrl(a.file) } if (!im.complete) { im.addEventListener('load', () => again(x => x + 1), { once: true }); return null } return im.naturalWidth ? { source: im, width: im.naturalWidth, height: im.naturalHeight } : null } } as unknown as Env
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, px, px); g.setTransform(k, 0, 0, k, px / 2, px * 0.55); drawCharacter(g, env, q, on, poseAt(q, on, 1))

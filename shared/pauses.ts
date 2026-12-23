@@ -32,3 +32,5 @@ export function besides(keep: [number, number][], end: number): [number, number]
   if (end - at > 0.02) out.push([at, end])
   return out
 }
+/** Only what lies inside these spans. Silence where nobody was being recorded is not a pause: a title or a scene may be showing. */
+export const within = (list: Pause[], spans: [number, number][], least: number) => list.flatMap(q => joined(spans).flatMap(([a, b]): Pause[] => { const from = Math.max(q.from, a), to = Math.min(q.to, b); return to - from >= Math.min(least, q.to - q.from) - 0.001 ? [{ ...q, from: r(from), to: r(to) }] : [] }))

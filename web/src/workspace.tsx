@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Component, createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { DockviewReact, type DockviewApi, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps, type IDockviewPanelProps, type SerializedDockview } from 'dockview-react'
 import { Bot, Check, Clapperboard, Ellipsis, FolderOpen, GalleryVerticalEnd, LayoutPanelLeft, Maximize2, PersonStanding, TextSelect, Minimize2, MonitorPlay, PanelLeftClose, PictureInPicture2, SlidersHorizontal, SquareArrowOutUpRight, SquareArrowDownLeft, Trash2, X } from 'lucide-react'
 import { build, PANEL_INFO, PRESETS, sound, type PanelId, type Preset } from '../../shared/layout.ts'
@@ -47,10 +47,17 @@ export function useCanvasKey(canvas: React.RefObject<HTMLCanvasElement | null>) 
   }, [here, key])
   return key
 }
+/** A panel that fails says so in its own place, and the rest of the editor carries on. */
+class Safe extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch(e: Error) { console.error(e) }
+  render() { return this.state.failed ? <div className="nothing"><p>This panel ran into a problem. Your project is safe.</p><button onClick={() => this.setState({ failed: false })}>Open it again</button></div> : this.props.children }
+}
 function Panel({ api: a, children }: { api: IDockviewPanelProps['api']; children: ReactNode }) {
   const [w, setW] = useState<Window>(() => a.getWindow())
   useEffect(() => { const f = () => setW(a.getWindow()); f(); const d = a.onDidLocationChange(f); return () => d.dispose() }, [a])
-  return <Here.Provider value={w}><div className="slot">{children}</div></Here.Provider>
+  return <Here.Provider value={w}><div className="slot"><Safe>{children}</Safe></div></Here.Provider>
 }
 
 function save() {

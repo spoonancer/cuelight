@@ -240,7 +240,7 @@ dialog.markup { width: min(1000px, 94vw) } .markup canvas { display: block; max-
 .pmenu { position: fixed; inset: auto; margin: 0; width: 220px; padding: 5px; border: 1px solid var(--edge); border-radius: 9px; background: var(--raise); color: var(--ink); box-shadow: 0 10px 34px #0a102488; font-weight: 400 } .pmenu.wide { width: 260px }
 .pmenu button { width: 100%; justify-content: flex-start; background: transparent; font-size: 13px } .pmenu button > i { width: 16px } .pmenu button > span { overflow: hidden; text-overflow: ellipsis } .pmenu small { margin-left: auto; color: var(--soft) } .pmenu h3 { margin: 6px 10px 3px; font-size: 12px; font-weight: 600; color: var(--soft) } .pmenu hr { border: 0; border-top: 1px solid var(--edge); margin: 5px 6px }
 .pmenu .own { display: flex } .pmenu .own .icon { width: 28px; flex: none; justify-content: center } .pmenu .own button:first-child { min-width: 0 } .pmenu form { display: flex; gap: 5px; padding: 5px } .pmenu form button { width: auto; background: var(--hover) }
-.nothing { height: 100%; display: grid; place-content: center; justify-items: center; gap: 12px; color: var(--soft) }
+.nothing { height: 100%; padding: 12px; text-align: center; display: grid; place-content: center; justify-items: center; gap: 12px; color: var(--soft) }
 .glass .dv-resize-container { transition: opacity .15s; opacity: .72 } .glass .dv-resize-container:is(:hover, :focus-within) { opacity: 1 }
 /* Panels fit their contents to their own width, wherever they are. */
 @container (min-width: 460px) { .inspector .fields { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)) } }
@@ -281,3 +281,6 @@ dialog.palette { width: min(560px, 94vw); margin-top: 12vh } .palette > label { 
 .clip b.beat { position: absolute; top: 0; bottom: 0; width: 1px; background: #ffffff66; pointer-events: none }
 .safe { position: absolute; border: 1px dashed #ffffffcc; box-shadow: 0 0 0 1px #00000055, inset 0 0 0 1px #00000055; pointer-events: none } .hud { position: absolute; left: 8px; top: 8px; margin: 0; padding: 6px 9px; border-radius: 6px; background: #000000b0; color: #fff; font-size: 12px; line-height: 1.45; font-variant-numeric: tabular-nums; pointer-events: none }
 .found h3 { margin: 0 0 6px; font-size: 13px } .found ul { list-style: none; margin: 0; padding: 0; max-height: 168px; overflow: auto; display: grid; gap: 4px; scrollbar-width: thin; scrollbar-color: var(--edge) transparent } .found li { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; align-items: center; line-height: 1.35 } .found li span { overflow-wrap: anywhere } .found svg, .fine svg { width: 15px; height: 15px; flex: none } .found .stop svg { color: var(--bad) } .fine { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--soft) }
+.clip.character, .clip.character:hover:not(:disabled) { background: #a3603a } .clip.scene3, .clip.scene3:hover:not(:disabled) { background: #55479c } .clip.adjust, .clip.adjust:hover:not(:disabled) { background: #5d6472 }
+.group > .field + .item, .group > .hint + .item { margin-top: 9px }
+.said[aria-busy=true] { opacity: .55 } .transcript .acts > span { flex: 1; min-width: 120px }

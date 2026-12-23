@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { applyEdits, newProject, type Edit } from '../shared/edits.ts'
 import { inspect, textMoments } from '../shared/check.ts'
-import { besides, joined, pausesIn } from '../shared/pauses.ts'
+import { besides, joined, pausesIn, within } from '../shared/pauses.ts'
 import { contentAt, fileAt } from '../shared/ramp.ts'
 import { cameraAt, poseAt } from '../shared/motion.ts'
 import { paint, tokensOf } from '../shared/style.ts'
@@ -67,6 +67,10 @@ test('pauses and filler words are found, and breath is left', () => {
   const w = (text: string, start: number, end: number) => ({ text, start, end }), list = pausesIn([w('So', 1, 1.3), w('um,', 1.4, 1.7), w('hello', 3, 3.4), w('there', 3.5, 4)], 6, { least: 0.5, keep: 0.1 })
   assert.deepEqual(list.map(x => x.kind), ['pause', 'filler', 'pause', 'pause']); near(list[2].from, 1.8); near(list[2].to, 2.9); assert.equal(list.at(-1)!.to, 6)
   assert.deepEqual(joined([[3, 4], [1, 2], [1.5, 3]]), [[1, 4]]); assert.deepEqual(besides([[1, 2], [4, 5]], 6), [[0, 1], [2, 4], [5, 6]])
+})
+test('silence where nobody is being recorded is never marked for cutting', () => {
+  const list = pausesIn([{ text: 'Hi', start: 1, end: 2 }], 30, { least: 0.5, keep: 0 }), got = within(list, [[0, 4]], 0.25)
+  assert.deepEqual(got.map(q => [q.from, q.to]), [[0, 1], [2, 4]]); assert.deepEqual(within(list, [], 0.25), [])
 })
 test('style colors are looked up, and every style and character that comes with the app is whole', () => {
   const p = applyEdits(footage(), [{ op: 'set_project', patch: { style: { id: 'x', name: 'X', tokens: STYLES[1].tokens } } }])
