@@ -2,6 +2,9 @@
 export type Change = { version: string; date: string; added?: string[]; fixed?: string[]; notes?: string[] }
 
 export const CHANGES: Change[] = [
+  { version: '0.4.0-beta.4', date: '2026-12-23',
+    added: ['Choose what happens when your Claude plan runs out: pause, or continue with usage credits. It is in Settings > Assistant, and on the message that says it paused'],
+    fixed: ['Claude no longer pauses at 75% of your plan. With usage credits off in your account it never pauses early, and with them on it pauses at 95% unless you chose to continue', 'Studying a reference video is no longer cut off by that early pause'] },
   { version: '0.4.0-beta.3', date: '2026-12-23',
     added: ['Buttons beside Play skip 5 or 10 seconds back or ahead. The left and right arrow keys still move one frame'],
     fixed: ['Reference videos work right away: yt-dlp is set up by itself the first time an assistant studies a link', 'The Sound buttons on the left are now called Media, and Upload there takes videos and pictures too'] },

@@ -95,7 +95,9 @@ Claude and ChatGPT use your plan, not paid API credits:
 
 - API keys are never passed on.
 - Before each message Cuelight checks that you're signed in with a plan, and sends nothing if you aren't.
-- It stops at your plan's limit. It also stops close to the limit if your account has paid credits turned on. To rule out paid usage completely, turn credits off in your account settings.
+- It stops when your plan is used up.
+- If usage credits are turned on in your Claude account, you choose what happens next in Settings > Assistant: **Pause** (the standard choice, at 95% of the plan) or **Continue with usage credits**, which cost money. With credits turned off, it never pauses early.
+- ChatGPT always pauses at 95% if your account has paid credits. To rule out paid usage completely, turn credits off in your account settings.
 
 The assistant asks when something important is unclear, keeps a list of steps, and carries on by itself if a reply ends before the steps are done. In the panel it can only use Cuelight's editing tools. It can't open your files or run commands.
 

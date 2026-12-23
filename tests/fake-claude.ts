@@ -17,7 +17,7 @@ if (args.includes('--input-format') && !args.includes('--mcp-config')) {
   for await (const line of createInterface({ input: process.stdin })) {
     const ask = JSON.parse(line)
     if (ask.request.subtype === 'initialize') answer(ask.request_id, { models: [{ value: 'default', displayName: 'Default', description: 'Opus 5.6 · Best for everyday work', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] }, { value: 'haiku', displayName: 'Haiku', description: 'Fast' }, { value: 'claude-opus-4-8', displayName: 'Opus 4.8', description: 'Older', supportedEffortLevels: ['low', 'high'], overflow: true }] })
-    else answer(ask.request_id, { rate_limits_available: mode !== 'nousage', rate_limits: mode === 'nousage' ? null : { five_hour: limit(19, '2027-01-02T11:50:00+00:00'), seven_day: limit(52, '2027-01-05T20:00:00+00:00') } })
+    else answer(ask.request_id, { rate_limits_available: mode !== 'nousage', rate_limits: mode === 'nousage' ? null : { extra_usage: { is_enabled: mode === 'full' }, five_hour: limit(mode === 'full' ? 97 : 19, '2027-01-02T11:50:00+00:00'), seven_day: limit(52, '2027-01-05T20:00:00+00:00') } })
   }
   process.exit(0)
 }
@@ -35,8 +35,12 @@ writeFileSync(path.join(dir, 'seen.json'), JSON.stringify({ args, input, env: Ob
 say({ type: 'system', subtype: 'init', session_id: 'session-1', apiKeySource: mode === 'sneaky' ? 'ANTHROPIC_API_KEY' : 'none' })
 if (mode === 'plan') say({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.21, resetsAt: 1798890600 } })
 if (mode === 'limit') say({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1800000000 } })
-if (mode === 'credits') say({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', overageEnabled: true } })
-if (['sneaky', 'limit', 'credits', 'slow'].includes(mode)) await new Promise(r => setTimeout(r, 30000))
+if (mode === 'credits') say({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.96, resetsAt: 1900000000, overageEnabled: true } })
+if (mode === 'early') say({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.75, resetsAt: 1900000000, overageEnabled: true } })
+if (mode === 'nocredits') say({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.99, resetsAt: 1900000000, overageEnabled: false } })
+if (mode === 'paying') say({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'seven_day', utilization: 1, resetsAt: 1900000000, isUsingOverage: true } })
+if (['credits', 'paying'].includes(mode)) await new Promise(r => setTimeout(r, 700))
+if (['sneaky', 'limit', 'slow'].includes(mode)) await new Promise(r => setTimeout(r, 30000))
 const { command, args: a, env } = JSON.parse(readFileSync(args[args.indexOf('--mcp-config') + 1], 'utf8')).mcpServers.cuelight
 const c = new Client({ name: 'fake', version: '1' }); await c.connect(new StdioClientTransport({ command, args: a, env }))
 const delta = (text: string) => say({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text } } })

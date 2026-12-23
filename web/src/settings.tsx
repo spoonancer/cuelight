@@ -127,6 +127,8 @@ export function SettingsDialog({ page, setPage, close }: { page: SettingsPage; s
         <div className="setting"><span>Edit with</span><ProviderSwitch /></div>
         {talk && talk.account === 'plan' && talk.provider !== 'other' && talk.provider !== 'local' && <div className="setting picks"><span>Model and thinking</span><div><ModelPicker s={talk} /></div></div>}
         <p className="hint">Larger models and higher thinking levels use up your plan faster. Each model remembers its own level.</p>
+        <label className="setting"><span>When my Claude plan's usage runs out</span><select value={s.claudeCredits ? 'go' : 'pause'} onChange={e => setApp({ claudeCredits: e.target.value === 'go' })}><option value="pause">Pause</option><option value="go">Continue with usage credits</option></select></label>
+        <p className="hint">{talk?.provider === 'claude' && typeof talk.usage?.credits === 'boolean' ? talk.usage.credits ? 'Usage credits are on in your Claude account. ' : 'Usage credits are off in your Claude account, so Claude never pauses early and stops when your plan is used up. ' : 'With usage credits off in your Claude account, Claude never pauses early and stops when your plan is used up. '}Credits cost money. Turn them on or off, or set a spending limit, in claude.ai under Settings &gt; Usage.</p>
         <Toggle k="tips">Show suggestions in an empty chat</Toggle>
         <h4>ChatGPT account</h4><div className="gate"><ChatGPTSignIn /></div>
         <Toggle k="aiImages">Let the assistant generate images with ChatGPT</Toggle>

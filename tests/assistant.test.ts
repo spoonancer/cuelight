@@ -123,7 +123,19 @@ test('nothing is sent without a plan sign-in', async () => {
   await assert.rejects(readFile(path.join(dir, 'seen.json')))
 })
 test('it stops for API keys, plan limits and paid credits', async () => {
-  for (const [m, kind] of [['sneaky', 'credits'], ['limit', 'limit'], ['credits', 'credits']]) { await mode(m); await ask(); assert.equal(state.notice?.kind, kind, m) }
+  for (const [m, kind] of [['sneaky', 'key'], ['limit', 'limit'], ['credits', 'credits'], ['paying', 'credits']]) { await mode(m); await ask(); assert.equal(state.notice?.kind, kind, m) }
+})
+const kind = () => state.notice?.kind as string | undefined
+test('it only pauses for credits at the end of the plan, and not at all with credits off or when told to go on', async () => {
+  for (const m of ['early', 'nocredits']) { await mode(m); await ask(); assert.equal(kind(), undefined, m) }
+  await post('/api/settings', { claudeCredits: true })
+  for (const m of ['credits', 'paying']) { await mode(m); await ask(); assert.equal(kind(), undefined, m) }
+  await mode('limit'); await ask(); assert.equal(kind(), 'limit')
+  // Close to the end with credits on, nothing is sent at all, until the person says to go on.
+  await mode('full'); await ask(); assert.equal(kind(), undefined); await until(() => state.usage?.credits === true && state.usage.fiveHour?.percent === 97, 'reads credits')
+  await post('/api/settings', { claudeCredits: false }); await rm(path.join(dir, 'seen.json')); await ask(); assert.equal(kind(), 'credits'); await assert.rejects(readFile(path.join(dir, 'seen.json')))
+  await post('/api/settings', { claudeCredits: true }); void post('/api/assistant/continue', {}); await until(() => state.busy, 'goes on'); await until(() => !state.busy, 'ends'); assert.equal(kind(), undefined); assert.match(await readFile(path.join(dir, 'seen.json'), 'utf8'), /cut off before/)
+  await post('/api/settings', { claudeCredits: false }); await mode('plan'); await post('/api/assistant/usage')
 })
 test('stop ends a request at once, and a new project starts a new conversation', async () => {
   await mode('slow'); void post('/api/assistant/send', { text: 'x' }); await until(() => state.busy, 'starts')

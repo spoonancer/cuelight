@@ -93,6 +93,7 @@ async function converse(text: string, at: () => Context, quiet = '', files: Encl
 }
 function halt() { round++; carrying = false; store.group = ''; helper().stop(); work.drop(); tell() }
 function useModels() {
+  assistant.spend = app.claudeCredits
   assistant.choose(app.model, app.levels[`claude:${app.model}`] ?? '')
   const m = app.gptModel || gpt.state.models[0]?.id || ''; gpt.choose(app.gptModel, app.levels[`chatgpt:${m}`] ?? '')
 }

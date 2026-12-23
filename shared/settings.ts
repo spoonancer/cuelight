@@ -33,6 +33,8 @@ export const appSettingsSchema = z.object({
   localAssistant: z.boolean().catch(false),
   /** Whether the assistants may fetch videos from links the person gives them, to study. */
   references: z.boolean().catch(true),
+  /** Whether Claude may go on with paid usage credits once the plan's included usage is gone. Costs money, so only when chosen. */
+  claudeCredits: z.boolean().catch(false),
   provider: z.enum(['claude', 'chatgpt', 'local', 'other']).catch('claude'),
   model: z.string().regex(/^[\w.\[\]-]{1,80}$/).catch('default'), gptModel: z.string().regex(/^[\w.-]{0,80}$/).catch(''),
   /** The thinking level picked for each model, as "claude:opus". A model that isn't here uses its own default. */

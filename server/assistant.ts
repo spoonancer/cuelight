@@ -18,7 +18,7 @@ export type AssistantState = {
   /** plan: ready. out: needs sign-in. other: signed in some way that is not a Claude plan. */
   account: 'checking' | 'plan' | 'out' | 'other' | 'missing'
   detail: string; busy: boolean; signingIn: boolean; model: string; messages: Message[]
-  notice: { kind: 'limit' | 'credits' | 'error'; text: string } | null
+  notice: { kind: 'limit' | 'credits' | 'key' | 'error'; text: string } | null
   usage: Usage | null; models: ModelInfo[]; effort: string
   /** Percent done while Claude Code is being downloaded. */
   setup?: number | null
@@ -27,7 +27,9 @@ export type AssistantState = {
 export type ModelInfo = { id: string; label: string; levels: string[]; standard?: string; older?: boolean }
 /** How much of the plan is used. resetsAt and at are milliseconds. */
 export type Limit = { percent: number; resetsAt: number | null }
-export type Usage = { fiveHour: Limit | null; weekly: Limit | null; at: number; failed: boolean }
+export type Usage = { fiveHour: Limit | null; weekly: Limit | null; at: number; failed: boolean; /** Whether paid usage credits are turned on for the account, when that is known. */ credits?: boolean | null; /** Whether they are being used right now. */ paying?: boolean }
+/** Close enough to the end of the plan to pause, when credits would be charged next. */
+const CLOSE = 95
 const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max']
 /** Used until Claude Code has listed the models this account really has. */
 const MODELS: ModelInfo[] = [['default', 'Default'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']].map(([id, label]) => ({ id, label, levels: LEVELS }))
@@ -96,6 +98,8 @@ export class Assistant {
   #session = ''
   #run = 0
   #poll: NodeJS.Timeout | undefined
+  /** Whether the person chose to go on with paid usage credits after the plan's included usage. */
+  spend = false
   constructor(tell: () => void) { this.#tell = tell }
   #set(patch: Partial<AssistantState>) { this.state = { ...this.state, ...patch }; this.#tell() }
 
@@ -138,14 +142,17 @@ export class Assistant {
     this.#set({ setup: null, account: 'checking' }); await this.check()
   }
 
-  #reading = false
+  #reading: Promise<void> | null = null
   /**
    * Asks Claude Code for the plan's 5-hour and weekly limits. No message is sent to Claude, so it uses none of the plan.
    * Outside of finished requests it waits between readings, because the limits themselves can only be read so often.
    */
-  async readUsage(wait = 60000) {
-    if (this.state.account !== 'plan' || this.#reading || Date.now() - (this.state.usage?.at ?? 0) < wait) return
-    this.#reading = true
+  readUsage(wait = 60000): Promise<void> {
+    if (this.#reading) return this.#reading
+    if (this.state.account !== 'plan' || Date.now() - (this.state.usage?.at ?? 0) < wait) return Promise.resolve()
+    return this.#reading = this.#read().finally(() => { this.#reading = null })
+  }
+  async #read() {
     try {
       const child = this.#spawn(['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence'], os.tmpdir())
       const timer = setTimeout(() => child.kill(), 20000)
@@ -157,9 +164,9 @@ export class Assistant {
       })
       await new Promise<void>(ok => { child.on('close', () => ok()); child.on('error', () => ok()) }).finally(() => clearTimeout(timer))
       const one = (l?: Json): Limit | null => typeof l?.utilization === 'number' ? { percent: Math.min(100, Math.max(0, l.utilization)), resetsAt: Date.parse(l.resets_at) || null } : null
-      const read = limits as Json | null, fiveHour = one(read?.five_hour), weekly = one(read?.seven_day)
-      this.#set({ usage: fiveHour || weekly ? { fiveHour, weekly, at: Date.now(), failed: false } : { fiveHour: null, weekly: null, ...this.state.usage, at: this.state.usage?.at ?? 0, failed: true } })
-    } catch { /* Claude Code is missing, which the panel already shows */ } finally { this.#reading = false }
+      const read = limits as Json | null, fiveHour = one(read?.five_hour), weekly = one(read?.seven_day), on = read?.extra_usage?.is_enabled, credits = typeof on === 'boolean' ? on : null, paying = credits === true && [fiveHour, weekly].some(l => l && l.percent >= 100)
+      this.#set({ usage: fiveHour || weekly ? { fiveHour, weekly, at: Date.now(), failed: false, credits, paying } : { fiveHour: null, weekly: null, ...this.state.usage, at: this.state.usage?.at ?? 0, failed: true } })
+    } catch { /* Claude Code is missing, which the panel already shows */ }
   }
 
   /** Opens Claude Code's own sign-in in a terminal window. Cuelight never sees the account or the code. */
@@ -206,11 +213,13 @@ export class Assistant {
     const reply: Message = { id: randomUUID(), role: 'assistant', parts: quiet ? [note(quiet)] : [] }
     this.#set({ busy: true, notice: null, messages: [...this.state.messages, ...(quiet ? [] : [{ id: randomUUID(), role: 'you' as const, parts: [...files.shown.map(file => ({ kind: 'file' as const, file })), { kind: 'text' as const, text }] }]), reply] })
     const update = (parts: Part[]) => { reply.parts = parts; this.#set({ messages: this.state.messages.map(m => m.id === reply.id ? { ...m, parts } : m) }) }
-    const fail = (kind: 'limit' | 'credits' | 'error', why: string) => { if (!alive()) return; this.stop(); this.ended = 'failed'; this.#set({ notice: { kind, text: why } }) }
+    const fail = (kind: 'limit' | 'credits' | 'key' | 'error', why: string) => { if (!alive()) return; this.stop(); this.ended = 'failed'; this.#set({ notice: { kind, text: why } }) }
     try {
       // Checked before every message, since the sign-in can change outside Cuelight.
       if (!await this.check()) { if (alive()) { this.#run++; this.#set({ busy: false, messages: this.state.messages.filter(m => m.id !== reply.id) }) } return }
       if (!alive()) return
+      const wait = await this.#close(); if (!alive()) return
+      if (wait) return fail('credits', wait)
       const home = path.join(os.tmpdir(), `cuelight-assistant-${PORT}`), config = path.join(home, 'tools.json')
       await mkdir(home, { recursive: true })
       await writeFile(config, JSON.stringify({ mcpServers: { cuelight: { command: process.execPath, args: [script('mcp')], env: { CUELIGHT_PORT: String(PORT), CUELIGHT_ASSISTANT: '1', ELECTRON_RUN_AS_NODE: '1' } } } }), { mode: 0o600 })
@@ -236,7 +245,7 @@ export class Assistant {
         let e: Json
         try { e = JSON.parse(line) } catch { return }
         if (e.type === 'system' && e.subtype === 'init') {
-          if (e.apiKeySource && e.apiKeySource !== 'none') return fail('credits', 'Claude Code tried to use an API key instead of your plan, so Cuelight stopped it before anything was sent.')
+          if (e.apiKeySource && e.apiKeySource !== 'none') return fail('key', 'Claude Code tried to use an API key instead of your plan, so Cuelight stopped it before anything was sent.')
           this.#session = e.session_id
         } else if (e.type === 'rate_limit_event') this.#limits(e.rate_limit_info ?? {}, fail)
         else if (e.type === 'stream_event' && !e.parent_tool_use_id) {
@@ -267,6 +276,7 @@ export class Assistant {
   /** One question and its answer, apart from the conversation in the panel and without any tools. The same rules about the plan apply. */
   async quick(system: string, text: string): Promise<string> {
     if (!await this.check()) throw new EditError('Connect Claude first, in the Assistant panel.')
+    const wait = await this.#close(); if (wait) throw new EditError(wait)
     const child = this.#spawn(['-p', '--output-format', 'stream-json', '--verbose', '--system-prompt', system, '--tools', '', '--strict-mcp-config', '--permission-prompts', 'none', '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence',
       ...(this.state.model === 'default' ? [] : ['--model', this.state.model]), ...(this.state.models.find(m => m.id === this.state.model)?.levels.includes(this.state.effort) ? ['--effort', this.state.effort] : [])], os.tmpdir())
     this.#aside.add(child)
@@ -288,14 +298,26 @@ export class Assistant {
   }
   close() { this.stop(); for (const c of this.#aside) c.kill() }
 
-  /** Stops rather than let usage spill past the plan into paid credits. */
+  /** How full the fullest limit is, leaving out any that has started over since. */
+  #top() { return [this.state.usage?.fiveHour, this.state.usage?.weekly].filter(l => !!l && !(l.resetsAt && l.resetsAt < Date.now())).sort((a, b) => b!.percent - a!.percent)[0] ?? null }
+  #paused(resetsAt?: number | null) { return `Paused at your Claude plan's limit, because usage credits are turned on for your account and would be charged next.${resetsAt ? ` The plan resets ${new Date(resetsAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.` : ''}` }
+  /** Why nothing should be sent yet, when the very next message could be charged. */
+  async #close() {
+    if (this.spend) return ''
+    const near = () => { const top = this.#top(); return this.state.usage?.credits && top && top.percent >= CLOSE ? this.#paused(top.resetsAt) : '' }
+    if (!this.state.usage?.at || (this.#top()?.percent ?? 0) >= 80) await this.readUsage()
+    // Credits may just have been turned off, so it looks again before saying no.
+    if (near()) await this.readUsage(0)
+    return near()
+  }
+  /** Follows the plan while a request runs. Paid credits are only used if the person chose that. With credits turned off, nothing pauses until the plan is really used up. */
   #limits(r: Json, fail: (kind: 'limit' | 'credits', why: string) => void) {
-    // Keeps the gauge moving while a request is still running.
-    const which = r.rateLimitType === 'five_hour' ? 'fiveHour' : r.rateLimitType === 'seven_day' ? 'weekly' : null
-    if (which && typeof r.utilization === 'number') this.#set({ usage: { fiveHour: null, weekly: null, at: 0, failed: false, ...this.state.usage, [which]: { percent: Math.min(100, r.utilization * 100), resetsAt: r.resetsAt ? r.resetsAt * 1000 : null } } })
-    const when = r.resetsAt ? ` It resets ${new Date(r.resetsAt * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.` : ''
-    if (r.isUsingOverage) fail('credits', `Stopped, because Claude reported that this was using paid usage credits. Turn them off in claude.ai under Settings > Usage.${when}`)
-    else if (r.status === 'rejected') fail('limit', `You've reached your Claude plan's limit.${when} Your project is saved and you can keep editing by hand.`)
-    else if (r.status === 'allowed_warning' && r.overageEnabled) fail('credits', `Paused close to your plan's limit, because paid usage credits are turned on for your account and could be charged next. Turn them off in claude.ai under Settings > Usage to use the rest of your plan.${when}`)
+    const which = r.rateLimitType === 'five_hour' ? 'fiveHour' : r.rateLimitType === 'seven_day' ? 'weekly' : null, resetsAt = r.resetsAt ? r.resetsAt * 1000 : null, was = { fiveHour: null, weekly: null, at: 0, failed: false, ...this.state.usage }
+    const paying = r.status !== 'rejected' && (r.isUsingOverage === true || r.overageInUse === true || r.rateLimitType === 'overage'), credits = paying || (typeof r.overageEnabled === 'boolean' ? r.overageEnabled : was.credits)
+    this.#set({ usage: { ...was, credits, paying, ...(which && typeof r.utilization === 'number' ? { [which]: { percent: Math.min(100, r.utilization * 100), resetsAt } } : {}) } })
+    if (r.status === 'rejected') return fail('limit', `You've reached your Claude plan's limit.${resetsAt ? ` It resets ${new Date(resetsAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.` : ''} Your project is saved and you can keep editing by hand.`)
+    if (this.spend) return
+    const full = typeof r.utilization === 'number' ? r.utilization * 100 : this.#top()?.percent ?? 0
+    if (paying || (credits && full >= CLOSE)) fail('credits', this.#paused(resetsAt))
   }
 }

@@ -118,6 +118,7 @@ export function Gauge({ s }: { s: AssistantState }) {
   if (!u) return <div className="gauge"><small>Reading your plan's usage</small></div>
   if (!u.fiveHour && !u.weekly) return <div className="gauge"><small>Your plan's usage can't be read right now.</small><button onClick={() => run('usage')}>Try again</button></div>
   return <div className="gauge" title={`${s.detail ? `Your ${s.detail} plan's` : 'Plan'} usage as of ${new Date(u.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}>{u.fiveHour && <Meter name="5-hour limit" limit={u.fiveHour} />}{u.weekly && <Meter name="Weekly limit" limit={u.weekly} />}
+    {u.paying && !s.notice && <small className="paying">Your plan is used up. Claude is using your usage credits.</small>}
     {u.failed && <small className="stale">Couldn't update. Showing {new Date(u.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</small>}</div>
 }
 
@@ -153,10 +154,10 @@ export function AssistantPanel() {
       {s.busy && !s.question && !s.messages.at(-1)?.parts.length && <p className="hint" role="status">Starting {called(s.provider)}</p>}
       {s.question && <Ask key={s.question.id} q={s.question} />}
       {!s.busy && !!s.group && history.at(-1)?.group === s.group && <button className="takeback" title="Takes back everything the assistant changed in its last reply" onClick={undo}><Undo2 />Undo this reply's changes</button>}
-      {s.notice && <div className="limit" role="alert"><CircleAlert /><p>{s.notice.text}</p></div>}
+      {s.notice && <div className="limit" role="alert"><CircleAlert /><div><p>{s.notice.text}</p>{s.notice.kind === 'credits' && s.provider === 'claude' && !s.busy && <><button className="primary" onClick={() => { stick.current = true; void post('/api/settings', { claudeCredits: true }).then(() => run('continue', where)).catch(e => notify(e.message, true)) }}><Play />Continue with credits</button><small>From now on it won't pause. Credits cost money. You can change this in Settings &gt; Assistant.</small></>}</div></div>}
     </div>
     {ready && <Steps s={s} />}
-    {ready && s.unfinished && <div className="resume"><button className="primary" onClick={() => { stick.current = true; void run('continue', where) }}><Play />Continue where it stopped</button></div>}
+    {ready && s.unfinished && s.notice?.kind !== 'credits' && <div className="resume"><button className="primary" onClick={() => { stick.current = true; void run('continue', where) }}><Play />Continue where it stopped</button></div>}
     {ready && <form onSubmit={e => { e.preventDefault(); void send() }}>
       {!s.question && <Chips {...att} />}
       <textarea aria-label="Message" placeholder={s.question ? 'Type your own answer' : 'Describe an edit'} rows={3} value={text} onChange={e => setText(e.target.value)} onPaste={e => { const f = [...e.clipboardData.files]; if (f.length && attachable) { e.preventDefault(); att.files(f) } }} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() } }} />
