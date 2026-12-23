@@ -40,6 +40,8 @@ Pick **1080p**, **2K** or **4K** under **Quality** with nothing selected, or whe
 
 Footage larger than 1080p is kept in the project exactly as you filmed it, next to a smaller copy that keeps editing quick. HDR footage from phones is converted to normal color.
 
+The app draws and encodes exports with your graphics card. If that isn't possible, it uses the processor instead, which is slower but gives the same video.
+
 ## The assistant
 
 Choose who to edit with at the top of the panel.

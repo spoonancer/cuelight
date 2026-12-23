@@ -89,3 +89,13 @@ test('unevenly filmed footage stays in time at full quality', async () => {
   await edits({ op: 'set_project', patch: { duration: 1, fps: 30 } }, { op: 'add_layer', layer: { ...plain, id: 'v', assetId: a.id, w: 1920, h: 1080, duration: 1, trim: 0.42 } })
   for (const quality of [1080, 1440]) { const f = await exported({ quality }), at = async (t: number) => (await gray(f, t, '2:2:900:500'))[0]; assert.ok(await at(0.5) < 60, `${quality} turned white early`); assert.ok(await at(0.64) > 180, `${quality} turned white late`) }
 })
+
+test('footage that does not say how its colors are stored looks the same from the copy and the original', async () => {
+  await post('/api/projects/create', { name: 'Untagged' })
+  const a = await take('green.mp4', ['-f', 'lavfi', '-i', 'color=0x00d700:s=3840x2160:r=10:d=0.4', '-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown', '-c:v', 'libx264', '-qp', '4', '-preset', 'ultrafast'])
+  await edits({ op: 'set_project', patch: { duration: 0.2, fps: 24 } }, { op: 'add_layer', layer: { ...plain, id: 'v', assetId: a.id, w: 1920, h: 1080, duration: 1 } })
+  for (const quality of [1080, 2160]) {
+    const [r, g, b] = (await run(['-i', await exported({ quality }), '-frames:v', '1', '-vf', 'crop=2:2:900:500,scale=in_color_matrix=bt709', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'])).stdout
+    assert.ok(r < 8 && b < 8 && Math.abs(g - 0xd7) < 6, `${quality}: ${r}, ${g}, ${b}`)
+  }
+})

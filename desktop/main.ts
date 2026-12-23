@@ -57,6 +57,8 @@ async function answer(what: string, target: string): Promise<unknown> {
   if (what === 'screen-settings') return recorder.screenSettings()
   if (what === 'record') return recorder.start(target, origin(), win).catch(() => false)
   if (what === 'recorded') return recorder.stop(win)
+  if (what === 'film') return openFilm(target)
+  if (what === 'film-over') { if (filmId === target) closeFilm(); return true }
   if (what === 'theme') { theme = target; wear(); return true }
   if (what === 'update') { if (target === 'install') { if (update.ready()) { leaving = update.install; app.quit() } } else void update.check(); return true }
   if (what === 'trash') return shell.trashItem(target).then(() => true, () => false)
@@ -92,10 +94,23 @@ async function startServer() {
 }
 const origin = () => `http://localhost:${port}`
 
+/** The hidden window that draws an export. It never sleeps, even with every other window closed or covered. */
+let filmWindow: BrowserWindow | null = null, filmId = ''
+async function openFilm(id: string) {
+  closeFilm()
+  const w = filmWindow = new BrowserWindow({ show: false, width: 320, height: 200, skipTaskbar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
+  filmId = id
+  w.webContents.on('will-navigate', e => e.preventDefault())
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  w.webContents.on('render-process-gone', () => { if (filmWindow === w) closeFilm() })
+  return w.loadURL(`${origin()}/#film=${encodeURIComponent(id)}`).then(() => true, () => false)
+}
+function closeFilm() { const w = filmWindow; filmWindow = null; filmId = ''; if (w && !w.isDestroyed()) w.destroy() }
+
 function openWindow() {
   win = new BrowserWindow({ width: 1480, height: 920, minWidth: 940, minHeight: 620, show: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#212123' : '#dfe2ea', title: 'Cuelight', webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })
   win.once('ready-to-show', () => win?.show())
-  win.on('closed', () => { win = null; if (recorder.recording()) recorder.stop(null) })
+  win.on('closed', () => { win = null; if (recorder.recording()) recorder.stop(null); if (filmWindow) app.quit() })
   win.webContents.on('will-navigate', (e, url) => { if (new URL(url).origin !== origin()) e.preventDefault() })
   win.webContents.setWindowOpenHandler(({ url }) => { if (url.startsWith('https://')) void shell.openExternal(url); return { action: 'deny' } })
   wear()

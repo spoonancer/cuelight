@@ -25,6 +25,8 @@ export async function probe(file: string) {
   const size = video?.match(/, (\d{2,5})x(\d{2,5})/)
   return {
     width: size ? +size[1] : 0, height: size ? +size[2] : 0, hdr: /arib-std-b67|smpte2084/.test(video ?? ''),
+    /** Whether the file says how its colors are stored. Many don't. */
+    tagged: /\b(bt709|bt470bg|smpte170m|bt2020nc|bt2020c|smpte240m|fcc|gbr)\b/.test(video ?? ''),
     duration: d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : undefined,
     fps: Number(video?.match(/([\d.]+) fps/)?.[1]) || undefined,
     hasVideo: !!video, hasAudio: /Stream .*Audio:/.test(stderr),
@@ -33,6 +35,9 @@ export async function probe(file: string) {
 
 /** Turns the wide brightness range of phone and camera footage into the ordinary one, which would otherwise look gray. */
 export const FROM_HDR = 'zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv'
+
+/** High-definition video that doesn't say how its colors are stored uses the high-definition way. FFmpeg would assume the older one, and shift them. */
+export const guess = (v: { width: number; height: number; tagged: boolean }) => !v.tagged && Math.min(v.width, v.height) >= 720 ? ['setparams=colorspace=bt709'] : []
 
 export type Encoder = { id: string; label: string; args: string[] }
 const ENCODERS: Encoder[] = [

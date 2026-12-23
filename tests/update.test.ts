@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { CHANGES } from '../shared/changes.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -38,4 +40,11 @@ test('Claude Code is downloaded once, and only used when it matches', async () =
 
 test('a test version is offered the finished one, and nothing older', () => {
   assert.ok(newer('0.3.0', '0.3.0-beta.1')); assert.ok(newer('0.3.1', '0.3.0-beta.1')); assert.ok(!newer('0.2.2', '0.3.0-beta.1')); assert.ok(!newer('0.3.0-beta.2', '0.3.0-beta.1')); assert.ok(!newer('0.3.0', '0.3.0'))
+})
+
+test('the update log covers this version, newest first', () => {
+  const now = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version, all = CHANGES.map(c => c.version)
+  assert.ok(all.includes(now), `add ${now} to shared/changes.ts`); assert.equal(new Set(all).size, all.length)
+  for (const c of CHANGES) { assert.match(c.date, /^\d{4}-\d\d-\d\d$/); assert.ok([c.added, c.fixed, c.notes].some(x => x?.length), c.version) }
+  assert.deepEqual(all, [...all].sort((a, b) => newer(a.replace(/-.*/, ''), b.replace(/-.*/, '')) ? -1 : newer(b.replace(/-.*/, ''), a.replace(/-.*/, '')) ? 1 : +(b.split('beta.')[1] ?? 1e6) - +(a.split('beta.')[1] ?? 1e6)))
 })

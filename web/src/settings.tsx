@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { Bot, Check, Download, Clapperboard, FolderOpen, Palette, Plug, SlidersHorizontal, AudioLines, X } from 'lucide-react'
 import { ACCENTS, QUALITIES, SIZES, THEMES, type AppSettings } from '../../shared/settings.ts'
 import { ChatGPTSignIn, ModelPicker, ProviderSwitch } from './assistant.tsx'
+import { CHANGES } from '../../shared/changes.ts'
 import { chat, keyName, notify, post, setApp, subscribe, useApp, useFolders, useUpdate, useView } from './client.ts'
 import { OtherApps } from './others.tsx'
 import { player } from './player.ts'
@@ -43,9 +44,16 @@ function Folder({ kind, title }: { kind: 'projects' | 'exports'; title: string }
   </div>
 }
 
+const day = (d: string) => new Date(`${d}T12:00`).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
+function UpdateLog({ current }: { current?: string }) {
+  return <div className="updatelog"><h4>Update log</h4>{CHANGES.map((c, i) => <details key={c.version} open={i === 0}>
+    <summary>{c.version.replace('-beta.', ' beta ')}{c.version === current && <em>Installed</em>}<time dateTime={c.date}>{day(c.date)}</time></summary>
+    {([['New', c.added], ['Fixed', c.fixed], ['Good to know', c.notes]] as const).map(([name, list]) => list && <div key={name}><h5>{name}</h5><ul>{list.map(x => <li key={x}>{x}</li>)}</ul></div>)}
+  </details>)}</div>
+}
 function Updates() {
   const u = useUpdate(), go = (what: string) => post('/api/update', { do: what }).catch(e => notify(e.message, true))
-  if (!u) return <p className="hint">Updates are part of the Cuelight app. This copy runs in a browser.</p>
+  if (!u) return <><p className="hint">Updates are part of the Cuelight app. This copy runs in a browser.</p><UpdateLog /></>
   const busy = u.state === 'checking' || u.state === 'loading'
   return <>
     <div className="setting"><span>Version {u.current}</span>{u.state === 'ready' ? <button className="primary" onClick={() => go('install')}><Download />{u.manual ? 'Install' : 'Restart and install'} {u.version}</button> : <button disabled={busy} onClick={() => go('check')}>{u.state === 'checking' ? 'Checking' : u.state === 'loading' ? `Downloading ${u.version}, ${u.percent}%` : 'Check for updates'}</button>}</div>
@@ -53,6 +61,7 @@ function Updates() {
     {u.state === 'failed' && <p className="bad" role="alert">{u.detail}</p>}
     {u.state === 'ready' && u.manual && <p className="hint">Cuelight closes and the installer opens. Drag Cuelight into Applications and choose Replace. Your projects and settings stay.</p>}
     <Toggle k="updates">Download updates automatically</Toggle>
+    <UpdateLog current={u.current} />
   </>
 }
 

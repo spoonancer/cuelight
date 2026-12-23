@@ -11,7 +11,7 @@ import { EditError } from '../shared/edits.ts'
 import { isLive } from '../shared/motion.ts'
 import { boundsAt } from '../shared/render.ts'
 import { encoders, fits } from './ffmpeg.ts'
-import { FONT_FILES, still, outputSize } from './env.ts'
+import { FONT_FILES, still, outputSize, sendFrames, sharpImage } from './env.ts'
 import { checkFolder, folderState, loadFolders, moveFolder, useFolder, type Kind } from './folders.ts'
 import { EXPORTS, FONTS, PORT, PROJECTS, ROOT, safeName, script } from './paths.ts'
 import { pathToFileURL } from 'node:url'
@@ -23,7 +23,8 @@ import { ChatGPT } from './chatgpt.ts'
 import { app, loadSettings, saveApp, saveSection, section, settingsSaved } from './settings.ts'
 import { Sound, type Item, type Placement } from './sound.ts'
 import { isMedia, Store, type Source } from './store.ts'
-import type { Job } from './export-worker.ts'
+import { countFrames, type Job } from './mux.ts'
+import { WindowExport, WindowFailed } from './window-export.ts'
 
 const store = new Store()
 const assistant = new Assistant(() => tell())
@@ -75,7 +76,8 @@ const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.j
 
 type ExportState = { status: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'; done: number; total: number; file: string; error: string; encoder: string; seconds: number }
 let exporting: ExportState = { status: 'idle', done: 0, total: 0, file: '', error: '', encoder: '', seconds: 0 }
-let worker: Worker | null = null
+type Running = { cancel(): Promise<void> }
+let running: Running | null = null, film: WindowExport | null = null
 
 async function startExport(o: Record<string, unknown>) {
   if (exporting.status === 'running') throw new EditError('An export is already running.')
@@ -98,26 +100,37 @@ async function startExport(o: Record<string, unknown>) {
   } catch (e: unknown) { exporting = { ...exporting, status: 'failed', error: (e as Error).message }; throw e }
   // It may have been cancelled while the encoders were being tried.
   if (exporting.status !== 'running') return
-  const began = Date.now(), w = worker = new Worker(pathToFileURL(script('export-worker')), { workerData: { job } })
-  const finish = (patch: Partial<ExportState>) => {
-    if (worker !== w) return
-    worker = null; exporting = { ...exporting, ...patch, seconds: (Date.now() - began) / 1000 }; broadcast()
-    if (patch.status !== 'done') setTimeout(() => void rm(job.output, { force: true }).catch(() => {}), 500)
+  const began = Date.now(), made: Job = job
+  const finish = (r: Running, patch: Partial<ExportState>) => {
+    if (running !== r) return
+    running = null; exporting = { ...exporting, ...patch, seconds: (Date.now() - began) / 1000 }; broadcast()
+    if (patch.status !== 'done') setTimeout(() => void rm(made.output, { force: true }).catch(() => {}), 500)
+    else if (app.reveal) openIt(EXPORTS)
   }
-  w.on('message', m => {
-    if (m.ok) { finish({ status: 'done', done: exporting.total }); if (app.reveal) openIt(EXPORTS) }
-    else if (m.error) finish({ status: 'failed', error: m.error })
-    else if (worker === w) { exporting = { ...exporting, done: m.done, total: m.total, seconds: (Date.now() - began) / 1000 }; broadcast() }
-  })
-  w.on('error', (e: Error) => finish({ status: 'failed', error: e.message }))
-  w.on('exit', () => finish({ status: 'failed', error: 'The export stopped unexpectedly.' }))
+  const step = (r: Running, done: number, total: number) => { if (running === r) { exporting = { ...exporting, done, total, seconds: (Date.now() - began) / 1000 }; broadcast() } }
+  const onProcessor = () => {
+    const w = new Worker(pathToFileURL(script('export-worker')), { workerData: { job: made } }), r: Running = running = { cancel: async () => { await w.terminate() } }
+    w.on('message', m => { if (m.ok) finish(r, { status: 'done', done: exporting.total }); else if (m.error) finish(r, { status: 'failed', error: m.error }); else step(r, m.done, m.total) })
+    w.on('error', (e: Error) => finish(r, { status: 'failed', error: e.message }))
+    w.on('exit', () => finish(r, { status: 'failed', error: 'The export stopped unexpectedly.' }))
+  }
+  if (!process.env.CUELIGHT_DESKTOP || process.env.CUELIGHT_PLAIN_EXPORT) onProcessor()
+  else {
+    const f = film = new WindowExport(made, done => step(r, done, countFrames(made))), r: Running = running = { cancel: async () => f.cancel() }
+    void askDesktop('film', f.id).then(ok => { if (ok !== true) f.fail() })
+    void f.done.then(() => finish(r, { status: 'done', done: exporting.total }), e => {
+      if (running !== r) return
+      // The window may be missing something that drawing on the processor doesn't need.
+      if (e instanceof WindowFailed) { console.error(`Exporting on the processor instead: ${e.message}`); onProcessor() } else finish(r, { status: 'failed', error: e.message })
+    }).finally(() => { if (film === f) film = null; void askDesktop('film-over', f.id) })
+  }
   broadcast()
 }
 function cancelExport() {
-  if (!worker) { if (exporting.status === 'running') { exporting = { ...exporting, status: 'cancelled' }; broadcast() } return }
-  const w = worker, file = exporting.file
-  worker = null; exporting = { ...exporting, status: 'cancelled' }
-  void w.terminate().then(() => setTimeout(() => void rm(file, { force: true }).catch(() => {}), 800)); broadcast()
+  if (!running) { if (exporting.status === 'running') { exporting = { ...exporting, status: 'cancelled' }; broadcast() } return }
+  const r = running, file = exporting.file
+  running = null; exporting = { ...exporting, status: 'cancelled' }
+  void r.cancel().then(() => setTimeout(() => void rm(file, { force: true }).catch(() => {}), 800)); broadcast()
 }
 
 async function frames(times: number[], width: number) {
@@ -161,7 +174,7 @@ async function exportsReady() { try { await mkdir(EXPORTS, { recursive: true }) 
 /** Asks the desktop app for something only it can do: the system's folder window, or the Trash. */
 const questions = new Map<number, (v: unknown) => void>()
 let asked = 0
-type Wish = 'folder' | 'trash' | 'open' | 'attention' | 'sources' | 'screen-settings' | 'record' | 'recorded' | 'update' | 'theme'
+type Wish = 'folder' | 'trash' | 'open' | 'attention' | 'sources' | 'screen-settings' | 'record' | 'recorded' | 'update' | 'theme' | 'film' | 'film-over'
 function askDesktop(what: Wish, target: string) {
   if (!process.env.CUELIGHT_DESKTOP || !process.send) return Promise.resolve(undefined)
   return new Promise<unknown>(ok => { questions.set(++asked, ok); process.send!({ ask: asked, what, path: target }) })
@@ -247,6 +260,15 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     if (url.pathname.startsWith('/media/')) return sendFile(req, res, path.join(store.dir(), 'assets'), decodeURIComponent(url.pathname.slice(7)), 'max-age=31536000')
     if (url.pathname.startsWith('/exports/')) return sendFile(req, res, EXPORTS, decodeURIComponent(url.pathname.slice(9)))
     if (url.pathname.startsWith('/font/')) { const f = FONT_FILES[decodeURIComponent(url.pathname.slice(6))]; return f ? sendFile(req, res, FONTS, f, 'max-age=31536000') : send(res, 404, {}) }
+    if (url.pathname.startsWith('/film/')) {
+      const f = film, q = url.searchParams, l = f?.layer(q.get('layer') ?? '')
+      if (!f || q.get('id') !== f.id) return send(res, 404, { error: 'Not found' })
+      if (url.pathname === '/film/frames' && l) { res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); return sendFrames(f.job.project, l, Number(q.get('t')) || 0, f.scale, res) }
+      const im = url.pathname === '/film/image' ? await sharpImage(f.job.project, q.get('asset') ?? '', f.scale) : null
+      if (typeof im === 'string') return sendFile(req, res, path.dirname(im), path.basename(im))
+      if (!im) return send(res, 404, { error: 'Not found' })
+      res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(im)
+    }
     if (!url.pathname.startsWith('/api/')) return sendFile(req, res, DIST, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1)))
   }
   switch (at) {
@@ -395,9 +417,15 @@ const server = http.createServer((req, res) => {
     if (!res.headersSent) send(res, e instanceof EditError ? 400 : 500, { error: e?.message ?? 'Something went wrong.' }); else res.destroy()
   })
 })
-const sockets = new WebSocketServer({ noServer: true })
+const sockets = new WebSocketServer({ noServer: true }), films = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 * 1024, perMessageDeflate: false })
 server.on('upgrade', (req, socket, head) => {
   if (!trusted(req)) return socket.destroy()
+  const at = new URL(req.url ?? '/', 'http://x')
+  if (at.pathname === '/film') {
+    const f = film
+    if (!f || at.searchParams.get('id') !== f.id) return socket.destroy()
+    return films.handleUpgrade(req, socket, head, ws => { ws.on('error', () => {}); void f.connect(ws).catch(() => f.fail()) })
+  }
   sockets.handleUpgrade(req, socket, head, ws => { ws.on('error', () => {}); ws.send(JSON.stringify({ settings: app })); if (update) ws.send(JSON.stringify({ update })); ws.send(JSON.stringify({ folders: folderState() })); ws.send(snapshot()); ws.send(talk()); ws.send(JSON.stringify({ sound: sound.state })) })
 })
 const snapshot = () => JSON.stringify({ ...store.state(), exporting })

@@ -6,7 +6,7 @@ import type { LayerOf, Project } from '../shared/schema.ts'
 import type { Env, Picture } from '../shared/render.ts'
 import { renderAt } from '../shared/render.ts'
 import { isLive } from '../shared/motion.ts'
-import { FFMPEG, FROM_HDR, run, stop } from './ffmpeg.ts'
+import { FFMPEG, FROM_HDR, guess, probe, run, stop } from './ffmpeg.ts'
 import { FONTS, PROJECTS } from './paths.ts'
 
 /** Same files the editor loads, so text wraps identically in the preview and the export. */
@@ -24,6 +24,21 @@ for (const [family, file] of Object.entries(FONT_FILES))
 
 const images = new Map<string, Picture>()
 export const assetPath = (p: Project, file: string) => path.join(PROJECTS, p.id, 'assets', path.basename(file))
+
+/** A drawing made as code, drawn again at a larger size. Null when there is no code or no need. */
+async function redrawn(p: Project, id: string, file: string, im: { width: number; height: number }, scale: number) {
+  const sharp = Math.min(scale, 4096 / Math.max(im.width, im.height)), vector = path.join(path.dirname(assetPath(p, file)), `${id}.svg`)
+  if (sharp <= 1.05 || !existsSync(vector)) return null
+  const c = createCanvas(Math.round(im.width * sharp), Math.round(im.height * sharp)); c.getContext('2d').drawImage(await loadImage(vector), 0, 0, c.width, c.height)
+  return c
+}
+/** An image for the export window: larger when it can be redrawn, otherwise the file as it is. */
+export async function sharpImage(p: Project, id: string, scale: number): Promise<Buffer | string | null> {
+  const a = p.assets.find(a => a.id === id && a.kind === 'image')
+  if (!a) return null
+  const file = assetPath(p, a.file), c = await loadImage(file).then(im => redrawn(p, id, a.file, im, scale)).catch(() => null)
+  return c ? c.encode('png') : file
+}
 
 export class NodeEnv implements Env {
   #scratch = new Map<string, Canvas>()
@@ -50,11 +65,8 @@ export class NodeEnv implements Env {
       const file = assetPath(this.project, a.file)
       if (images.has(file)) return
       try {
-        const im = await loadImage(file), sharp = Math.min(scale, 4096 / Math.max(im.width, im.height)), vector = path.join(path.dirname(file), `${a.id}.svg`)
-        if (sharp > 1.05 && existsSync(vector)) {
-          const c = createCanvas(Math.round(im.width * sharp), Math.round(im.height * sharp)); c.getContext('2d').drawImage(await loadImage(vector), 0, 0, c.width, c.height)
-          images.set(file, { source: c as unknown as CanvasImageSource, width: c.width, height: c.height }); return
-        }
+        const im = await loadImage(file), c = await redrawn(this.project, a.id, a.file, im, scale)
+        if (c) { images.set(file, { source: c as unknown as CanvasImageSource, width: c.width, height: c.height }); return }
         images.set(file, { source: im as unknown as CanvasImageSource, width: im.width, height: im.height })
       } catch { /* the layer shows "Image not found" */ }
     }))
@@ -77,27 +89,43 @@ export function outputSize(p: Project, quality: number) {
   return { scale, W: even(width), H: even(height) }
 }
 
+const colors = new Map<string, string[]>()
+/** Looks up how each video's colors are stored. Needed once before reading any of them. */
+export async function readColors(p: Project) {
+  await Promise.all(p.assets.filter(a => a.kind === 'video').flatMap(a => [a.file, ...(a.original ? [a.original.file] : [])]).map(async f => {
+    const file = assetPath(p, f)
+    if (!colors.has(file)) { const info = await probe(file).catch(() => null); if (info?.hasVideo) colors.set(file, guess(info)) }
+  }))
+}
 type Footage = { file: string; width: number; height: number; filter: string[]; duration?: number }
 /** Which file to read for a layer and how large: the original only when the editing copy has too few pixels for the size being drawn. */
 export function footage(p: Project, l: LayerOf<'video'>, scale: number): Footage | null {
   const a = videoAsset(p, l), o = a?.original
   if (!a) return null
-  const copy = { file: assetPath(p, a.file), width: a.width, height: a.height, filter: [], duration: a.duration }
+  const fix = (f: string) => colors.get(assetPath(p, f)) ?? [], copy = { file: assetPath(p, a.file), width: a.width, height: a.height, filter: fix(a.file), duration: a.duration }
   if (!o) return copy
   const most = (prop: string, now: number) => Math.max(now, ...l.animations.filter(x => x.prop === prop).map(x => x.to))
   const zoom = l.space === 'screen' ? 1 : Math.max(1, ...p.camera.map(c => c.zoom)), k = most('scale', l.scale) * zoom * scale
   const need = Math.max(most('w', l.w) / a.width, most('h', l.h) / a.height) * k
   if (need <= 1.02) return copy
-  const f = Math.min(1, a.width * need / o.width), even = (n: number) => Math.max(2, Math.round(n * f / 2) * 2), width = f === 1 ? o.width : even(o.width), height = f === 1 ? o.height : even(o.height)
-  return { file: assetPath(p, o.file), width, height, duration: a.duration, filter: [...(o.hdr ? [FROM_HDR] : []), ...(f === 1 ? [] : [`scale=${width}:${height}:flags=lanczos`])] }
+  const f = Math.min(1, a.width * need / o.width), even = (n: number) => Math.max(2, Math.round(n * f / 2) * 2), width = even(o.width), height = even(o.height)
+  return { file: assetPath(p, o.file), width, height, duration: a.duration, filter: [...fix(o.file), ...(o.hdr ? [FROM_HDR] : []), ...(width === o.width && height === o.height ? [] : [`scale=${width}:${height}:flags=lanczos`])] }
 }
 
 /** One frame of a video. A slow video's last frame can begin well before the file ends, so this steps back until there is one. */
 async function grab(a: Footage, at: number): Promise<Picture | null> {
+  const raw = await grabRaw(a, at, RGBA)
+  return raw && pixels(raw, a.width, a.height)
+}
+// Left to convert by itself, FFmpeg forgets how the colors are stored.
+const RGBA = { filter: ['scale=in_color_matrix=auto'], format: 'rgba', bytes: 4 }
+/** What graphics cards take directly, at under half the size. */
+const NV12 = { filter: ['scale=out_color_matrix=bt709:out_range=tv'], format: 'nv12', bytes: 1.5 }
+async function grabRaw(a: Footage, at: number, as: typeof RGBA): Promise<Buffer | null> {
   const end = a.duration ?? 1e9
   for (const back of [0.05, 0.12, 0.35, 1.1]) {
-    const r = await run(['-ss', Math.max(0, Math.min(at, end - back)).toFixed(4), '-i', a.file, '-frames:v', '1', ...(a.filter.length ? ['-vf', a.filter.join(',')] : []), '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'])
-    if (r.stdout.length === a.width * a.height * 4) return pixels(r.stdout, a.width, a.height)
+    const r = await run(['-ss', Math.max(0, Math.min(at, end - back)).toFixed(4), '-i', a.file, '-frames:v', '1', '-vf', [...a.filter, ...as.filter, `format=${as.format}`].join(','), '-f', 'rawvideo', '-'])
+    if (r.stdout.length === a.width * a.height * as.bytes) return r.stdout
     if (at < end - 1.1) break
   }
   return null
@@ -105,7 +133,7 @@ async function grab(a: Footage, at: number): Promise<Picture | null> {
 /** Draws single frames out of order, for Claude's previews and snapshots. */
 export async function still(p: Project, t: number, width: number): Promise<{ canvas: Canvas; env: NodeEnv }> {
   const env = new NodeEnv(p), scale = width / p.settings.width
-  await env.loadImages()
+  await Promise.all([env.loadImages(), readColors(p)])
   await Promise.all(p.layers.map(async l => {
     if (l.type !== 'video' || !isLive(p, l, t)) return
     const a = footage(p, l, scale)
@@ -115,6 +143,27 @@ export async function still(p: Project, t: number, width: number): Promise<{ can
   const canvas = createCanvas(Math.round(width), Math.round(p.settings.height * scale))
   renderAt(canvas.getContext('2d') as unknown as CanvasRenderingContext2D, env, p, t, scale)
   return { canvas, env }
+}
+
+const startOf = (l: LayerOf<'video'>, t: number) => Math.max(0, (t - l.start + l.trim) * l.speed)
+function decode(p: Project, l: LayerOf<'video'>, a: Footage, from: number, as: typeof RGBA) {
+  return spawn(FFMPEG, ['-v', 'error', '-nostdin', '-ss', from.toFixed(4), '-i', a.file, '-an',
+    // Phones film at an uneven rate, so a gap before the first frame is filled instead of shifting everything after it.
+    '-vf', [`setpts=PTS/${l.speed}`, `fps=${p.settings.fps}:start_time=0`, ...a.filter, ...as.filter, `format=${as.format}`].join(','), '-f', 'rawvideo', '-'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
+}
+/** Sends one layer's frames, in step with the export, to the window that draws them. Always at least one, if the file can be read. */
+export async function sendFrames(p: Project, l: LayerOf<'video'>, t: number, scale: number, out: NodeJS.WritableStream) {
+  const a = footage(p, l, scale)
+  if (!a) return void out.end()
+  const from = startOf(l, t), child = decode(p, l, a, from, NV12)
+  let sent = 0, gone = false
+  out.on('close', () => { gone = true; stop(child) }); out.on('error', () => {})
+  child.stdout!.on('data', (d: Buffer) => { sent += d.length })
+  child.stdout!.pipe(out, { end: false })
+  await new Promise<void>(ok => { child.on('error', () => ok()); child.on('close', () => ok()) })
+  if (gone) return
+  const one = sent ? null : await grabRaw(a, from, NV12)
+  if (one) out.end(one); else out.end()
 }
 
 /** Decodes one video layer in step with the export. */
@@ -134,11 +183,9 @@ export class VideoReader {
     const a = footage(p, l, scale)!
     this.width = a.width; this.height = a.height; this.#size = a.width * a.height * 4
     this.#canvas = createCanvas(a.width, a.height)
-    const from = Math.max(0, (firstFrameAt - l.start + l.trim) * l.speed)
+    const from = startOf(l, firstFrameAt)
     this.#still = () => grab(a, from)
-    this.#child = spawn(FFMPEG, ['-v', 'error', '-nostdin', '-ss', from.toFixed(4), '-i', a.file, '-an',
-      // Phones film at an uneven rate, so a gap before the first frame is filled instead of shifting everything after it.
-      '-vf', [`setpts=PTS/${l.speed}`, `fps=${p.settings.fps}:start_time=0`, ...a.filter].join(','), '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
+    this.#child = decode(p, l, a, from, RGBA)
     const out = this.#child.stdout!
     out.on('data', (d: Buffer) => { this.#chunks.push(d); this.#have += d.length; if (this.#have > this.#size * 4) out.pause(); this.#wake?.() })
     const end = () => { this.#ended = true; this.#wake?.() }

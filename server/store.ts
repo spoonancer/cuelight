@@ -5,7 +5,7 @@ import path from 'node:path'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { applyEdits, EditError, formatOf, newProject, parseProject } from '../shared/edits.ts'
 import { FORMAT, type Asset, type Project } from '../shared/schema.ts'
-import { FROM_HDR, probe, run } from './ffmpeg.ts'
+import { FROM_HDR, guess, probe, run } from './ffmpeg.ts'
 import { PROJECTS, safeName } from './paths.ts'
 
 export type Source = 'you' | 'claude'
@@ -177,13 +177,13 @@ export class Store {
       // Voice recordings arrive as .webm with no picture in them.
       const isAudio = AUDIO.has(ext) || !info.hasVideo
       if (isAudio && !info.hasAudio) throw new EditError(`"${name}" has no sound or picture that can be read.`)
-      const large = !isAudio && Math.max(info.width, info.height) > 1920, tone = info.hdr ? FROM_HDR + ',' : ''
+      const large = !isAudio && Math.max(info.width, info.height) > 1920, tone = [...guess(info), ...(info.hdr ? [FROM_HDR] : [])].map(f => f + ',').join('')
       // The rate given is an average. Unevenly filmed footage can average very little, and still have quick moments in it.
       const rate = (info.fps ?? 30) < 23 ? 30 : Math.min(60, info.fps ?? 30)
       const out = path.join(dir, isAudio ? `${id}.flac` : `${id}.mp4`)
       const r = await run(['-v', 'error', '-y', '-i', file, ...(isAudio
         ? ['-vn', '-ac', '2', '-ar', '48000', '-c:a', 'flac', '-sample_fmt', 's16']
-        : ['-map', '0:v:0', '-map', '0:a:0?', '-vf', tone + "scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p", '-fps_mode', 'cfr', '-r', String(rate), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-g', '15', ...(info.hdr ? ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709'] : []), '-c:a', 'aac', '-b:a', '224k', '-ar', '48000', '-movflags', '+faststart']), out])
+        : ['-map', '0:v:0', '-map', '0:a:0?', '-vf', tone + "scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:out_color_matrix=bt709:out_range=tv,format=yuv420p", '-fps_mode', 'cfr', '-r', String(rate), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-g', '15', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', '-c:a', 'aac', '-b:a', '224k', '-ar', '48000', '-movflags', '+faststart']), out])
       if (r.code !== 0) { await rm(out, { force: true }); throw new EditError(`"${name}" could not be converted. ${r.stderr.trim().split('\n').at(-1) ?? ''}`) }
       const done = await probe(out)
       asset = { id, name, kind: isAudio ? 'audio' : 'video', file: path.basename(out), duration: done.duration ?? info.duration ?? 1 }

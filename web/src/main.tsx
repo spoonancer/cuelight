@@ -1,3 +1,4 @@
+import { film } from './film.ts'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/instrument-sans'
@@ -173,5 +174,6 @@ const isRedo = keyName('Shift+Z')
 
 const root = createRoot(document.getElementById('root')!)
 if (location.hash === '#bar') root.render(<RecorderBar />)
+else if (location.hash.startsWith('#film=')) void film(location.hash.slice(6)).catch(() => {})
 else { root.render(<p className="boot">Loading fonts</p>); loadFonts().catch(() => notify('Some fonts did not load, so text may look different in the export.', true)).finally(() => { connect(); root.render(<App />) }) }
 Object.assign(window, { cuelight: { player, current, subscribe, undo, redo, openSettings, openProjects, record: openRecorder, recording: command } })
