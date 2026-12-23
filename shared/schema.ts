@@ -259,7 +259,7 @@ const character = z.strictObject({
     handL: spot.nullable().optional().describe('where that hand reaches; the elbow follows. null lets go'), handR: spot.nullable().optional(),
   })).max(500).default([]).describe('each one changes only what it names and holds the rest'),
   idle: z.boolean().default(true).describe('breathing'), blink: z.boolean().default(true),
-  voice: z.strictObject({ clip: z.string(), cues: z.array(z.tuple([num, z.enum(MOUTHS)])).max(30000) }).nullable().default(null).describe('made by bind_lipsync: the audio clip its mouth follows'),
+  voice: z.strictObject({ clip: z.string(), cues: z.array(z.tuple([num, z.enum(MOUTHS)])).max(30000) }).nullable().default(null).describe('made by bind_character_lipsync: the audio clip its mouth follows'),
 })
 
 const place3 = { x: num.optional(), y: num.optional(), z: num.optional() }

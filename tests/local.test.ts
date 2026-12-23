@@ -12,6 +12,7 @@ import WebSocket from 'ws'
 import { ROOT } from '../server/paths.ts'
 import { run } from '../server/ffmpeg.ts'
 import { applyEdits, newProject, upgrade } from '../shared/edits.ts'
+import { FORMAT } from '../shared/schema.ts'
 import { spoken, spokenKey } from '../shared/duck.ts'
 import { LOCAL_MODELS, type LocalState } from '../shared/local.ts'
 import { effectFrom, tuneFrom } from '../server/composer.ts'
@@ -65,7 +66,7 @@ test('captions are corrected by time, follow cuts, and older projects still open
   assert.equal(said(applyEdits(p, [{ op: 'caption_text', id: 'c', at: 2.5, text: '' }])), 'Hello@0 there.@1 Bye@4 now.@5'); assert.throws(() => applyEdits(p, [{ op: 'caption_text', id: 'c', at: 9, text: 'x' }]), /no caption/)
   const cut = applyEdits(p, [{ op: 'shift_time', from: 4, by: -2 }]); assert.equal(said(cut), 'Hello@0 there.@1 Bye@2 now.@3'); assert.equal(cut.layers[0].duration, 8)
   assert.equal(said(applyEdits(p, [{ op: 'shift_time', from: 4, by: 1 }])), 'Hello@0 there.@1 Cut@2 this.@3 Bye@5 now.@6')
-  assert.equal((upgrade({ ...newProject('y'), version: 4 }) as { version: number }).version, 5)
+  assert.equal((upgrade({ ...newProject('y'), version: 4 }) as { version: number }).version, FORMAT)
 })
 test('nothing runs before a model is there, and the answer says where to get one', async () => {
   for (const [tool, args] of [['add_captions', {}], ['get_transcript', {}], ['local_help', { instructions: 'x', text: 'y' }]] as const) { const r = await use(tool, args); assert.ok(r.error); assert.match(r.text, /Settings > Local AI/) }

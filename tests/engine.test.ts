@@ -45,7 +45,7 @@ test('an interrupted move continues from where it was', () => {
 })
 test('camera arrives and holds', () => {
   const p = applyEdits(newProject('t'), [{ op: 'add_camera', move: { at: 1, duration: 1, x: 300, y: 200, zoom: 2 } }])
-  assert.deepEqual(cameraAt(p, 0), { x: 960, y: 540, zoom: 1 })
+  assert.deepEqual(cameraAt(p, 0), { x: 960, y: 540, zoom: 1, orbit: 0, tilt: 0, roll: 0 })
   assert.ok(Math.abs(cameraAt(p, 5).zoom - 2) < 1e-9 && cameraAt(p, 5).x === 300)
 })
 test('typing is repeatable and finishes on time', () => {
