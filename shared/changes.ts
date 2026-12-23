@@ -2,6 +2,10 @@
 export type Change = { version: string; date: string; added?: string[]; fixed?: string[]; notes?: string[] }
 
 export const CHANGES: Change[] = [
+  { version: '0.3.2', date: '2026-12-23',
+    added: ["A project's folder has the project's name, and is renamed as soon as you rename the project. Folders you already have are renamed the first time you open this version"],
+    fixed: ['No more large gaps between the lines of a reply in the chat'],
+    notes: ["Versions before this one can't open a project whose folder name has spaces or accents. It opens again once you update"] },
   { version: '0.3.1', date: '2026-12-23',
     fixed: ['The chat box grows as you type, so you can see your whole message. Very long messages scroll'] },
   { version: '0.3.0', date: '2026-12-23',
