@@ -296,7 +296,7 @@ function drawChat(ctx: Ctx, _e: Env, p: Project, l: LayerOf<'chat'>, o: Pose) {
   const head = fs * 2.9
   ctx.fillStyle = skin.bar; ctx.fillRect(0, 0, W, head); ctx.fillStyle = skin.line; ctx.fillRect(0, head - 1, W, 1)
   ctx.fillStyle = l.accent; ctx.beginPath(); ctx.arc(28 + fs * 0.85, head / 2, fs * 0.85, 0, 7); ctx.fill()
-  ctx.fillStyle = '#ffffff'; ctx.font = font('sans', fs * 0.85, 800); ctx.textAlign = 'center'; ctx.fillText((l.contact[0] ?? '?').toUpperCase(), 28 + fs * 0.85, head / 2 + 1)
+  ctx.fillStyle = '#ffffff'; ctx.font = font('sans', fs * 0.85, 800); ctx.textAlign = 'center'; ctx.fillText(([...l.contact][0] ?? '?').toUpperCase(), 28 + fs * 0.85, head / 2 + 1)
   ctx.textAlign = 'left'; ctx.fillStyle = skin.ink; ctx.font = font('sans', fs, 600); ctx.fillText(fit(ctx, l.contact, W - fs * 4), 28 + fs * 2.2, head / 2 + 1)
 
   const viewH = o.h - TITLE - head, padX = fs * 0.75, lh = fs * 1.32, max = W * 0.74 - padX * 2

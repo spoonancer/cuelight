@@ -15,7 +15,7 @@ export type Exporting = { status: 'idle' | 'running' | 'done' | 'failed' | 'canc
 export type Server = { project: Project; revision: number; canUndo: boolean; canRedo: boolean; log: { id: number; label: string; source: 'you' | 'claude' }[]; saveError: string; exporting: Exporting }
 export type View = Server & { connected: boolean; selected: string | null; picks: string[]; notice: { text: string; bad: boolean } | null; busy: string; tool: Tool | null; big: boolean }
 /** Something the next press on the picture is for: performing a motion, or pointing at a place or a window. */
-export type Tool = { kind: 'perform'; id: string; how: Perform } | { kind: 'aim'; say: string; window: boolean; not?: string; done: (at: { x: number; y: number; layer: string }) => void }
+export type Tool = { kind: 'perform'; id: string; how: Perform } | { kind: 'aim'; say: string; window: boolean; not?: string; done: (at: { x: number; y: number; layer: string; screen: { x: number; y: number } }) => void }
 
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 export const keyName = (k: string) => (isMac ? '⌘' : 'Ctrl+') + k
@@ -114,7 +114,7 @@ export function connect() {
   ws.onclose = () => { patch({ connected: false }); setTimeout(connect, 1000) }
 }
 export async function post<T = unknown>(path: string, body: object = {}): Promise<T> {
-  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => { throw new Error('Cuelight\'s server is not running. Start it again with "npm start".') })
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => { throw new Error('Cuelight is not responding. Quit it and open it again.') })
   const data = await r.json()
   if (!r.ok) throw new Error(data.error)
   return data

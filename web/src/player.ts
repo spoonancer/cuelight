@@ -8,9 +8,10 @@ export const mediaUrl = (file: string) => `/media/${encodeURIComponent(file)}`
 
 /** The clock. The playhead lives outside React so playback doesn't re-render the interface 60 times a second. */
 class Player {
-  time = 0; playing = false; muted = false
+  time = 0; playing = false
   /** How loud the preview is here. It never changes the video or its export. */
   volume = (() => { const v = Number(localStorage.getItem('volume') ?? 1); return v >= 0 && v <= 1 ? v : 1 })()
+  muted = this.volume === 0
   #out: GainNode | null = null
   #subs = new Set<() => void>()
   #anchor = { at: 0, clock: 0 }
@@ -169,8 +170,10 @@ export async function startVoice() {
   const rec = new MediaRecorder(stream), parts: Blob[] = [], at = player.time
   rec.ondataavailable = e => { if (e.data.size) parts.push(e.data) }
   recorder = { stop: () => new Promise(done => {
-    rec.onstop = () => { stream.getTracks().forEach(t => t.stop()); recorder = null; const ext = rec.mimeType.includes('mp4') ? 'm4a' : 'webm'; done(parts.length ? { file: new File(parts, `Voiceover.${ext}`), at } : null) }
-    rec.stop(); player.pause()
+    const finish = () => { stream.getTracks().forEach(t => t.stop()); recorder = null; const ext = rec.mimeType.includes('mp4') ? 'm4a' : 'webm'; done(parts.length ? { file: new File(parts, `Voiceover.${ext}`), at } : null) }
+    // It stops by itself if the microphone is unplugged.
+    if (rec.state === 'inactive') finish(); else { rec.onstop = finish; rec.stop() }
+    player.pause()
   }) }
   rec.start(); player.play()
   return true

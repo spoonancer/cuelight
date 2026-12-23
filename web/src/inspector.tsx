@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AppWindow, Camera, ChevronDown, ChevronUp, Circle, Copy, Eye, EyeOff, Hand, Maximize, MousePointerClick, Move, Play, Plus, RotateCw, Scaling, SquareX, Sun, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { ANIMATABLE, EASES, EFFECTS, FONTS, MOTIONS, REVEALS, type CameraMove, type Layer, type LayerOf, type Project } from '../../shared/schema.ts'
 import type { Edit } from '../../shared/edits.ts'
@@ -22,10 +22,16 @@ const pick = (key: string, label: string, a: readonly (string | number)[] | Opt[
 const check = (key: string, label: string): Field => ({ key, label, kind: 'check' })
 const THEME = pick('theme', 'Theme', ['light', 'dark'])
 
+/** Choosing something else on the picture takes the panel away before a box can say it was left, so what was typed is kept here. */
+function useKeep(save: () => void) {
+  const last = useRef(save); last.current = save
+  useEffect(() => () => last.current(), [])
+}
 function Num({ value, set, f }: { value: number; set: (v: number) => void; f: Field }) {
   const shown = String(Math.round(value * 1000) / 1000), [s, setS] = useState(shown)
   useEffect(() => setS(shown), [shown])
   const save = () => { const v = Number(s); if (s.trim() === '' || !Number.isFinite(v)) return setS(shown); const k = Math.min(f.max ?? Infinity, Math.max(f.min ?? -Infinity, v)); setS(String(k)); if (String(k) !== shown) set(k) }
+  useKeep(save)
   return <input inputMode="decimal" value={s} onChange={e => setS(e.target.value)} onBlur={save} onKeyDown={e => {
     if (e.key === 'Enter') save()
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); set(Math.min(f.max ?? Infinity, Math.max(f.min ?? -Infinity, Math.round((value + (e.key === 'ArrowUp' ? 1 : -1) * (f.step ?? 1) * (e.shiftKey ? 10 : 1)) * 1000) / 1000))) }
@@ -42,13 +48,16 @@ function Text({ value, set, area }: { value: string; set: (v: string) => void; a
   const [s, setS] = useState(value)
   useEffect(() => setS(value), [value])
   const save = () => { if (s !== value) set(s) }
+  useKeep(save)
   return area ? <textarea rows={Math.min(12, Math.max(2, s.split('\n').length))} value={s} onChange={e => setS(e.target.value)} onBlur={save} />
     : <input value={s} onChange={e => setS(e.target.value)} onBlur={save} onKeyDown={e => { if (e.key === 'Enter') save() }} />
 }
 function Color({ value, set }: { value: string; set: (v: string) => void }) {
   const hex = /^#[0-9a-f]{6}/i.test(value) ? value.slice(0, 7) : '#ffffff', [s, setS] = useState(hex)
   useEffect(() => setS(hex), [hex])
-  return <span className="color"><input type="color" value={s} aria-label="Color" onChange={e => setS(e.target.value)} onBlur={() => { if (s !== hex) set(s) }} /><Text value={value} set={set} /></span>
+  const save = () => { if (s !== hex) set(s) }
+  useKeep(save)
+  return <span className="color"><input type="color" value={s} aria-label="Color" onChange={e => setS(e.target.value)} onBlur={save} /><Text value={value} set={set} /></span>
 }
 function Control({ f, row, set }: { f: Field; row: Row; set: (patch: Row) => void }) {
   const v = row[f.key], put = (x: unknown) => set({ [f.key]: x })
@@ -102,7 +111,7 @@ function Quick({ l, set }: { l: Layer; set: (patch: Row) => void }) {
     if (player.time < l.start || player.time >= l.start + l.duration) return notify('Move the playhead to a moment where it is on screen first.')
     set({ animations: [...l.animations, ...a.map(x => ({ at, duration: 0.6, ease: 'inOut', ...x }))] }); player.seek(Math.min(l.start + l.duration - 0.02, player.time + 0.6))
   }
-  const go = () => setTool({ kind: 'aim', window: false, say: 'Click where it should move to.', done: q => add({ prop: 'x', to: q.x }, { prop: 'y', to: q.y }) })
+  const go = () => setTool({ kind: 'aim', window: false, say: 'Click where it should move to.', done: q => { const to = l.space === 'screen' ? q.screen : q; add({ prop: 'x', to: to.x }, { prop: 'y', to: to.y }) } })
   return <details className="group" open><summary>Animate from the playhead</summary>
     <div className="chips"><button onClick={go}><Move />Move to</button><button onClick={() => add({ prop: 'scale', to: r2(scale * 1.25) })}><ZoomIn />Grow</button><button onClick={() => add({ prop: 'scale', to: r2(scale / 1.25) })}><ZoomOut />Shrink</button>
       <button onClick={() => add({ prop: 'rotation', to: r2(setAt(l, 'rotation', player.time) + 90) })}><RotateCw />Turn</button><button onClick={() => add({ prop: 'opacity', to: shown > 0.05 ? 0 : 1 })}><Sun />{shown > 0.05 ? 'Fade out' : 'Fade in'}</button></div>

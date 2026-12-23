@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { stepLabel } from '../shared/steps.ts'
+import { VERSION } from '../shared/version.ts'
 import { cleanEnv, framed, note, PROMPT, spent, type Ended, type AssistantState, type Context, type Limit, type Message, type ModelInfo, type Part } from './assistant.ts'
 import { PORT, ROOT, script } from './paths.ts'
 
@@ -44,6 +45,8 @@ export class ChatGPT {
   #thread = ''
   #turn = ''
   #run = 0
+  /** Turns that were stopped. Their last messages can arrive after the next request has begun, and don't belong to it. */
+  #old = new Set<string>()
   #login = ''
   #plan = ''
   constructor(tell: () => void, open: (url: string) => void) { this.#tell = tell; this.#open = open }
@@ -69,7 +72,7 @@ export class ChatGPT {
       }
       child.on('error', gone); child.on('close', gone)
       createInterface({ input: child.stdout! }).on('line', line => { try { this.#hear(JSON.parse(line)) } catch { /* not a message */ } })
-      await this.#call('initialize', { clientInfo: { name: 'cuelight', title: 'Cuelight', version: '0.1.0' }, capabilities: { experimentalApi: true, requestAttestation: false } })
+      await this.#call('initialize', { clientInfo: { name: 'cuelight', title: 'Cuelight', version: VERSION }, capabilities: { experimentalApi: true, requestAttestation: false } })
       child.stdin!.write('{"method":"initialized"}\n')
     })().catch(e => { this.#starting = null; throw e })
   }
@@ -93,7 +96,7 @@ export class ChatGPT {
     } else if (m.method === 'account/rateLimits/updated') {
       const r: Json = p.rateLimits ?? {}
       if ((r.limitId ?? 'codex') === 'codex' && (r.primary || r.secondary)) { this.#gauge(r); const why = this.#over(r, null); if (why) for (const f of [...this.#threads.values()]) f('over', { why }) }
-    } else if (p.threadId) this.#threads.get(p.threadId)?.(m.method, p)
+    } else if (p.threadId && !this.#old.has(p.turnId ?? p.turn?.id)) this.#threads.get(p.threadId)?.(m.method, p)
   }
 
   async check(): Promise<boolean> {
@@ -165,6 +168,7 @@ export class ChatGPT {
   reset() { this.stop(); this.#thread = ''; this.#set({ messages: [], notice: null }) }
   stop() {
     this.#run++
+    if (this.#turn) this.#old.add(this.#turn)
     if (this.#thread && this.#turn) void this.#call('turn/interrupt', { threadId: this.#thread, turnId: this.#turn }).catch(() => {})
     this.#turn = ''; this.#threads.get(this.#thread)?.('stopped', {}); this.#threads.delete(this.#thread)
     if (this.state.busy) this.#set({ busy: false, messages: this.#settle('failed') })
@@ -203,7 +207,7 @@ export class ChatGPT {
         else if (method === 'turn/completed') { this.#turn = ''; const e = p.turn?.error; if (p.turn?.status === 'failed') fail(/usageLimit/i.test(JSON.stringify(e?.codexErrorInfo ?? '')) ? 'limit' : 'error', String(e?.message || 'ChatGPT stopped before finishing. Try again.')); ok() }
       }))
       const r = await this.#call('turn/start', { threadId: thread, input: [{ type: 'text', text: framed(text, at), text_elements: [] }], ...this.#model() })
-      if (!alive()) { void this.#call('turn/interrupt', { threadId: thread, turnId: r.turn.id }).catch(() => {}); return }
+      if (!alive()) { this.#old.add(r.turn.id); void this.#call('turn/interrupt', { threadId: thread, turnId: r.turn.id }).catch(() => {}); return }
       this.#turn = r.turn.id
       await finished
       if (!alive()) return

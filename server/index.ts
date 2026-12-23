@@ -71,7 +71,7 @@ function useModels() {
 }
 const sound = new Sound(store, () => tellSound())
 const DIST = path.join(ROOT, 'web', 'dist')
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif', '.svg': 'image/svg+xml', '.flac': 'audio/flac', '.mp4': 'video/mp4', '.mov': 'video/quicktime' }
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif', '.svg': 'image/svg+xml', '.flac': 'audio/flac', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.mp4': 'video/mp4', '.mov': 'video/quicktime' }
 
 type ExportState = { status: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'; done: number; total: number; file: string; error: string; encoder: string; seconds: number }
 let exporting: ExportState = { status: 'idle', done: 0, total: 0, file: '', error: '', encoder: '', seconds: 0 }
@@ -95,6 +95,8 @@ async function startExport(o: Record<string, unknown>) {
     job = { project: p, from, to, height: Math.min(4320, Math.max(144, num(o.height, s.height))), format, transparent: format === 'prores' && o.transparent === true, encoder, output }
     exporting = { ...exporting, file: output, encoder: format === 'prores' ? 'ProRes' : encoder.label }
   } catch (e: unknown) { exporting = { ...exporting, status: 'failed', error: (e as Error).message }; throw e }
+  // It may have been cancelled while the encoders were being tried.
+  if (exporting.status !== 'running') return
   const began = Date.now(), w = worker = new Worker(pathToFileURL(script('export-worker')), { workerData: { job } })
   const finish = (patch: Partial<ExportState>) => {
     if (worker !== w) return
@@ -111,7 +113,7 @@ async function startExport(o: Record<string, unknown>) {
   broadcast()
 }
 function cancelExport() {
-  if (!worker) return
+  if (!worker) { if (exporting.status === 'running') { exporting = { ...exporting, status: 'cancelled' }; broadcast() } return }
   const w = worker, file = exporting.file
   worker = null; exporting = { ...exporting, status: 'cancelled' }
   void w.terminate().then(() => setTimeout(() => void rm(file, { force: true }).catch(() => {}), 800)); broadcast()
@@ -354,7 +356,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       sound.newRequest()
       if (again) { await converse(work.nudge(true), where, 'Picked up where it stopped'); return send(res, 200, {}) }
       const text = String(b.text ?? '').slice(0, 20000), left = text.trim() ? work.begin(text) : []
-await converse(text, () => ({ ...scene(b), before: left.length ? `An earlier request was cut off with these steps left: ${left.join('; ')}. If the message below is about that work, call set_tasks with what is left and finish it.` : '' }))
+      await converse(text, () => ({ ...scene(b), before: left.length ? `An earlier request was cut off with these steps left: ${left.join('; ')}. If the message below is about that work, call set_tasks with what is left and finish it.` : '' }))
       return send(res, 200, {})
     }
     case 'POST /api/export': await startExport(b); return send(res, 200, exporting)

@@ -1,6 +1,6 @@
 {
   "name": "cuelight",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Desktop-style video editor that Claude can operate",

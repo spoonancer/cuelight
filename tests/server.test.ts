@@ -67,6 +67,21 @@ test('video windows stay in step with their sound, at the right moment', async (
   assert.ok(Math.abs(at / 48000 - 1.5) < 0.05, `tone starts at ${at / 48000}`)
 })
 
+test('starting after a video has run out shows its last frame, however slow the video is', async () => {
+  const src = path.join(dir, 'slow.mp4'), was = (await state()).project
+  await run(['-y', '-f', 'lavfi', '-i', 'color=lime:s=320x180:r=2:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', src])
+  const { data: a } = await post('/api/assets/path', { path: src })
+  await post('/api/edit', { label: 'slow', edits: [{ op: 'add_layer', layer: { id: 'slow', type: 'video', look: 'plain', radius: 0, assetId: a.id, start: 0, duration: 4, w: 400, h: 224 } }] })
+  const p = await pixel(await exported({ from: 3, to: 3.3 }), 0.1, 320, 180); assert.ok(p[1] > 200 && p[0] < 60, `${p}`)
+  await post('/api/undo'); assert.equal((await state()).project.layers.length, was.layers.length)
+})
+
+test('opening the project that is already open keeps the edit just made', async () => {
+  const { id } = (await state()).project
+  for (let i = 0; i < 5; i++) { void post('/api/edit', { label: 'x', edits: [{ op: 'set_project', patch: { duration: 5 + i } }] }); await post('/api/projects/open', { id }); assert.equal((await state()).project.settings.duration, 5 + i) }
+  await post('/api/edit', { label: 'x', edits: [{ op: 'set_project', patch: { duration: 4 } }] })
+})
+
 test('ProRes export can leave the wallpaper transparent', async () => {
   const file = await exported({ from: 1.5, to: 1.8, format: 'prores', transparent: true })
   const [corner, middle] = await Promise.all([pixel(file, 0, 4, 4, 'rgba'), pixel(file, 0, 320, 180, 'rgba')])

@@ -63,6 +63,16 @@ const videoAsset = (p: Project, l: LayerOf<'video'>) => {
   return a?.width && a.height ? { ...a, width: a.width, height: a.height } : null
 }
 
+/** One frame of a video. A slow video's last frame can begin well before the file ends, so this steps back until there is one. */
+async function grab(p: Project, a: NonNullable<ReturnType<typeof videoAsset>>, at: number): Promise<Picture | null> {
+  const end = a.duration ?? 1e9
+  for (const back of [0.05, 0.12, 0.35, 1.1]) {
+    const r = await run(['-ss', Math.max(0, Math.min(at, end - back)).toFixed(4), '-i', assetPath(p, a.file), '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'])
+    if (r.stdout.length === a.width * a.height * 4) return pixels(r.stdout, a.width, a.height)
+    if (at < end - 1.1) break
+  }
+  return null
+}
 /** Draws single frames out of order, for Claude's previews and snapshots. */
 export async function still(p: Project, t: number, width: number): Promise<{ canvas: Canvas; env: NodeEnv }> {
   const env = new NodeEnv(p), scale = width / p.settings.width
@@ -71,9 +81,7 @@ export async function still(p: Project, t: number, width: number): Promise<{ can
     if (l.type !== 'video' || !isLive(p, l, t)) return
     const a = videoAsset(p, l)
     if (!a) return
-    const at = Math.max(0, Math.min((t - l.start + l.trim) * l.speed, (a.duration ?? 1e9) - 0.05))
-    const r = await run(['-ss', at.toFixed(4), '-i', assetPath(p, a.file), '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'])
-    if (r.stdout.length === a.width * a.height * 4) env.setFrame(l.id, pixels(r.stdout, a.width, a.height))
+    env.setFrame(l.id, await grab(p, a, (t - l.start + l.trim) * l.speed))
   }))
   const canvas = createCanvas(Math.round(width), Math.round(p.settings.height * scale))
   renderAt(canvas.getContext('2d') as unknown as CanvasRenderingContext2D, env, p, t, scale)
@@ -92,11 +100,13 @@ export class VideoReader {
   #size: number
   readonly width: number
   readonly height: number
+  #still: () => Promise<Picture | null>
   constructor(p: Project, l: LayerOf<'video'>, firstFrameAt: number) {
     const a = videoAsset(p, l)!
     this.width = a.width; this.height = a.height; this.#size = a.width * a.height * 4
     this.#canvas = createCanvas(a.width, a.height)
     const from = Math.max(0, (firstFrameAt - l.start + l.trim) * l.speed)
+    this.#still = () => grab(p, a, from)
     this.#child = spawn(FFMPEG, ['-v', 'error', '-nostdin', '-ss', from.toFixed(4), '-i', assetPath(p, a.file), '-an',
       '-vf', `setpts=(PTS-STARTPTS)/${l.speed},fps=${p.settings.fps}`, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
     const out = this.#child.stdout!
@@ -107,7 +117,8 @@ export class VideoReader {
   /** The next frame; holds the last one once the file runs out. */
   async next(): Promise<Picture | null> {
     while (this.#have < this.#size && !this.#ended) await new Promise<void>(r => { this.#wake = r })
-    if (this.#have < this.#size) return this.#last
+    // Starting past the end of the file shows its last frame, as the preview does.
+    if (this.#have < this.#size) return this.#last ??= await this.#still()
     const all = this.#chunks.length === 1 ? this.#chunks[0] : Buffer.concat(this.#chunks)
     const rest = all.subarray(this.#size)
     this.#chunks = rest.length ? [rest] : []; this.#have = rest.length

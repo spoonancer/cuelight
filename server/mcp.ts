@@ -7,6 +7,7 @@ import { guide } from '../shared/guide.ts'
 import type { Project } from '../shared/schema.ts'
 import { stepLabel } from '../shared/steps.ts'
 import { remaining, type SoundState } from '../shared/sound.ts'
+import { VERSION } from '../shared/version.ts'
 
 // Claude starts its own copy of this file. It holds no project data: every call goes to the running
 // editor, so Claude and the person always work on the same project.
@@ -21,7 +22,7 @@ async function call<T>(path: string, body?: object): Promise<T> {
       const req = http.request(BASE + path, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' } }, r => { const d: Buffer[] = []; r.on('data', x => d.push(x)); r.on('error', no); r.on('end', () => ok({ ok: (r.statusCode ?? 500) < 300, text: Buffer.concat(d).toString() })) })
       req.on('error', no); req.end(body && JSON.stringify(body))
     })
-  } catch { throw new Error('Cuelight is not running. Ask the user to start it with "npm start" in the Cuelight folder, then try again.') }
+  } catch { throw new Error('Cuelight is not open. Ask the user to open the Cuelight app, then try again.') }
   const data = JSON.parse(res.text) as T & { error?: string }
   if (!res.ok) throw new Error(data.error ?? 'The editor returned an error.')
   return data
@@ -35,8 +36,8 @@ const EMPTY = new Set(['trim', 'rotation', 'hidden', 'space', 'name', 'letterSpa
 const brief = (o: object) => Object.fromEntries(Object.entries(o).filter(([k, v]) =>
   !(Array.isArray(v) && !v.length) && !(EMPTY.has(k) && (!v || v === 'world')) && !((k === 'scale' || k === 'opacity') && v === 1) && !((k === 'enter' || k === 'exit') && v.preset === 'none')))
 
-const server = new McpServer({ name: 'cuelight', version: '0.1.0' }, {
-  instructions: 'Cuelight is the video editor open on the user\'s screen. Call get_guide once before your first edit, then get_project. Edit with edit_project, and check your work with render_frames. The user sees every change live and can undo it.',
+const server = new McpServer({ name: 'cuelight', version: VERSION }, {
+  instructions: 'Cuelight is the video editor open on the user\'s screen. Call get_guide once before your first edit, then get_project. Edit with edit_project, and check your work with render_frames. The user sees every change live and can undo it. For anything only they can do, such as recording the screen, the guide names the button to press.',
 })
 /** The app's own assistant shows its steps itself. Any other app is shown by name, so it's clear who is editing. */
 const BUILT_IN = process.env.CUELIGHT_ASSISTANT === '1'
@@ -49,7 +50,7 @@ const register = server.registerTool.bind(server) as (name: string, config: { in
 server.registerTool = ((name: string, config: { inputSchema?: unknown }, run: (...a: any[]) => unknown) => register(name, config, (...a) => { seen(stepLabel(name, config.inputSchema ? a[0] : {})); return run(...a) })) as typeof server.registerTool
 const read = { readOnlyHint: true, openWorldHint: false }, write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
 
-server.registerTool('get_guide', { title: 'Read the editing guide', description: 'How to edit in Cuelight: every layer type with its fields, motion presets, edit operations and style advice. Read once before the first edit.', annotations: read }, async () => say(text(guide())))
+server.registerTool('get_guide', { title: 'Read the editing guide', description: 'How to edit in Cuelight: every layer type with its fields, what each motion, effect and camera setting does, sound, cutting, every edit operation, and what the user can do by hand in the app. Read once before the first edit.', annotations: read }, async () => say(text(guide())))
 
 server.registerTool('get_project', {
   title: 'Read the project', description: 'The open project: settings, layers, camera moves, audio, markers, imported files and recent changes. Pass layer ids to read only those.',
@@ -73,7 +74,7 @@ server.registerTool('edit_project', {
 })
 
 server.registerTool('render_frames', {
-  title: 'Look at frames', description: 'Draws up to 8 moments of the video exactly as they will export, and lists where each layer sits. Use it to check your work.',
+  title: 'Look at frames', description: 'Draws up to 8 moments of the video exactly as they will export, and lists where each layer sits: its centre, its size, and pastEdgeBy when it runs off the picture. Use it to check your work.',
   inputSchema: { times: z.array(z.number().min(0)).min(1).max(8), width: z.number().int().min(320).max(1920).default(960) }, annotations: read,
 }, async a => {
   const list = await call<{ t: number; image: string; layers: unknown[] }[]>('/api/frames', a)

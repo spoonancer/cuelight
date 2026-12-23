@@ -100,12 +100,19 @@ export function actionsOf(p: Project): Actions {
     legs.push({ at, duration: m.duration, x: m.x + gx, y: m.y + gy, click: false, straight: true })
     const d = a.drags.get(target.id) ?? { x: [], y: [] }
     a.drags.set(target.id, d)
-    d.x.push({ at, duration: m.duration, to: (d.x.at(-1)?.to ?? 0) + m.x - o.x, ease: 'inOut' })
-    d.y.push({ at, duration: m.duration, to: (d.y.at(-1)?.to ?? 0) + m.y - o.y, ease: 'inOut' })
+    // Measured from where the window would be without any dragging, so two jobs at once still end at the same place.
+    const dx = valueAt(0, d.x, at), dy = valueAt(0, d.y, at)
+    d.x.push({ at, duration: m.duration, to: dx + m.x - o.x, ease: 'inOut' })
+    d.y.push({ at, duration: m.duration, to: dy + m.y - o.y, ease: 'inOut' })
   }
   return a
 }
 
+/** How far the mouse has carried a layer by a moment. */
+export function draggedBy(p: Project, id: string, t: number) {
+  const d = actionsOf(p).drags.get(id)
+  return { x: d ? valueAt(0, d.x, t) : 0, y: d ? valueAt(0, d.y, t) : 0 }
+}
 /** When a layer leaves the screen, which is sooner if the mouse closes it. */
 export function endOf(p: Project, l: Layer): number {
   const closed = actionsOf(p).closes.get(l.id)
@@ -177,6 +184,7 @@ export function typed(text: string, t: number, speed: number, seed: number): num
   let sum = 0
   for (let i = 0; i < n; i++) sum += cost(i)
   let budget = t / total * sum
-  for (let i = 0; i < n; i++) if ((budget -= cost(i)) < 0) return i
+  // An emoji is two characters long, and half of one can't be drawn.
+  for (let i = 0; i < n; i++) if ((budget -= cost(i)) < 0) return /[\uD800-\uDBFF]/.test(text[i - 1] ?? '') ? i - 1 : i
   return n
 }

@@ -24,33 +24,83 @@ export function guide(): string {
 Videos look like a computer desktop performing: windows open, a mouse works them, the camera moves in.
 
 BASICS
-- Times are seconds. Positions are stage pixels from the top left; x/y is a layer's centre. The stage is normally 1920x1080.
-- Later layers are drawn on top. Put the cursor layer last.
-- "at" inside a layer counts from the layer's own start. Camera moves and markers use timeline time.
+- Times are seconds. Positions are stage pixels from the top left; x/y is a layer's centre, and leaving them out puts it in the middle. The stage is normally 1920x1080, but read settings.width and height: phone (1080x1920), square (1080x1080) and wide (2560x1080) videos are common.
+- Later layers are drawn on top. Put the cursor layer last. add_layer takes an index, and reorder_layer changes the order (0 is the back).
+- "at" inside a layer counts from the layer's own start. If it has a trim, which splitting and left-edge trims set, the timeline time is start - trim + at. Camera moves, sounds and markers use timeline time.
 - An animation or camera move starts at "at", takes "duration", arrives at its value and holds it. To hold a zoom, just don't add another move.
-- Lists (moves, lines, animations, messages, blocks, effects) are replaced whole by update_layer, so send the full list.
+- Lists (moves, lines, animations, messages, blocks, effects) are replaced whole by update_layer, so send the full list. background and desktop in set_project are merged, so send only what changes.
+- Give layers a short name. It is what the user sees on the timeline. hidden:true takes a layer out of the picture and the sound without deleting it.
 
 HOW TO MAKE IT LOOK GOOD
 - Use one cursor layer spanning the scene. Let it drag windows, press buttons and close windows, with the camera following the thing that matters.
 - Prefer "pop" to open windows and short moves of 0.4 to 0.9s. Overlap the action: start the camera move slightly before the thing it is moving to.
 - Start something new about every 1.5 to 3 seconds. Leave text up long enough to read: roughly 0.3s per word plus 0.5s.
-- Zooms of 1.3 to 2.2 feel natural. At zoom z the camera shows 1920/z by 1080/z pixels around its centre.
-- Terminal commands take text length / typingSpeed + 0.2s. Extend the layer to fit.
 - For captions use text layers with space "screen", so the camera doesn't move them.
 - Make original pictures (charts, diagrams, icons, maps) with create_visual, then place them with an image layer. Build a chart from several visuals or shape layers if parts should move separately.
 - After editing, call render_frames at the busiest moments, look at the result, and fix overlaps, clipped text and anything reported with pastEdgeBy that wasn't meant to run off screen.
 
+MOTION
+- enter and exit (every layer but the cursor): fade; pop (grows with a small bounce); rise (floats up); drop (comes down); slide-left (in from the right edge, out to the left); slide-right (the reverse); zoom (settles from oversized, leaves growing); whip (very fast, leaning, in from the right); spin (small turn while growing); glitch (torn and flickering); unfold (opens from a thin line). 0.3 to 0.6s suits most. exit plays in the last "duration" seconds of the layer.
+- animations change one property to a value: x, y, scale, rotation and opacity on any layer, w and h on anything with a size, scroll on browser and code. Use two for a diagonal move. Text size can't be animated, so animate scale. duration 0 jumps.
+- ease: inOut for most moves, out for things arriving, in for things leaving, linear for steady scrolls and spins, spring and back to go slightly past and settle.
+- effects draw attention where they happen: pulse (one gentle swell), bounce, wiggle, shake (an impact or error), glitch, flash (a white blink). strength 1 is normal, up to 5.
+- Many short linear animations or moves one after another are a performance the user recorded by hand. Leave them alone unless asked; to redo one, replace the whole run of that property.
+
+CAMERA
+- x/y is the stage point in the middle of the view, and at zoom z it shows width/z by height/z pixels around it. 1.3 to 2.2 feels natural, 1 at the centre is the whole desktop. To frame a window: zoom = min(width * 0.88 / w, height * 0.86 / h), at its centre. Keep x between width/2/z and width - width/2/z, and y likewise, so the view stays on the stage.
+- duration 0 is a cut, 0.5 fast, 0.9 normal, 1.8 slow. shake 0.5 to 2 rattles the view and dies away during the move; to shake without moving, repeat the current x, y and zoom.
+- The wallpaper drifts only a little, which gives depth. space "screen" layers don't move at all.
+
+LAYERS
+- text: font sans, mono, serif (elegant) or poster (tall, bold headlines). reveal: type (with a caret, 18 characters a second), words (5 a second), letters (24), lines (2). background, padding and radius make a label or button.
+- terminal: a command takes delay + text length / typingSpeed + 0.2s, other lines appear after their delay. It scrolls by itself. Extend the layer to fit.
+- browser: a page of blocks from top to bottom: heading, text, image, button, divider, space. Animate scroll to move down the page. typeUrl types the address first, and the page appears after 0.85s + address length / 20.
+- chat: each message waits delay, then shows typing dots for typing seconds, then appears. It scrolls by itself.
+- code: typingSpeed types it out, highlight keeps chosen line numbers bright, diff colours lines starting with + or -, scroll moves it. Language colours are automatic.
+- notification: grows to fit its body. Put it near the top right, with slide-left in and slide-right out.
+- shape: rect, ellipse, line, arrow. w is the length of a line or arrow and rotation aims it. draw is how long it takes to draw itself. An unfilled rect or ellipse circles something; an arrow points at it.
+- image: contain shows all of it, cover fills the box. Works with imported files, create_visual and create_image.
+- video: look window (title bar), plain, or webcam (REC badge and timer). In window the title bar takes 48 pixels, so h = w * video height / video width + 48. trim skips the beginning, in timeline seconds (file seconds / speed). speed 0.1 to 10. Its sound plays at volume; 0 is silent. A layer longer than its video holds the last frame.
+- cursor: move glides, click presses with a ring, drag carries the target window by its title bar until its centre is at x/y, close presses its close button and the window leaves then. click with a target goes to the window's centre, so to press something inside it, give x/y and no target. x/y are where the pointer tip lands. Leave about 0.6s before a drag for the mouse to get there. After a drag the window's own x/y in the project stay the same, but it is drawn where it was dropped. style hand suits links.
+- A cursor with "over" came with a screen recording: its places belong to that video at that size, and it follows when the video moves. Change its moves in the same coordinates.
+- Every text, terminal, browser, chat and code window has a dark or light theme or its own colours. Mix them on purpose, not by accident.
+
+WHOLE PROJECT (set_project)
+- background: 1 to 5 gradient colors with an angle, or assetId for a picture as wallpaper, and dim (0 to 1) to darken it so windows stand out.
+- desktop: style mac or windows changes every window's buttons. bar shows the menu bar (top 38 pixels) or taskbar (bottom 60 pixels), with clock and, on mac, app.
+- width, height (even numbers up to 7680), fps (24, 25, 30, 50, 60), duration, name, and seed, which varies the shakes and typing rhythm. Changing the shape doesn't move layers, so place them again.
+
+TIMING AND CUTTING
+- shift_time opens a gap (by above 0) or closes one (by below 0): everything starting at or after "from" moves, later mouse jobs in a spanning cursor layer too, and the project length changes. To cut a part out, split at both ends, remove the middle, then shift_time by minus its length.
+- split_layer keeps the picture identical across the cut and leaves the entrance on the first half and the exit on the second. duplicate_layer copies everything, at a new start if given.
+- Markers are called sections in the app. Add one at the start of each scene in longer videos; the user can snap to them.
+- Layers can run past the project's end, but only what is inside duration is seen. edit_project tells you with runPastTheEnd.
+- You and the user share one history. recentChanges in get_project shows who did what, and undo takes back the latest step, which may be theirs.
+
 SOUND
 - By default, give scenes you build sound effects with create_sound_effects: a click for each press, a soft pop as a window opens, keys while text types, a chime for a message, a whoosh on a fast camera move. Not every movement needs one; leave some quiet.
-- Work out times from the layers: a cursor click sounds at the layer's start + the move's "at" + its "duration". Entrances sound at the layer's start. Camera whooshes start with the move.
-- Volumes: 0.3 to 0.6 for clicks and pops, 0.15 to 0.35 for whooshes, typing and backgrounds. Never louder than speech.
-- remove_asset deletes a file and every clip using it. Only do that when the user asks.
-- Sounds cost the user credits. Reuse an asset for repeats, and check the project's assets before making a new one.
+- Work out times from the layers: a cursor click sounds at the layer's start - trim + the move's "at" + its "duration". Entrances sound at the layer's start. Camera whooshes start with the move.
+- Volumes: 0.3 to 0.6 for clicks and pops, 0.15 to 0.35 for whooshes, typing and backgrounds. Never louder than speech. fadeIn and fadeOut are seconds. Generate a background with loop:true, then repeat the asset end to end with add_audio.
+- Sounds cost the user credits. Reuse an asset for repeats, and check the project's assets before making a new one. sound_info is free and lists voices, models and credits left.
 - Music and voiceovers only when the user asks. Put music under speech at 0.12 to 0.2.
 
+FILES
+- assets in get_project lists every file with its id, size and length. The user adds more by dropping them in the window, with Import (from this computer or another project), Record screen or Record voice.
+- remove_asset deletes a file and every clip using it. Only do that when the user asks.
+- export_video makes MP4, or ProRes for editing apps. transparent (ProRes only) leaves out the wallpaper, for laying the video over something else. from and to export a part, height 720 to 2160 changes the size.
+
+WHAT THE USER CAN DO BY HAND (point them there when it is easier, or when only they can do it)
+- Left panel: add any layer, a camera move or sound at the playhead; Record screen (a window or the whole screen, with their voice and the computer's sound if wanted, and in the app a separate mouse that can be edited); Create an image; Import files.
+- On the picture: drag to move, drag the corner to resize, Shift to keep its shape or a straight line. With a camera move selected, drag its frame or click a window to zoom to it.
+- Right panel for a selected layer: Animate from the playhead (Move to, Grow, Shrink, Turn, Fade), and Moving it, Resizing it or Turning it, which record what they act out while the video plays. For the mouse: Click on, Move to, Drag a window, Close a window, or Record my own movement.
+- Timeline: drag blocks to move them and their edges to trim, drag over empty space or Shift-click to choose several, S splits, M adds a section, Record voice records a voiceover. Ctrl or Command with D duplicates, with Z undoes.
+- Player: Space plays, arrows step a frame, F is full screen. The volume slider changes only what they hear, never the video.
+- Export (top right) has the same choices as export_video, plus the encoder.
+- Settings: Appearance (themes and accent color), Timeline, Projects and export (starting shape, frame rate, length), Save locations, Assistant (Claude or ChatGPT, model, thinking level, image generation), Other AI apps, ElevenLabs, Updates. Only the user can change these, switch projects or connect accounts.
+
 EDITS (send many in one edit_project call; if one fails, none are applied)
-set_project{patch} add_layer{layer,index?} update_layer{id,patch} remove_layer{id} duplicate_layer{id,newId?,start?} split_layer{id,at} reorder_layer{id,index}
-add_camera{move} update_camera{id,patch} remove_camera{id} add_audio{clip} update_audio{id,patch} remove_audio{id} split_audio{id,at} add_marker{marker} update_marker{id,patch} remove_marker{id} shift_time{from,by}
+set_project{patch} add_layer{layer,index?} update_layer{id,patch} remove_layer{id} duplicate_layer{id,newId?,start?} split_layer{id,at,newId?} reorder_layer{id,index}
+add_camera{move} update_camera{id,patch} remove_camera{id} add_audio{clip} update_audio{id,patch} remove_audio{id} split_audio{id,at,newId?} add_marker{marker} update_marker{id,patch} remove_marker{id} remove_asset{id} shift_time{from,by}
 Example: {"op":"add_layer","layer":{"id":"term","type":"terminal","start":0.5,"duration":8,"enter":{"preset":"pop"},"lines":[{"kind":"command","text":"npm run build"},{"kind":"success","text":"Done in 1.2s","delay":0.6}]}}
 Example: {"op":"add_layer","layer":{"id":"mouse","type":"cursor","duration":12,"x":1700,"y":950,"moves":[{"at":2,"action":"drag","target":"term","x":700,"y":520},{"at":6,"action":"close","target":"term"}]}}
 

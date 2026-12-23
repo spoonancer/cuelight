@@ -71,7 +71,9 @@ test('it cannot write files, even if it tries', async () => {
 test('stop works mid-request, and signing out disconnects', async () => {
   openai.set.slow = true; void post('/api/assistant/send', { text: 'x' }); const n = asked().length
   for (let i = 0; asked().length === n && i < 100; i++) await new Promise(r => setTimeout(r, 50))
-  assert.ok(state.busy); await post('/api/assistant/stop'); await until(() => !state.busy, 'stops'); openai.set.slow = false
-  await ask(); assert.deepEqual(state.notice, null)
+  assert.ok(state.busy); await post('/api/assistant/stop'); openai.set.slow = false
+  // The next request goes out at once, while word of the stopped one is still on its way.
+  const had = state.messages.length; void post('/api/assistant/send', { text: 'Add a title', playhead: 1.5 })
+  await until(() => state.messages.length > had && !state.busy, 'the next one ends'); assert.deepEqual(state.notice, null); assert.ok(state.messages.at(-1)!.parts.length, 'the new reply is not cut short')
   await post('/api/chatgpt/sign-out'); await until(() => state.account === 'out', 'signs out'); await post('/api/assistant/send', { text: 'x' }); await until(() => !state.busy && !!state.notice, 'refuses'); assert.equal((state.notice as AssistantState['notice'])?.kind, 'error')
 })

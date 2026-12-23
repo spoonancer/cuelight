@@ -77,7 +77,7 @@ function Transport() {
     <button className="icon" aria-label="Go to the start" title="Go to the start (Home)" onClick={() => player.seek(0)}><SkipBack /></button>
     <button className="play" onClick={() => player.toggle()} title="Space">{playing ? <Pause /> : <Play />}{playing ? 'Pause' : 'Play'}</button>
     <div className="loud"><button className="icon" aria-label={muted ? 'Turn sound on' : 'Turn sound off'} title={muted ? 'Turn sound on' : 'Turn sound off'} onClick={() => player.mute()}>{muted ? <VolumeX /> : loud < 0.5 ? <Volume1 /> : <Volume2 />}</button>
-      <span><input type="range" aria-label="Volume" min={0} max={1} step={0.01} value={loud} onChange={e => player.setVolume(+e.target.value)} /></span></div>
+      <span><span><input type="range" aria-label="Volume" min={0} max={1} step={0.01} value={loud} style={{ '--v': loud } as CSSProperties} onChange={e => player.setVolume(+e.target.value)} /></span></span></div>
     <span className="time"><span ref={time}>0:00.00</span><small>{clock(p.settings.duration)}</small></span>
     {!full && <button className="icon" aria-label={big ? 'Make the player smaller' : 'Enlarge the player'} title={big ? 'Back to the editor (Escape)' : 'Enlarge the player'} onClick={() => enlarge(!big)}>{big ? <Minimize2 /> : <Maximize2 />}</button>}
     <button className="icon" aria-label={full ? 'Leave full screen' : 'Full screen'} title={full ? 'Leave full screen (Escape)' : 'Full screen (F)'} onClick={fullscreen}>{full ? <Minimize2 /> : <Expand />}</button>
@@ -117,7 +117,9 @@ function App() {
       const el = e.target as HTMLElement, v = current(), mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase()
       if (mod && k === ',') { e.preventDefault(); return openSettings() }
       if (mod && k === 'o') { e.preventDefault(); return openProjects() }
-      if (!v || el.closest('input:not([type=checkbox]),textarea,select,dialog')) return
+      if (!v || el.closest('input:not([type=checkbox],[type=range]),textarea,select,dialog')) return
+      // A slider keeps the keys that move it. Everything else still works after one has been touched.
+      if (el.closest('[type=range]') && /^(arrow|home|end|page)/.test(k)) return
       const go = (f: () => void) => { e.preventDefault(); f() }
       if (mod && k === 'z') return go(() => void (e.shiftKey ? redo() : undo()))
       if (mod && k === 'y') return go(() => void redo())

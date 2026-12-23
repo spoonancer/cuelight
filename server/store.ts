@@ -76,6 +76,8 @@ export class Store {
     return copy
   }
   async open(id: string) {
+    // The project may be the one that is open, with its last edit still on the way to the disk.
+    await this.#saving
     const project = await this.read(id)
     await this.close()
     this.#reset({ ...project, id })

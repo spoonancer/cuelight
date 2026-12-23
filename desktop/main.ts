@@ -106,7 +106,7 @@ function openWindow() {
 const history = (which: 'undo' | 'redo') => async () => {
   const wc = win?.webContents
   if (!wc) return
-  const typing = await wc.executeJavaScript(`!!document.activeElement?.matches('textarea,input:not([type=checkbox]):not([type=color])')`)
+  const typing = await wc.executeJavaScript(`!!document.activeElement?.matches('textarea,input:not([type=checkbox],[type=color],[type=range],[type=radio])')`)
   if (typing) wc[which](); else void wc.executeJavaScript(`void window.cuelight?.${which}()`)
 }
 function menu() {

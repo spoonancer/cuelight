@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { MonitorDot, MousePointer2, PanelTop, Play, Type, Upload } from 'lucide-react'
 import { boundsAt, renderAt, type Bounds } from '../../shared/render.ts'
-import { cameraAt, isLive } from '../../shared/motion.ts'
+import { cameraAt, isLive, poseAt } from '../../shared/motion.ts'
 import type { Edit } from '../../shared/edits.ts'
-import type { CameraMove, Layer, Project } from '../../shared/schema.ts'
+import type { CameraMove, Layer, LayerOf, Project } from '../../shared/schema.ts'
 import { performed, setAt, within, type Sample } from '../../shared/record.ts'
 import { addLayer, edit, importFiles, notify, placeAsset, preview, select, setTool, useView } from './client.ts'
 import { player, usePlaying, WebEnv } from './player.ts'
@@ -20,10 +20,14 @@ export function moved(l: Layer, dx: number, dy: number): Record<string, unknown>
 /** The project without its camera, which is how a camera move is set up: the whole desktop, with a frame on it. */
 const plain = new WeakMap<Project, Project>()
 const flat = (p: Project) => { let q = plain.get(p); if (!q) plain.set(p, q = { ...p, camera: [] }); return q }
+/** The moment on show. The very end of the timeline shows the last frame rather than nothing. */
+export const shownAt = (p: Project) => Math.min(player.time, p.settings.duration - 0.5 / p.settings.fps)
+/** A layer as it is once it has arrived and nothing is shaking it. */
+const settled = (l: Layer): Layer => ({ ...l, enter: { ...l.enter, preset: 'none' }, exit: { ...l.exit, preset: 'none' }, effects: [] })
 let measure: ((p: Project, l: Layer) => Bounds) | null = null
 /** The camera view that shows one window comfortably. */
 export function framing(p: Project, l: Layer) {
-  const b = measure?.(flat(p), l) ?? { x: l.x, y: l.y, w: 800, h: 500 }, { width: W, height: H } = p.settings
+  const b = measure?.(flat(p), settled(l)) ?? { x: l.x, y: l.y, w: 800, h: 500 }, { width: W, height: H } = p.settings
   return within(p, b.x, b.y, Math.min(3, Math.max(1.15, Math.min(W * 0.88 / b.w, H * 0.86 / b.h))))
 }
 const DO = { move: 'Drag it around the picture', size: 'Drag away from its middle to grow it, and back to shrink it', spin: 'Drag around its middle to turn it' }
@@ -49,8 +53,7 @@ export function Stage() {
       const { p, selected } = latest.current, c = canvas.current!, ctx = c.getContext('2d')!, e = env.current!
       e.project = p
       e.sync(player.time, player.playing, player.muted, player.volume)
-      // The very end of the timeline shows the last frame rather than nothing.
-      const t = Math.min(player.time, p.settings.duration - 0.5 / p.settings.fps), k = c.width / p.settings.width
+      const t = shownAt(p), k = c.width / p.settings.width
       renderAt(ctx, e, p, t, k)
       const l = p.layers.find(l => l.id === selected), el = outline.current!
       if (l && isLive(p, l, t) && !player.playing) {
@@ -72,7 +75,7 @@ export function Stage() {
 
   const dpr = Math.min(2, window.devicePixelRatio || 1), k = Math.min(1, box.w * dpr / W)
   const at = (e: PointerEvent) => { const b = canvas.current!.getBoundingClientRect(); return { x: (e.clientX - b.left) / b.width * W, y: (e.clientY - b.top) / b.height * H } }
-  const bounds = (l: Layer) => boundsAt(canvas.current!.getContext('2d')!, env.current!, shot, l, player.time)
+  const bounds = (l: Layer) => boundsAt(canvas.current!.getContext('2d')!, env.current!, shot, l, shownAt(p))
   const inside = (b: Bounds, x: number, y: number) => {
     const a = -b.rotation * Math.PI / 180, dx = x - b.x, dy = y - b.y
     return Math.abs(dx * Math.cos(a) - dy * Math.sin(a)) <= b.w / 2 + 6 && Math.abs(dx * Math.sin(a) + dy * Math.cos(a)) <= b.h / 2 + 6
@@ -96,17 +99,19 @@ export function Stage() {
     if (e.button) return
     if (tool?.kind === 'perform') return perform(e, tool.id)
     player.pause()
-    const { x, y } = at(e), here = shot.layers.filter(l => isLive(shot, l, player.time)), hit = [...here].reverse().find(l => inside(bounds(l), x, y) && !(tool?.kind === 'aim' && (l.type === 'cursor' || l.id === tool.not)))
+    const { x, y } = at(e), here = shot.layers.filter(l => isLive(shot, l, shownAt(p))), hit = [...here].reverse().find(l => inside(bounds(l), x, y) && !(tool?.kind === 'aim' && (l.type === 'cursor' || l.id === tool.not)))
     if (tool?.kind === 'aim') {
       if (tool.window && !hit) return notify('Click one of the windows, or press Escape to cancel.')
-      const c = cameraAt(p, player.time)
+      const c = cameraAt(p, shownAt(p))
       setTool(null)
-      return tool.done({ x: r(c.x + (x - W / 2) / c.zoom), y: r(c.y + (y - H / 2) / c.zoom), layer: hit?.id ?? '' })
+      return tool.done({ x: r(c.x + (x - W / 2) / c.zoom), y: r(c.y + (y - H / 2) / c.zoom), layer: hit?.id ?? '', screen: { x: r(x), y: r(y) } })
     }
     if (cam) return track(e, (dx, dy) => [{ op: 'update_camera', id: cam.id, patch: within(p, cam.x + dx, cam.y + dy, cam.zoom) }], 'Move camera', () => { if (hit && hit.type !== 'cursor') void edit([{ op: 'update_camera', id: cam.id, patch: framing(p, hit) }], `Zoom to ${hit.name || hit.id}`) })
     select(hit?.id ?? null)
     if (!hit) return
-    const zoom = hit.space === 'screen' ? 1 : cameraAt(p, player.time).zoom
+    // The mouse of a screen recording keeps its places in the recording's own size.
+    const on = hit.type === 'cursor' && hit.over && p.layers.find(l => l.id === hit.over!.id), pose = on && poseAt(p, on, shownAt(p))
+    const zoom = (hit.space === 'screen' ? 1 : cameraAt(p, shownAt(p)).zoom) * (pose ? pose.w * pose.scaleX / (hit as LayerOf<'cursor'>).over!.w || 1 : 1)
     track(e, (dx, dy, lock) => { if (lock) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0 } return [{ op: 'update_layer', id: hit.id, patch: moved(hit, dx / zoom, dy / zoom) }] }, `Move ${hit.name || hit.id}`)
   }
   /** Plays the video while the person moves the layer, then keeps what they did. */
@@ -161,12 +166,13 @@ export function Stage() {
     const l = p.layers.find(l => l.id === selected)
     if (!l) return
     const b = bounds(l), from = at(e), start = Math.max(20, Math.hypot(from.x - b.x, from.y - b.y))
-    const zoom = (l.space === 'screen' ? 1 : cameraAt(p, player.time).zoom) * (l.scale || 1)
+    const zoom = (l.space === 'screen' ? 1 : cameraAt(p, shownAt(p)).zoom) * (l.scale || 1), a = b.rotation * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a)
     track(e, (dx, dy, lock) => {
-      if ('w' in l) { // dragging a corner keeps the opposite one still
+      if ('w' in l) { // dragging a corner keeps the opposite one still, even on something that has been turned
+        ;[dx, dy] = [dx * cos + dy * sin, dy * cos - dx * sin]
         const fixed = lock || l.type === 'image', w = Math.max(40, fixed ? l.w * Math.max(1 + dx / zoom / l.w, 1 + dy / zoom / l.h) : l.w + dx / zoom), h = Math.max(10, fixed ? l.h * w / l.w : l.h + dy / zoom)
-        const s = l.scale || 1
-        return [{ op: 'update_layer', id: l.id, patch: { w: r(w), h: r(h), ...moved(l, (w - l.w) * s / 2, (h - l.h) * s / 2), } }]
+        const s = l.scale || 1, mx = (w - l.w) * s / 2, my = (h - l.h) * s / 2
+        return [{ op: 'update_layer', id: l.id, patch: { w: r(w), h: r(h), ...moved(l, mx * cos - my * sin, mx * sin + my * cos) } }]
       }
       const f = Math.max(0.05, Math.hypot(from.x + dx - b.x, from.y + dy - b.y) / start)
       return [{ op: 'update_layer', id: l.id, patch: { size: r(Math.max(8, l.size * f)), ...(l.type === 'text' ? { maxWidth: r(l.maxWidth * f) } : {}) } }]
@@ -186,7 +192,7 @@ export function Stage() {
       {cam && <div className="frame" style={{ width: box.w / cam.zoom, height: box.h / cam.zoom, left: (cam.x - W / 2 / cam.zoom) * s, top: (cam.y - H / 2 / cam.zoom) * s }}>{['nw', 'ne', 'sw', 'se'].map(c => <i key={c} className={c} onPointerDown={e => zoomFrame(e, cam)} />)}</div>}
       {empty && <div className="empty" onPointerDown={e => e.stopPropagation()}>
         <h2>Put something on the desktop</h2>
-        <p>Add a window, drop in a video or picture, record your screen, or ask the assistant to build the first scene.</p>
+        <p>Add a window, drop in a video or picture, record your screen, or ask your AI assistant to build the first scene.</p>
         <div>
           <button onClick={() => addLayer(STARTERS.terminal, player.time)}><PanelTop />Terminal</button>
           <button onClick={() => addLayer(STARTERS.text, player.time)}><Type />Text</button>

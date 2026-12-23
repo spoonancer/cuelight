@@ -149,7 +149,7 @@ export class Sound {
     if (left !== null && cost > left - this.#reserved) throw new EditError(`This needs about ${cost} credits, and ${Math.max(0, left - this.#reserved)} are left. Nothing was generated.`)
     if (source === 'claude') {
       if (Date.now() - this.#claude.last > 10 * 60000) this.#claude.spent = 0
-      if (this.#claude.spent + cost > s.prefs.cap) throw new EditError(`This would pass the user's limit of ${s.prefs.cap} ElevenLabs credits for one request to Claude (${Math.round(this.#claude.spent)} used so far, this needs about ${cost}). Nothing was generated. Tell the user; they can raise the limit under Sound > Account.`)
+      if (this.#claude.spent + cost > s.prefs.cap) throw new EditError(`This would pass the user's limit of ${s.prefs.cap} ElevenLabs credits for one request to the assistant (${Math.round(this.#claude.spent)} used so far, this needs about ${cost}). Nothing was generated. Tell the user; they can raise the limit under Sound > Account.`)
       this.#claude = { spent: this.#claude.spent + cost, last: Date.now() }
     }
     this.#reserved += cost

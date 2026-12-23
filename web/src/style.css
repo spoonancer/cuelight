@@ -198,4 +198,10 @@ dialog.record { width: min(760px, 94vw) } .record .sources { max-height: min(400
 dialog :not(input, textarea) { user-select: none; -webkit-user-select: none } .question, .steps, .gate { user-select: none; -webkit-user-select: none }
 
 .loud { position: relative } .loud > span { position: absolute; z-index: 15; left: 50%; bottom: 100%; transform: translateX(-50%); padding-bottom: 6px; visibility: hidden; opacity: 0; transition: opacity .12s } .loud:is(:hover, :focus-within) > span { visibility: visible; opacity: 1 }
-.loud input { display: block; width: 34px; height: 116px; min-height: 0; padding: 12px 8px; writing-mode: vertical-lr; direction: rtl; border: 0; border-radius: 9px; background: var(--raise); box-shadow: 0 6px 24px #0a102488; accent-color: var(--cue); cursor: pointer }
+.loud > span > span { display: grid; place-items: center; width: 34px; height: 118px; border-radius: 9px; background: var(--raise); box-shadow: 0 6px 24px #0a102488 }
+/* The filled part ends under the middle of the thumb, so full volume leaves no empty track above it. */
+.loud input { --full: linear-gradient(to top, var(--cue) calc(6px + (100% - 12px) * var(--v)), var(--edge) 0); display: block; width: 18px; height: 96px; min-height: 0; margin: 0; padding: 0; writing-mode: vertical-lr; direction: rtl; appearance: none; border: 0; background: none; cursor: pointer }
+.loud input::-webkit-slider-runnable-track { width: 5px; border-radius: 3px; background: var(--full) }
+.loud input::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-left: -3.5px; border-radius: 50%; background: var(--cue); box-shadow: 0 0 0 2px var(--raise) }
+.loud input::-moz-range-track { width: 5px; border-radius: 3px; background: var(--full) } .loud input::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--cue) }
+.empty p { text-wrap: balance }

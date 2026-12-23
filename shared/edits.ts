@@ -1,8 +1,9 @@
 import { z } from 'zod'
 import {
   audioSchema, cameraMoveSchema, layerSchema, LAYER_TYPES, markerSchema, projectSchema, settingsSchema,
-  type Layer, type Project,
+  type Layer, type LayerOf, type Project,
 } from './schema.ts'
+import { draggedBy, endOf } from './motion.ts'
 
 const rec = z.record(z.string(), z.unknown())
 const ref = z.string()
@@ -27,7 +28,7 @@ export const editSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('update_marker'), id: ref, patch: rec }),
   z.strictObject({ op: z.literal('remove_marker'), id: ref }),
   z.strictObject({ op: z.literal('remove_asset'), id: ref.describe('deletes an imported file and every clip that uses it') }),
-  z.strictObject({ op: z.literal('shift_time'), from: z.number().min(0), by: z.number().describe('moves everything that starts at or after "from"; also changes the project length') }),
+  z.strictObject({ op: z.literal('shift_time'), from: z.number().min(0), by: z.number().describe('moves everything that starts at or after "from", and the later jobs of a mouse layer that spans it; also changes the project length') }),
 ])
 export type Edit = z.infer<typeof editSchema>
 
@@ -90,6 +91,15 @@ export function assetUses(p: Project, id: string) {
   return { layers, audio, inside, clips: layers.length + audio.length }
 }
 
+/** A recorded mouse whose recording is deleted moves to the other half of it, or keeps the places it had on screen. */
+function leave(c: LayerOf<'cursor'>, old: Layer, rest: Layer[]): Layer {
+  const f = c.over!, half = old.type === 'video' && rest.find(l => l.type === 'video' && l.assetId === old.assetId)
+  if (half) return { ...c, over: { ...f, id: half.id } }
+  if (!('w' in old)) return { ...c, over: null }
+  const kx = old.w * old.scale / f.w, ky = old.h * old.scale / f.h, put = <T extends { x: number; y: number }>(v: T) => ({ ...v, x: round(old.x + (v.x - f.x) * kx), y: round(old.y + (v.y - f.y) * ky) })
+  return { ...put(c), size: Math.min(400, Math.max(8, c.size * kx)), moves: c.moves.map(put), over: null }
+}
+
 function applyOne(p: Project, e: Edit): Project {
   switch (e.op) {
     case 'set_project': {
@@ -120,7 +130,12 @@ function applyOne(p: Project, e: Edit): Project {
     }
     case 'remove_layer': {
       const layers = replace(p.layers, find(p.layers, e.id, 'layer'))
-      return { ...p, layers: layers.map(l => l.type === 'cursor' && l.moves.some(m => m.target === e.id) ? { ...l, moves: l.moves.filter(m => m.target !== e.id) } : l) }
+      const old = p.layers.find(l => l.id === e.id)!
+      return { ...p, layers: layers.map(l => {
+        if (l.type !== 'cursor') return l
+        const next = l.moves.some(m => m.target === e.id) ? { ...l, moves: l.moves.filter(m => m.target !== e.id) } : l
+        return next.over?.id === e.id ? leave(next, old, layers) : next
+      }) }
     }
     case 'duplicate_layer': {
       const i = find(p.layers, e.id, 'layer'), old = p.layers[i]
@@ -130,9 +145,17 @@ function applyOne(p: Project, e: Edit): Project {
     case 'split_layer': {
       const i = find(p.layers, e.id, 'layer'), l = p.layers[i], cut = round(e.at - l.start)
       if (cut < 0.05 || cut > l.duration - 0.05) throw new EditError(`${e.at}s is not inside layer "${e.id}" (${l.start}s to ${round(l.start + l.duration)}s)`)
+      if (endOf(p, l) <= e.at) throw new EditError(`the mouse has already closed layer "${e.id}" by ${e.at}s`)
+      // The second half begins where the mouse had carried the window, and takes over the jobs still to come.
+      const gone = draggedBy(p, l.id, e.at), id = claimId(p, e.newId, l.type), by = { x: gone.x, y: gone.y } as Record<string, number>
       const a = { ...l, duration: cut, exit: { ...l.exit, preset: 'none' as const } }
-      const b = { ...structuredClone(l), id: claimId(p, e.newId, l.type), start: round(e.at), trim: round(l.trim + cut), duration: round(l.duration - cut), enter: { ...l.enter, preset: 'none' as const } }
-      return { ...p, layers: replace<Layer>(p.layers, i, a, parse(layerSchema, b, 'second half')) }
+      const b = { ...structuredClone(l), id, start: round(e.at), trim: round(l.trim + cut), duration: round(l.duration - cut), enter: { ...l.enter, preset: 'none' as const },
+        x: round(l.x + gone.x), y: round(l.y + gone.y), animations: l.animations.map(m => by[m.prop] ? { ...m, to: round(m.to + by[m.prop]) } : m) }
+      const layers = replace<Layer>(p.layers, i, a, parse(layerSchema, b, 'second half'))
+      return { ...p, layers: layers.map(c => c.type !== 'cursor' || !c.moves.some(m => m.target === l.id) ? c : { ...c, moves: c.moves.map(m => {
+        const at = c.start - c.trim + m.at
+        return m.target === l.id && (m.action === 'drag' ? at : at + m.duration) >= e.at ? { ...m, target: id } : m
+      }) }) }
     }
     case 'reorder_layer': {
       const i = find(p.layers, e.id, 'layer'), rest = replace(p.layers, i)
@@ -186,10 +209,15 @@ function applyOne(p: Project, e: Edit): Project {
       return {
         ...p,
         settings: parse(settingsSchema, { ...p.settings, duration: round(p.settings.duration + e.by) }, 'project length'),
-        layers: p.layers.map(l => ({ ...l, start: move(l.start) })),
+        layers: p.layers.map(l => {
+          if (l.type !== 'cursor' || l.over || l.start >= e.from || l.start + l.duration <= e.from) return { ...l, start: move(l.start) }
+          // One mouse usually works through the whole video, so its later jobs stay with the windows they are for.
+          const shift = l.start - l.trim, later = (a: number) => round(Math.max(0, move(a + shift) - shift)), timed = <T extends { at: number }>(list: T[]) => list.map(x => ({ ...x, at: later(x.at) }))
+          return { ...l, duration: round(Math.max(0.05, l.duration + e.by)), moves: timed(l.moves).sort((a, b) => a.at - b.at), animations: timed(l.animations), effects: timed(l.effects) }
+        }),
         audio: p.audio.map(c => ({ ...c, start: move(c.start) })),
         camera: p.camera.map(c => ({ ...c, at: move(c.at) })).sort((a, b) => a.at - b.at),
-        markers: p.markers.map(m => ({ ...m, at: move(m.at) })),
+        markers: p.markers.map(m => ({ ...m, at: move(m.at) })).sort((a, b) => a.at - b.at),
       }
     }
   }
