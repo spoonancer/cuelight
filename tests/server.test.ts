@@ -10,8 +10,9 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { probe, run } from '../server/ffmpeg.ts'
 import { ROOT } from '../server/paths.ts'
+import { freePort } from './port.ts'
 
-const PORT = 4790 + Math.floor(Math.random() * 100), BASE = `http://127.0.0.1:${PORT}`
+const PORT = await freePort(), BASE = `http://127.0.0.1:${PORT}`
 let dir = '', server: ChildProcess, claude: Client
 const post = async (p: string, body: object = {}, headers = {}) => { const r = await fetch(BASE + p, { method: 'POST', body: JSON.stringify(body), headers }); return { status: r.status, data: await r.json() } }
 const state = async () => (await fetch(`${BASE}/api/state`)).json()

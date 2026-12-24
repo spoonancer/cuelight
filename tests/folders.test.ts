@@ -8,8 +8,9 @@ import { newProject } from '../shared/edits.ts'
 import { FORMAT } from '../shared/schema.ts'
 import { run } from '../server/ffmpeg.ts'
 import { ROOT } from '../server/paths.ts'
+import { freePort } from './port.ts'
 
-const PORT = 5300 + Math.floor(Math.random() * 600), BASE = `http://127.0.0.1:${PORT}`
+const PORT = await freePort(), BASE = `http://127.0.0.1:${PORT}`
 let dir: string, server: ChildProcess
 const post = async (p: string, b: object) => { const r = await fetch(BASE + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }); return { status: r.status, data: await r.json() } }
 const state = async () => (await fetch(`${BASE}/api/state`)).json(), list = async () => (await fetch(`${BASE}/api/projects`)).json() as Promise<{ id: string; name: string; folder: string }[]>

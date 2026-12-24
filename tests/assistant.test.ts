@@ -9,8 +9,9 @@ import { after, before, test } from 'node:test'
 import WebSocket from 'ws'
 import type { AssistantState } from '../server/assistant.ts'
 import { ROOT } from '../server/paths.ts'
+import { freePort } from './port.ts'
 
-const PORT = 4900 + Math.floor(Math.random() * 90), BASE = `http://127.0.0.1:${PORT}`
+const PORT = await freePort(), BASE = `http://127.0.0.1:${PORT}`
 let dir = '', server: ChildProcess, ws: WebSocket, state: AssistantState
 const post = (p: string, body = {}) => fetch(BASE + p, { method: 'POST', body: JSON.stringify(body) })
 const mode = (m: string) => writeFile(path.join(dir, 'mode'), m)
@@ -21,7 +22,7 @@ before(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), 'cuelight assistant ')); await mode('plan')
   server = spawn(process.execPath, [path.join(ROOT, 'server/index.ts')], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, CUELIGHT_PORT: String(PORT), CUELIGHT_PROJECTS: path.join(dir, 'p'), CUELIGHT_EXPORTS: path.join(dir, 'e'),
     CUELIGHT_CLAUDE: path.join(ROOT, 'tests/fake-claude.ts'), CLAUDE_CONFIG_DIR: dir, ANTHROPIC_API_KEY: 'test-key', ANTHROPIC_AUTH_TOKEN: 'x', CLAUDE_CODE_USE_BEDROCK: '1', ANTHROPIC_BASE_URL: 'http://x', CLAUDE_CODE_OAUTH_TOKEN: 'x', ANTHROPIC_PROFILE: 'x' } })
-  await new Promise<void>(ok => server.stdout!.on('data', d => String(d).includes('running') && ok()))
+  await new Promise<void>((ok, no) => { server.stdout!.on('data', d => String(d).includes('running') && ok()); server.on('exit', () => no(new Error('server stopped'))) })
   ws = new WebSocket(`ws://127.0.0.1:${PORT}`); ws.on('message', d => { const m = JSON.parse(String(d)); if (m.assistant) state = m.assistant })
   await new Promise(ok => ws.on('open', ok))
 })

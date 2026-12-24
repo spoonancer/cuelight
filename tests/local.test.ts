@@ -18,8 +18,9 @@ import { LOCAL_MODELS, type LocalState } from '../shared/local.ts'
 import { effectFrom, tuneFrom } from '../server/composer.ts'
 import { effort, lengthOf, recipeSchema } from '../shared/synth.ts'
 import { groups, quietParts, reword, wordsFrom } from '../shared/words.ts'
+import { freePort } from './port.ts'
 
-const PORT = 5200 + Math.floor(Math.random() * 90), BASE = `http://127.0.0.1:${PORT}`
+const PORT = await freePort(), BASE = `http://127.0.0.1:${PORT}`
 let dir = '', server: ChildProcess, claude: Client, ws: WebSocket, local: LocalState, talk: any, files: http.Server, ranges: string[] = [], slow = false
 const post = async (p: string, body = {}) => { const r = await fetch(BASE + p, { method: 'POST', body: JSON.stringify(body) }); return { status: r.status, data: await r.json() } }
 const project = async () => (await (await fetch(`${BASE}/api/state`)).json()).project

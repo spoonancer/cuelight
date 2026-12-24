@@ -11,8 +11,9 @@ import WebSocket from 'ws'
 import type { AssistantState } from '../server/assistant.ts'
 import { ROOT } from '../server/paths.ts'
 import { fakeOpenAI, fakeSignIn } from './fake-openai.ts'
+import { freePort } from './port.ts'
 
-const PORT = 5100 + Math.floor(Math.random() * 90), BASE = `http://127.0.0.1:${PORT}`
+const PORT = await freePort(), BASE = `http://127.0.0.1:${PORT}`
 let dir = '', openai: Awaited<ReturnType<typeof fakeOpenAI>>, server: ChildProcess, ws: WebSocket, state: AssistantState & { provider: string }
 const post = async (p: string, body = {}) => { const r = await fetch(BASE + p, { method: 'POST', body: JSON.stringify(body) }); return { status: r.status, data: await r.json() } }
 const until = async (ok: () => boolean, what: string) => { for (let i = 0; i < 300; i++) { if (state && ok()) return; await new Promise(r => setTimeout(r, 50)) } assert.fail(`${what}: ${JSON.stringify(state)}`) }
@@ -22,7 +23,7 @@ const ask = async () => { void post('/api/assistant/send', { text: 'Add a title'
 before(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), 'cuelight gpt ')); openai = await fakeOpenAI(); fakeSignIn(path.join(dir, 'gpt'))
   server = spawn(process.execPath, [path.join(ROOT, 'server/index.ts')], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, CUELIGHT_PORT: String(PORT), CUELIGHT_PROJECTS: path.join(dir, 'p'), CUELIGHT_EXPORTS: path.join(dir, 'e'), CUELIGHT_SETTINGS: path.join(dir, 's.json'), CUELIGHT_CHATGPT_HOME: path.join(dir, 'gpt'), CUELIGHT_OPENAI: openai.url, CODEX_CA_CERTIFICATE: openai.cert, OPENAI_API_KEY: 'sk-never', CODEX_API_KEY: 'sk-never' } })
-  await new Promise<void>(ok => server.stdout!.on('data', d => String(d).includes('running') && ok()))
+  await new Promise<void>((ok, no) => { server.stdout!.on('data', d => String(d).includes('running') && ok()); server.on('exit', () => no(new Error('server stopped'))) })
   ws = new WebSocket(`ws://127.0.0.1:${PORT}`); ws.on('message', d => { const m = JSON.parse(String(d)); if (m.assistant) state = m.assistant }); await new Promise(ok => ws.on('open', ok))
   await post('/api/settings', { provider: 'chatgpt' }); await post('/api/assistant/check'); await until(() => state.provider === 'chatgpt' && state.models.length > 0 && !!state.usage, 'connects')
 })

@@ -13,8 +13,9 @@ import { run } from '../server/ffmpeg.ts'
 import { closeSounds, estimate, type SavedSound, type SoundState } from '../shared/sound.ts'
 import { recipeSchema, RECIPES, render } from '../shared/synth.ts'
 import { fakeElevenLabs, GOOD_KEY } from './fake-elevenlabs.ts'
+import { freePort } from './port.ts'
 
-const PORT = 5000 + Math.floor(Math.random() * 90), BASE = `http://127.0.0.1:${PORT}`
+const PORT = await freePort(), BASE = `http://127.0.0.1:${PORT}`
 let dir = '', eleven: Awaited<ReturnType<typeof fakeElevenLabs>>, server: ChildProcess, claude: Client, ws: WebSocket, wire = '', log = ''
 const saved: unknown[] = []
 const post = async (p: string, body = {}) => { const r = await fetch(BASE + p, { method: 'POST', body: JSON.stringify(body) }); return { status: r.status, data: await r.json() } }
@@ -29,7 +30,7 @@ async function start() {
   // Plays the desktop app's part in keeping the key.
   server.on('message', (m: { saveKey?: string | null }) => { if ('saveKey' in m) { saved.push(m.saveKey); if (m.saveKey) server.send({ keySaved: true }) } })
   for (const s of [server.stdout!, server.stderr!]) s.on('data', d => { log += d })
-  while (!log.includes('running')) await new Promise(r => setTimeout(r, 30))
+  while (!log.includes('running')) if (server.exitCode !== null) throw new Error('server stopped: ' + log); else await new Promise(r => setTimeout(r, 30))
 }
 before(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), 'cuelight sound ')); eleven = await fakeElevenLabs(); await start()

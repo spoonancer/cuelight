@@ -15,8 +15,9 @@ import { whole, wrap } from '../shared/render.ts'
 import { ROOT } from '../server/paths.ts'
 import { follow } from '../server/track.ts'
 import type { LayerOf, Project } from '../shared/schema.ts'
+import { freePort } from './port.ts'
 
-const PORT = 4900 + Math.floor(Math.random() * 90), BASE = `http://127.0.0.1:${PORT}`
+const PORT = await freePort(), BASE = `http://127.0.0.1:${PORT}`
 let dir = '', server: ChildProcess, claude: Client, clip = '', beat = '', talk = ''
 const post = async (p: string, body: object = {}) => { const r = await fetch(BASE + p, { method: 'POST', body: JSON.stringify(body) }); return { status: r.status, data: await r.json() } }
 const project = async (): Promise<Project> => (await (await fetch(`${BASE}/api/state`)).json()).project

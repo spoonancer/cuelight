@@ -2,6 +2,8 @@
 export type Change = { version: string; date: string; added?: string[]; fixed?: string[]; notes?: string[] }
 
 export const CHANGES: Change[] = [
+  { version: '1.0.1', date: '2026-12-24',
+    fixed: ['The copy buttons work again: Copy setup in Settings > Other AI apps, and Copy the AI prompt in Settings > Plugins'] },
   { version: '1.0.0', date: '2026-12-23',
     added: ['Coming from 0.3.2: plugins, editing by text, color and green screen, 3D, styles, reference videos, freeze and speed changes, labels that follow something in a video, and a command finder. The beta entries below have the details'],
     fixed: ['Exports are much faster when a video is cut into many pieces, for example after removing pauses. A 16-minute video with 300 cuts took 8 minutes to put together in our test, and now takes under one. On Windows, so many cuts could stop the export entirely',

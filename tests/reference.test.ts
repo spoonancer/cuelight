@@ -15,8 +15,9 @@ import { ROOT } from '../server/paths.ts'
 import { isPrivate, publicLink } from '../server/reference.ts'
 import { PARTS } from '../shared/recipe.ts'
 import { moments, pacing, site, sitesIn } from '../shared/reference.ts'
+import { freePort } from './port.ts'
 
-const PORT = 5600 + Math.floor(Math.random() * 90), BASE = `http://127.0.0.1:${PORT}`, WIN = process.platform === 'win32'
+const PORT = await freePort(), BASE = `http://127.0.0.1:${PORT}`, WIN = process.platform === 'win32'
 let dir = '', server: ChildProcess, other: Client, own: Client, site1: http.Server, tag = '2026.01.02', honest = true
 const post = async (p: string, body = {}, signal?: AbortSignal) => { const r = await fetch(BASE + p, { method: 'POST', body: JSON.stringify(body), signal }); return { status: r.status, data: await r.json() } }
 const use = async (c: Client, name: string, args = {}) => { const r = await c.callTool({ name, arguments: args }) as { isError?: boolean; content: { type: string; text: string; data: string }[] }; return { error: !!r.isError, text: r.content[0].text, picture: r.content[1]?.data } }

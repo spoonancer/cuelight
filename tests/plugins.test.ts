@@ -16,8 +16,9 @@ import { ROOT } from '../server/paths.ts'
 import { pluginIn, tar, untar, type Entry } from '../server/unpack.ts'
 import { sound } from '../shared/layout.ts'
 import { AI_PROMPT, fill, readManifest, wants } from '../shared/plugins.ts'
+import { freePort } from './port.ts'
 
-const PORT = 5000 + Math.floor(Math.random() * 90), BASE = `http://127.0.0.1:${PORT}`, YOU = { Origin: `http://localhost:${PORT}` }
+const PORT = await freePort(), BASE = `http://127.0.0.1:${PORT}`, YOU = { Origin: `http://localhost:${PORT}` }
 let dir = '', server: ChildProcess, github: http.Server, claude: Client, site: http.Server
 const shelf = new Map<string, Entry[]>(), entry = (name: string, data: string | object) => ({ name, data: Buffer.from(typeof data === 'string' ? data : JSON.stringify(data)) })
 const base = (id: string, more: object = {}) => ({ cuelight: 1, id, name: id, version: '1.0.0', ...more })
