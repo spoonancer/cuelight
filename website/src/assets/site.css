@@ -66,7 +66,8 @@ kbd { font: inherit; font-size: .88em; font-weight: 600; background: var(--raise
 @keyframes shine { from, 35% { background-position: 100% 0 } to { background-position: 0 0 } }
 .bill p { font-size: clamp(1.2rem, 1.9vw, 1.7rem); line-height: 1.35; margin-top: 1.5em; text-shadow: 0 1px 14px #000000b3; text-wrap: balance }
 #enter { margin-top: 1.5em; font-size: 1.3rem; padding: 17px 46px; border-radius: 99px; box-shadow: 0 10px 34px #00000073 }
-.direct { justify-content: center; flex-wrap: wrap; gap: 8px 44px } .direct span { margin-left: 10px; color: #dcdce2 }
+.direct { justify-content: center; flex-wrap: wrap; gap: 12px } .direct .button { display: grid; justify-items: center; gap: 1px; min-width: 226px; padding: 11px 24px 12px; border-radius: 16px; line-height: 1.3; color: #fff; background: #38383dd9; box-shadow: inset 0 0 0 1px #ffffff29, 0 10px 28px #0000004d } .direct .button:hover { background: #4a4a50 }
+.direct b { font-weight: 650 } .direct small { font-size: .93rem; font-weight: 450; color: #d2d2d9 } #get-beta { background: #1b1b1db3 } #get-beta b { color: #ffbe55 } #get-beta:hover { background: #333338 }
 
 /* ---------- apps ---------- */
 .side { flex: none; width: 194px; padding: 10px 12px; background: var(--wing); overflow: auto } .side :is(button, a) { display: block; width: 100%; text-align: left; padding: 9px 13px; border-radius: 9px; color: var(--ink); text-decoration: none } .side :is(button, a):hover { background: var(--raise) } .side [aria-current] { background: var(--raise); font-weight: 650 } .side .deeper { padding-left: 18px }
@@ -120,7 +121,7 @@ dl.tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100
   .window, .window.max { inset: 0 !important; width: auto !important; height: auto !important; border-radius: 0 0 16px 16px } .window .titlebar { border-radius: 0 } .edge, .control:is(.min, .max) { display: none } .titlebar .control { width: 44px; height: 44px } .grip { cursor: default }
   .inside:is(.files, .guides) { flex-direction: column } .side { width: auto; padding: 4px 10px 10px; overflow: auto hidden } .side ul { display: flex; gap: 4px } .side li { flex: none } .side .deeper { padding: 0 } .side :is(button, a) { padding: 10px 14px; white-space: nowrap } .list ul { grid-template-columns: repeat(2, 1fr) }
   .marks a { padding: 9px 14px } .tools .control { width: 40px; height: 40px } .real { font-size: 0 } .real::after { content: 'Real tab'; font-size: 15px } .view { padding: 26px 20px 48px } .switch label:last-child { display: none } .switch { background: none; padding: 0 } .picture { flex: none; height: calc((100cqw - 28px) * .5625) } .play { min-height: 44px } .swatches { grid-template-columns: repeat(3, 1fr) }
-  .bill h1 { font-size: 25.5vw } #login header nav { gap: 20px } #login .direct { flex-direction: column; gap: 12px; padding-bottom: 34px } .direct p { display: grid; justify-items: center } .direct span { margin: 0 } .direct a { display: inline-block; padding: 6px 0 2px }
+  .bill h1 { font-size: 25.5vw } #login header nav { gap: 20px } #login .direct { padding-bottom: 34px }
   .columns { grid-template-columns: 1fr; gap: 32px } .contents { order: 2; border-top: 1px solid var(--raise); padding-top: 18px } .contents a { padding: 10px 0 }
 }
 [data-calm=on] * { transition: none !important; animation: none !important }

@@ -248,8 +248,20 @@ function logout() {
 }
 const button = $('#enter'); button.setAttribute('role', 'button'); button.addEventListener('click', e => { e.preventDefault(); login() }); button.addEventListener('keydown', e => { if (e.key === ' ') { e.preventDefault(); login() } })
 
-if (/Windows/.test(navigator.userAgent)) $('.direct').prepend($('.direct p:last-child'))
-fill($('#login'))
+/** The buttons at the bottom of the start screen. The versions come from GitHub, so a new release shows up by itself. */
+async function offer() {
+  const ua = navigator.userAgent, os = /Windows NT/.test(ua) ? 'win' : /Macintosh/.test(ua) && navigator.maxTouchPoints < 2 ? 'mac' : null   // an iPad also says Macintosh
+  const get = $('#get'), early = $('#get-beta'), label = (a, name, note) => { $('b', a).textContent = name; $('small', a).textContent = note }, high = $('#title').getBoundingClientRect().top
+  if (!os) { get.href = '/#downloads'; label(get, 'See downloads', 'For Mac and Windows') } else {
+    label(get, os === 'mac' ? 'Download for Mac' : 'Download for Windows', 'Latest release')
+    const { stable, beta } = await releases(), now = stable?.[os], next = beta?.[os]
+    if (now) { get.href = now.url; label(get, $('b', get).textContent, `Version ${stable.version}, ${now.size}`) }
+    // A beta is only worth offering while it is ahead of the stable version.
+    if (stable && next && compare(beta.version, stable.version) > 0) { early.href = next.url; label(early, 'Download beta', `Version ${beta.version.replace('-beta.', ' beta ')}, ${next.size}`); early.hidden = false }
+  }
+  if ($('#title').getBoundingClientRect().top !== high) dispatchEvent(new Event('resize'))
+}
+offer()
 const start = () => { const s = decodeURIComponent(location.hash.slice(1)); if (s === 'desktop') { if (body.dataset.state !== 'in') login() } else if (s) visit(s) }
 addEventListener('hashchange', start); start()
 if (body.dataset.state === 'out') ready.then(() => { cut(); if (body.dataset.state === 'out') pour() })   // cutting the letters takes a moment, so it is done before anything moves
