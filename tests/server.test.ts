@@ -1,6 +1,7 @@
 // Runs the real server, Claude connection and exporter against a temporary folder.
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -95,6 +96,12 @@ test('a cancelled export leaves nothing behind and the next one runs', async () 
   await new Promise(r => setTimeout(r, 1500))
   await assert.rejects(readFile(path.join(dir, 'my exports', 'stopped.mp4')))
   await exported({ to: 0.2 })
+})
+
+test('closing in the middle of an export leaves no half video behind', async () => {
+  assert.equal((await post('/api/export', { name: 'closed' })).status, 200); const file = path.join(dir, 'my exports', 'closed.mp4')
+  for (let i = 0; i < 100 && !existsSync(file); i++) await new Promise(r => setTimeout(r, 50))
+  assert.ok(existsSync(file)); await stop(); assert.ok(!existsSync(file)); await start()
 })
 
 test('unreadable files are refused, and work survives a restart', async () => {

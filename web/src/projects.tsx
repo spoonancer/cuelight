@@ -29,7 +29,7 @@ export function ProjectBrowser({ close }: { close: () => void }) {
       <button className="icon" aria-label="Close" onClick={() => ref.current!.close()}><X /></button></header>
     <div className="grid">
       {notice?.bad && <p className="bad" style={{ gridColumn: '1 / -1' }} role="alert">{notice.text}</p>}
-      {list && !shown.length && <p className="none">No project is called "{find}".</p>}
+      {list && !shown.length && <p className="none">{find ? `No project is called "${find}".` : 'There are no projects here yet.'}</p>}
       {shown.map(x => <article key={x.id} className={x.id === p.id ? 'card on' : 'card'}>
         <button disabled={busy} aria-label={`Open ${x.name}`} onClick={() => x.id === p.id ? ref.current!.close() : void open('/api/projects/open', { id: x.id })}><img alt="" loading="lazy" src={`/api/projects/thumb?id=${encodeURIComponent(x.id)}&v=${Math.round(x.modified)}`} onError={e => { e.currentTarget.removeAttribute('src') }} /></button>
         <div className="under"><div>{naming === x.id ? <input autoFocus aria-label="Project name" defaultValue={x.name} maxLength={120} onFocus={e => e.currentTarget.select()} onBlur={e => rename(x, e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.currentTarget.value = x.name; e.currentTarget.blur() } }} />

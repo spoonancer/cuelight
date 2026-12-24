@@ -56,6 +56,8 @@ function width(ctx: Ctx, s: string) {
   return w
 }
 
+/** The first `n` letters, without ever cutting an emoji in half. */
+export const whole = (s: string, n: number) => s.slice(0, n > 0 && n < s.length && (s.charCodeAt(n - 1) & 0xfc00) === 0xd800 ? n - 1 : n)
 export function wrap(ctx: Ctx, text: string, max: number): string[] {
   const out: string[] = []
   for (const para of text.split('\n')) {
@@ -65,9 +67,10 @@ export function wrap(ctx: Ctx, text: string, max: number): string[] {
       const next = line ? line + ' ' + word : word
       if (width(ctx, next) <= max) { line = next; continue }
       if (line) out.push(line)
-      while (word.length > 1 && width(ctx, word) > max) {
+      for (let one = 1; word.length > (one = word.codePointAt(0)! > 0xffff ? 2 : 1) && width(ctx, word) > max;) {
         let n = word.length - 1
-        while (n > 1 && width(ctx, word.slice(0, n)) > max) n--
+        while (n > one && width(ctx, whole(word, n)) > max) n--
+        n = Math.max(one, whole(word, n).length)
         out.push(word.slice(0, n)); word = word.slice(n)
       }
       line = word
@@ -78,7 +81,7 @@ export function wrap(ctx: Ctx, text: string, max: number): string[] {
 }
 function fit(ctx: Ctx, s: string, max: number) {
   if (width(ctx, s) <= max) return s
-  while (s.length && width(ctx, s + '…') > max) s = s.slice(0, -1)
+  while (s.length && width(ctx, s + '…') > max) s = whole(s, s.length - 1)
   return s + '…'
 }
 function box(ctx: Ctx, x: number, y: number, w: number, h: number, r: number | number[]) {
@@ -160,7 +163,7 @@ function drawText(ctx: Ctx, _env: Env, p: Project, l: LayerOf<'text'>, o: Pose) 
     const y = -h / 2 + lh * (i + 0.5)
     if (l.reveal === 'none') { ctx.fillText(line, x0, y); return }
     if (typing) {
-      const shown = line.slice(0, Math.max(0, chars))
+      const shown = whole(line, Math.max(0, chars))
       ctx.fillText(shown, x0, y)
       const here = chars >= 0 && (chars <= line.length || i === lines.length - 1)
       const done = o.time - l.text.length / speed
@@ -275,7 +278,7 @@ function drawTerminal(ctx: Ctx, _e: Env, p: Project, l: LayerOf<'terminal'>, o: 
   const push = (s: string, color: string, prompt = 0) => {
     for (const para of s.split('\n')) {
       let rest = para
-      do { rows.push({ s: rest.slice(0, cols), color, prompt }); rest = rest.slice(cols); prompt = Math.max(0, prompt - cols) } while (rest)
+      do { const s = whole(rest, cols); rows.push({ s, color, prompt }); rest = rest.slice(s.length); prompt = Math.max(0, prompt - cols) } while (rest)
     }
   }
   const lead = l.prompt + ' '
@@ -286,7 +289,7 @@ function drawTerminal(ctx: Ctx, _e: Env, p: Project, l: LayerOf<'terminal'>, o: 
       // The prompt waits on screen before its command is typed.
       if (o.time < from - line.delay) return
       const n = typed(line.text, o.time - from, l.typingSpeed, seed + i)
-      push(lead + line.text.slice(0, n), ink.command, lead.length)
+      push(lead + whole(line.text, n), ink.command, lead.length)
       if (o.time < to) { const last = rows[rows.length - 1]; caret = { row: rows.length - 1, col: last.s.length }; idle = false }
     } else if (o.time >= from) push(line.text, ink[line.kind])
     else idle = false
@@ -315,7 +318,7 @@ function drawBrowser(ctx: Ctx, env: Env, p: Project, l: LayerOf<'browser'>, o: P
   ctx.strokeStyle = skin.soft; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath()
   ctx.moveTo(35, 21); ctx.lineTo(27, 29); ctx.lineTo(35, 37); ctx.moveTo(63, 21); ctx.lineTo(71, 29); ctx.lineTo(63, 37); ctx.stroke()
   ctx.fillStyle = l.theme === 'light' ? '#ffffff' : '#161a24'; box(ctx, 100, 9, W - 130, 42, 21); ctx.fill()
-  const url = l.typeUrl ? l.url.slice(0, typed(l.url, o.time - 0.4, 20, p.settings.seed ^ hash(l.id))) : l.url
+  const url = l.typeUrl ? whole(l.url, typed(l.url, o.time - 0.4, 20, p.settings.seed ^ hash(l.id))) : l.url
   ctx.font = font('sans', 21); ctx.fillStyle = skin.ink; ctx.textBaseline = 'middle'
   const shownUrl = fit(ctx, url, W - 190)
   ctx.fillText(shownUrl, 124, 31)
@@ -418,7 +421,7 @@ function drawCode(ctx: Ctx, _e: Env, p: Project, l: LayerOf<'code'>, o: Pose) {
   const skin = SKIN[l.theme], dark = l.theme === 'dark', fs = l.fontSize, lh = fs * 1.55
   windowFrame(ctx, p, o.w, o.h, l.filename, skin)
   const source = l.code.replaceAll('\t', '  '), n = l.typingSpeed > 0 ? typed(source, o.time, l.typingSpeed, p.settings.seed ^ hash(l.id)) : source.length
-  const lines = source.slice(0, n).split('\n')
+  const lines = whole(source, n).split('\n')
   ctx.font = font('mono', fs)
   const cw = width(ctx, 'M'), gutter = cw * (String(source.split('\n').length).length + 2) + 14, viewH = o.h - TITLE - fs
   const follow = l.typingSpeed > 0 ? Math.max(0, lines.length * lh - viewH) : 0

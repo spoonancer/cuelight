@@ -73,13 +73,15 @@ test('a packed file can only put files in its own folder', () => {
 test('links to GitHub are understood, and other links are not', () => {
   assert.deepEqual([repo('https://github.com/a/b')!.folder, repo('a/b')!.name, repo('https://github.com/a/b.git')!.name], ['', 'b', 'b'])
   assert.deepEqual({ ...repo('https://github.com/a/b/tree/main/examples/c/'), url: '' }, { owner: 'a', name: 'b', ref: 'main', folder: 'examples/c', url: '' })
-  for (const bad of ['https://example.com/a/b', 'https://example.com/github.com/a/b', 'hello', 'https://github.com/a', 'file:///etc/passwd', 'https://github.com/a/b/tree/main/../../x']) assert.equal(repo(bad), null, bad)
+  for (const bad of ['https://example.com/a/b', 'https://example.com/github.com/a/b', 'hello', 'https://github.com/a', 'file:///etc/passwd', 'https://github.com/a/b/tree/main/../../x', 'https://github.com/a/b/tree/main/%zz']) assert.equal(repo(bad), null, bad)
 })
 
 test('websites have to be agreed to by name', () => {
   const m = readManifest(JSON.stringify(base('x', { access: { websites: ['api.example.com', '*.site.org', 'localhost:9000'] } }))), no = (u: string) => allowed(m, new URL(u))
   assert.equal(no('https://api.example.com/x'), ''); assert.equal(no('https://a.site.org'), ''); assert.equal(no('http://localhost:9000'), '')
   for (const u of ['http://api.example.com', 'https://example.com', 'https://api.example.com.evil.com', 'https://site.org.evil.com', 'https://evilsite.org', 'https://api.example.com:8443', 'http://localhost:9001', 'http://127.0.0.1:9000', 'file:///etc/passwd']) assert.ok(no(u), u)
+  // A website whose name only starts like this computer's address is a website.
+  const odd = readManifest(JSON.stringify(base('x', { access: { websites: ['127.evil.com'] } }))); assert.match(allowed(odd, new URL('http://127.evil.com')), /https/); assert.equal(allowed(odd, new URL('https://127.evil.com')), '')
 })
 
 test('only a person can add a plugin, after seeing what it asks for', async () => {
@@ -190,4 +192,26 @@ test('the examples pass their own check, and the prompt for AIs is the same ever
   await npm('pack', made); const packed = await readFile(path.join(dir, 'fresh-one-1.0.0.cuelight-plugin')); assert.equal(pluginIn(untar(packed)).manifest.id, 'fresh-one')
   await writeFile(path.join(made, 'visuals.js'), 'let n = 0; export const layers = { badge: { draw(ctx, f) { ctx.fillRect(0, 0, ++n * 10, 50) } } }')
   await assert.rejects(npm('check', made), (e: { stdout: string }) => /looks different/.test(e.stdout))
+})
+
+test('an update leaves a plugin that is off turned off', async () => {
+  const v = (version: string) => [entry('plugin.json', base('resting', { version, script: 's.js' })), entry('s.js', '')]
+  await install('resting', v('1.0.0')); await post('/api/plugins/turn', { id: 'resting', on: false }); shelf.set('resting', v('1.1.0'))
+  assert.deepEqual((await post('/api/plugins/update', { id: 'resting' })).data, { done: '1.1.0' }); const p = await one('resting'); assert.deepEqual([p.on, p.manifest.version], [false, '1.1.0'])
+})
+
+test('background code that never starts or breaks at the start gives an answer', async () => {
+  const add = (id: string, code: string) => install(id, [entry('plugin.json', base(id, { background: 'b.js', commands: [{ id: 'x', name: 'X' }] })), entry('b.js', code)]), run = (id: string) => post('/api/plugins/run', { id, kind: 'commands', name: 'x', input: {} })
+  await add('stuck', 'await new Promise(ok => setTimeout(ok, 1e8)); export const commands = { x: () => 1 }')
+  const waiting = run('stuck'); await new Promise(r => setTimeout(r, 700)); await post('/api/plugins/turn', { id: 'stuck', on: false })
+  assert.match((await Promise.race([waiting, new Promise<never>((_, no) => setTimeout(() => no(new Error('it kept waiting')), 5000))])).data.error, /was stopped/)
+  await add('breaks', 'export const start = () => { throw new Error("no printer") }; export const commands = { x: () => new Promise(() => {}) }')
+  assert.ok((await run('breaks')).data.error); await new Promise(r => setTimeout(r, 400)); assert.match((await one('breaks')).problem, /no printer/)
+})
+
+test('a plugin added again from another folder follows that folder', async () => {
+  const at = (n: string) => path.join(dir, n), save = (n: string, version: string) => writeFile(path.join(at(n), 'plugin.json'), JSON.stringify(base('moved', { version })))
+  for (const n of ['place one', 'place two']) { await mkdir(at(n)); await save(n, '1.0.0'); const s = await post('/api/plugins/stage', { folder: at(n) }); await post('/api/plugins/accept', { token: s.data.token }) }
+  await new Promise(r => setTimeout(r, 300)); await save('place two', '3.0.0')
+  for (let i = 0; i < 50 && (await one('moved')).manifest.version !== '3.0.0'; i++) await new Promise(r => setTimeout(r, 100)); assert.equal((await one('moved')).manifest.version, '3.0.0')
 })

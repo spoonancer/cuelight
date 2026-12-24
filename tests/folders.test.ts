@@ -74,3 +74,10 @@ test('folders renamed or copied by hand are found again, and each copy is a proj
   await post('/api/projects/open', { id: copy.id }); await name('The copy'); await there('The copy')
   await stop(); await start(); assert.equal((await state()).project.settings.name, 'The copy'); assert.equal((await list()).find(p => p.folder === 'The copy')!.id, copy.id); assert.ok((await folders()).includes('Birthday'))
 })
+test('the settings of another app are kept as they were before Cuelight was first added', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'cuelight apps ')); process.env.CUELIGHT_APPS_HOME = home
+  const { connectApp } = await import('../server/connect.ts'), file = path.join(home, '.cursor/mcp.json'), first = JSON.stringify({ mcpServers: { mine: { command: 'x' } } }); await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, first)
+  await connectApp('cursor', { command: 'node', args: ['1'] }); await connectApp('cursor', { command: 'node', args: ['2'] })
+  assert.equal(await readFile(`${file}.before-cuelight`, 'utf8'), first); assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).mcpServers, { mine: { command: 'x' }, cuelight: { command: 'node', args: ['2'] } })
+  await rm(home, { recursive: true, force: true })
+})

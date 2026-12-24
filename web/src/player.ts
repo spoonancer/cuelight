@@ -52,7 +52,11 @@ class Player {
       const p = current()?.project
       if (!p || p === this.#project) return
       const sound = !this.#project || p.audio !== this.#project.audio || p.layers !== this.#project.layers && p.audio.some(c => c.duck) || p.tracks !== this.#project.tracks || p.id !== this.#project.id
-      if (this.#project && p.id !== this.#project.id) { this.pause(); this.time = 0 }
+      if (this.#project && p.id !== this.#project.id) {
+        this.pause(); this.time = 0
+        // Sounds take a lot of memory, and those of another video aren't needed anymore.
+        this.#buffers.clear(); this.#loading.clear(); this.#voices.clear(); this.#asked.clear()
+      }
       this.#project = p
       if (this.time > p.settings.duration) this.seek(p.settings.duration)
       this.#listen(p)
@@ -69,7 +73,7 @@ class Player {
     let job = this.#loading.get(key)
     if (!job) {
       job = fetch(clean || a.kind === 'video' ? `/sound/${encodeURIComponent(a.id)}${clean ? `?clean=${clean}` : ''}` : mediaUrl(a.file)).then(r => r.arrayBuffer()).then(b => new OfflineAudioContext(2, 1, 48000).decodeAudioData(b))
-        .then(b => { this.#buffers.set(key, b); if (this.playing) this.#restart(); this.emit(); return b }).catch(() => { this.#loading.delete(key); return null })
+        .then(b => { if (this.#loading.get(key) !== job) return b; this.#buffers.set(key, b); if (this.playing) this.#restart(); this.emit(); return b }).catch(() => { if (this.#loading.get(key) === job) this.#loading.delete(key); return null })
       this.#loading.set(key, job)
     }
     return job
@@ -195,9 +199,21 @@ export class WebEnv implements Env {
     if (this.#scenes === undefined) { this.#scenes = null; void import('./scenes.ts').then(m => { this.#scenes = new m.Scenes(id => mediaUrl(this.project.assets.find(a => a.id === id)?.file ?? ''), this.#redraw); this.#redraw() }, () => { this.#scenes = undefined }) }
     return this.#scenes?.draw(l, o, turn, w, h, flat, id => this.picture(id)) ?? null
   }
+  #tidied: unknown[] = []
+  /** Lets go of everything that belongs to layers, files and plugins that are gone. */
+  #tidy(p: Project) {
+    const list = plugins(); if (this.#tidied[0] === p && this.#tidied[1] === list) return
+    if ((this.#tidied[0] as Project | undefined)?.id !== p.id) this.#scratch.clear()
+    this.#tidied = [p, list]
+    const ids = new Set(p.layers.map(l => l.id)), files = new Set(p.assets.map(a => a.file)), assets = new Set(p.assets.map(a => a.id))
+    this.#art.tidy(ids); this.#scenes?.tidy(ids)
+    for (const f of this.#images.keys()) if (!files.has(f)) this.#images.delete(f)
+    for (const id of this.#luts.keys()) if (!assets.has(id)) this.#luts.delete(id)
+  }
   /** Keeps each video element near the playhead: free-running while playing, exact when paused. */
   sync(t: number, playing: boolean, muted: boolean, volume = 1, speed = 1) {
     const p = this.project, live = new Set<string>()
+    this.#tidy(p)
     for (const l of p.layers) {
       if (l.type !== 'video' || l.hidden || trackOf(p, l)?.hidden || t < l.start - 1.5 || t >= endOf(p, l)) continue
       const a = p.assets.find(a => a.id === l.assetId)
@@ -222,14 +238,19 @@ export class WebEnv implements Env {
   }
 }
 
+let asking = false
 let recorder: { stop(): Promise<{ file: File; at: number } | null> } | null = null
 /** Records the microphone while the video plays, then hands back the file and where it began. */
 export async function startVoice() {
-  if (recorder) return
+  if (recorder || asking) return
+  asking = true
   let stream: MediaStream
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }) }
   catch { notify('The microphone is blocked. Allow it for this page in your browser, then try again.', true); return }
-  const rec = new MediaRecorder(stream), parts: Blob[] = [], at = player.time
+  finally { asking = false }
+  let rec: MediaRecorder, at = 0
+  try { rec = new MediaRecorder(stream); rec.start() } catch { stream.getTracks().forEach(t => t.stop()); notify('The microphone could not be recorded. Try another one.', true); return }
+  const parts: Blob[] = []
   rec.ondataavailable = e => { if (e.data.size) parts.push(e.data) }
   recorder = { stop: () => new Promise(done => {
     const finish = () => { stream.getTracks().forEach(t => t.stop()); recorder = null; const ext = rec.mimeType.includes('mp4') ? 'm4a' : 'webm'; done(parts.length ? { file: new File(parts, `Voiceover.${ext}`), at } : null) }
@@ -237,7 +258,9 @@ export async function startVoice() {
     if (rec.state === 'inactive') finish(); else { rec.onstop = finish; rec.stop() }
     player.pause()
   }) }
-  rec.start(); player.play(); player.steady = true
+  // At the end of the video, playing starts over, so the place is only known now.
+  player.play(); at = player.time; player.steady = true
   return true
 }
+export const recordingVoice = () => !!recorder
 export const stopVoice = () => recorder?.stop() ?? Promise.resolve(null)

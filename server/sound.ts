@@ -148,7 +148,7 @@ export class Sound {
     catch (e) {
       const text = (e as Error).message.replaceAll(key, '[key]')
       if (keepOnError) { this.#set({ account: 'error', error: text }); return }
-      this.#key = before; this.#set({ ...state, working: this.state.working }); throw new EditError(text)
+      this.#key = before; const { working, library, prefs, rates } = this.state; this.#set({ ...state, working, library, prefs, rates }); throw new EditError(text)
     }
   }
   forget() { this.#key = ''; this.#set({ account: 'none', error: '', keyEnd: '', saved: 'session', tier: '', used: null, limit: null, resetsAt: null, missing: [], models: [], voices: [] }) }

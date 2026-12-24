@@ -104,7 +104,7 @@ export class LocalAssistant {
       case 'look': return listing(p)
       case 'add_text': {
         const H = p.settings.height, layer = `text-${randomUUID().slice(0, 5)}`
-        edit({ op: 'add_layer', layer: { type: 'text', id: layer, text: String(v.text), start: Math.max(0, v.start), duration: Math.max(0.5, v.duration || 4), y: Math.round(v.place === 'top' ? H * 0.16 : v.place === 'bottom' ? H * 0.84 : H / 2), size: Math.min(400, Math.max(12, v.size || 80)), color: /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : '#ffffff', align: 'center', maxWidth: Math.round(p.settings.width * 0.85), shadow: true, enter: { preset: 'fade' }, exit: { preset: 'fade' } } }, 'Add text')
+        edit({ op: 'add_layer', layer: { type: 'text', id: layer, text: String(v.text), start: Math.max(0, Number(v.start) || 0), duration: Math.max(0.5, Number(v.duration) || 4), y: Math.round(v.place === 'top' ? H * 0.16 : v.place === 'bottom' ? H * 0.84 : H / 2), size: Math.min(400, Math.max(12, Number(v.size) || 80)), color: /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : '#ffffff', align: 'center', maxWidth: Math.round(p.settings.width * 0.85), shadow: true, enter: { preset: 'fade' }, exit: { preset: 'fade' } } }, 'Add text')
         return `Done. Its id is ${layer}.`
       }
       case 'change_item': {

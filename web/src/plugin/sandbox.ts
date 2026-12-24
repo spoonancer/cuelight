@@ -114,7 +114,9 @@ export class PluginArt {
   settled() { return this.busy ? new Promise<void>(ok => this.#wake.push(ok)) : Promise.resolve() }
   close() { for (const b of this.#boxes.values()) b.box.close(); this.#boxes.clear(); for (const s of this.#slots.values()) (s.pic?.source as ImageBitmap | undefined)?.close(); this.#slots.clear() }
   /** Lets go of pictures of layers that are gone, and of plugins that were changed or turned off. */
-  tidy(ids: Set<string>) { for (const [k, s] of this.#slots) if (!s.busy && !ids.has(k.split('#')[0])) { (s.pic?.source as ImageBitmap | undefined)?.close(); this.#slots.delete(k) } }
+  tidy(ids: Set<string>) { for (const [k, s] of this.#slots) if (!s.busy && !ids.has(k.split('#')[0])) { (s.pic?.source as ImageBitmap | undefined)?.close(); this.#slots.delete(k) }
+    if (!this.busy) for (const [id, b] of this.#boxes) if (!this.#list().some(p => p.id === id && p.rev === b.rev && works(p))) { b.box.close(); this.#boxes.delete(id) }
+  }
   #sandbox(p: Plugin): Sandbox {
     const had = this.#boxes.get(p.id)
     if (had && had.rev === p.rev && !had.box.dead) return had.box

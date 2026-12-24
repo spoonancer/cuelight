@@ -5,7 +5,7 @@ import type { AudioClip, Layer, Track } from '../../shared/schema.ts'
 import { actionsOf, endOf } from '../../shared/motion.ts'
 import { trackOf } from '../../shared/tracks.ts'
 import { cutRange, setRange, edit, current, importFiles, keyName, notify, placeAsset, preview, select, selectAll, setApp, togglePick, useApp, useView } from './client.ts'
-import { player, startVoice, stopVoice } from './player.ts'
+import { player, recordingVoice, startVoice, stopVoice } from './player.ts'
 import { openSound, useSound } from './sound.tsx'
 import { useCanvasKey, useWindow } from './workspace.tsx'
 
@@ -17,8 +17,8 @@ const label = (l: Layer) => l.name || (l.type === 'text' ? l.text.split('\n')[0]
 const NAME = 132, ROW = 36, SOUND = 40, RULER = 26, SECTIONS = 26
 
 export function split() {
-  const v = document.body.dataset.selected, t = r(player.time)
-  if (v) void edit([{ op: v.startsWith('a:') ? 'split_audio' : 'split_layer', id: v.slice(2), at: t }], 'Split')
+  const v = current(), id = v?.selected, sound = !!v?.project.audio.some(a => a.id === id), t = r(player.time)
+  if (id && (sound || v!.project.layers.some(l => l.id === id))) void edit([{ op: sound ? 'split_audio' : 'split_layer', id, at: t }], 'Split')
   else notify('Select something on the timeline first, then split it at the playhead.')
 }
 
@@ -28,7 +28,7 @@ export function Timeline() {
   const view = useView()!, app = useApp(), here = useWindow(), { project: p, selected, picks } = view, length = p.settings.duration
   const scroller = useRef<HTMLDivElement>(null), head = useRef<HTMLDivElement>(null)
   // 0 means the whole video fits, and keeps fitting as the window or the video changes.
-  const [scale, setScale] = useState(0), [wide, setWide] = useState(900), [recording, setRecording] = useState(false), [dragging, setDragging] = useState(false), [lassoBox, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null), lassoing = useRef(false), [aim, setAim] = useState<{ id: string; row: number } | null>(null)
+  const [scale, setScale] = useState(0), [wide, setWide] = useState(900), [recording, setRecording] = useState(recordingVoice), [dragging, setDragging] = useState(false), [lassoBox, setBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null), lassoing = useRef(false), [aim, setAim] = useState<{ id: string; row: number } | null>(null)
   const fit = Math.max(0.5, (wide - NAME - 24) / length), still = useRef(0)
   // The scale holds still during a drag, even as the video gets longer.
   if (!dragging) still.current = scale || fit
@@ -203,7 +203,6 @@ export function Timeline() {
   }
   const step = [0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 300].find(s => s * px >= 64) ?? 600
   const sel = p.layers.some(l => l.id === selected) ? `l:${selected}` : p.audio.some(a => a.id === selected) ? `a:${selected}` : ''
-  useEffect(() => { document.body.dataset.selected = sel }, [sel])
 
   const clip = (o: { id: string; kind: string; name: string; at: number; long: number; y: number; h?: number; Icon?: typeof Type; words?: string; off?: boolean; fixed?: boolean; linked?: boolean; move: (dt: number) => Edit[]; left?: (dt: number) => Edit[]; right: (dt: number) => Edit[]; children?: ReactNode }) => {
     const w = Math.max(10, o.long * px - 1), end = o.at + o.long, on = picks.includes(o.id)

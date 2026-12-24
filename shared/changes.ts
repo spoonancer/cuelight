@@ -2,8 +2,12 @@
 export type Change = { version: string; date: string; added?: string[]; fixed?: string[]; notes?: string[] }
 
 export const CHANGES: Change[] = [
-  { version: '0.5.0-beta.2', date: '2026-12-23',
-    fixed: ['The beta channel finds updates again when GitHub has been asked too often from your internet connection. It used to tell you to check your connection'] },
+  { version: '1.0.0', date: '2026-12-23',
+    added: ['Coming from 0.3.2: plugins, editing by text, color and green screen, 3D, styles, reference videos, freeze and speed changes, labels that follow something in a video, and a command finder. The beta entries below have the details'],
+    fixed: ['Exports are much faster when a video is cut into many pieces, for example after removing pauses. A 16-minute video with 300 cuts took 8 minutes to put together in our test, and now takes under one. On Windows, so many cuts could stop the export entirely',
+      'Update checks work again when GitHub has been asked too often from your internet connection. It used to tell you to check your connection', 'Closing Cuelight during an export no longer leaves half a video behind', 'Split works while the timeline is hidden', 'Hiding or moving the timeline while you record your voice no longer loses the stop button, and a double click no longer leaves the microphone on', 'Updating a plugin that is turned off keeps it off, and a plugin that gets stuck while starting no longer waits forever',
+      'Beats are found in sounds longer than about 20 minutes', 'Emoji are no longer cut in half when text wraps or is typed out', 'Opening another project frees the memory used by the sounds of the last one', 'Refusing a wrong ElevenLabs key no longer hides sounds you made in the meantime'],
+    notes: ['Projects you open in this version no longer open in 0.3.2. Make a copy first if you need both', 'The built-in characters from the 0.4 betas are gone. Characters in your projects are kept, hidden'] },
   { version: '0.5.0-beta.1', date: '2026-12-23',
     added: ['Plugins: add new visuals, effects, panels, commands and assistant tools by pasting a GitHub link in Settings > Plugins', 'You see what a plugin asks for before you add it, and most run sealed off from your files and the internet', 'Have an AI make a plugin for you: Settings > Plugins has a prompt to copy', 'Five example plugins: Confetti, Charts, Glitch and pixels, YouTube chapters and Newest screenshot', 'Cuelight is now under the GPL-3.0 license'],
     notes: ['The built-in characters are gone. Characters in your projects are kept, hidden, so a plugin can bring them back later', 'Projects you open in this version no longer open in earlier ones'] },

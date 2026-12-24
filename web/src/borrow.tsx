@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Volume2, X } from 'lucide-react'
+import { Box, Palette, Volume2, X } from 'lucide-react'
 import type { Asset } from '../../shared/schema.ts'
 import { notify, post, useView } from './client.ts'
 import { player } from './player.ts'
@@ -26,7 +26,7 @@ export function ImportFromProject({ close }: { close: () => void }) {
       <div className="which">{list?.map(p => <button key={p.id} title={p.name} aria-pressed={p.id === id} onClick={() => setId(p.id)}><span>{p.name}</span></button>)}</div>
       <div className="shelf">{files && !files.length && <p className="hint">This project has no files.</p>}
         {files?.map(a => <button key={a.id} title={a.name} aria-pressed={picked.includes(a.id)} onClick={() => setPicked(p => p.includes(a.id) ? p.filter(x => x !== a.id) : [...p, a.id])}>
-          <div className="pic">{a.kind === 'audio' ? <Volume2 /> : <img alt="" loading="lazy" src={`/api/projects/media?id=${encodeURIComponent(id)}&file=${encodeURIComponent(a.kind === 'video' ? `${a.id}.poster.png` : a.file)}`} />}</div><span>{a.name}</span></button>)}</div>
+          <div className="pic">{a.kind === 'audio' ? <Volume2 /> : a.kind === 'lut' ? <Palette /> : a.kind === 'model' ? <Box /> : <img alt="" loading="lazy" src={`/api/projects/media?id=${encodeURIComponent(id)}&file=${encodeURIComponent(a.kind === 'video' ? `${a.id}.poster.png` : a.file)}`} />}</div><span>{a.name}</span></button>)}</div>
     </div>}
     {error && <p className="bad" role="alert">{error}</p>}
     <div className="go"><p className="hint">Files are copied, so the projects stay separate.</p>

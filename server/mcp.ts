@@ -305,10 +305,16 @@ function shape(f: PluginField) {
   const d = one.describe([f.about || f.label || f.key, f.kind === 'picture' ? 'id of an imported image' : ''].filter(Boolean).join(', '))
   return f.optional || f.default !== undefined ? d.optional() : d
 }
+let extending = false
 async function extend() {
+  if (extending) return
+  extending = true; try { await renew() } catch (e) { console.error(`The tools of plugins could not be read: ${(e as Error).message}`) } finally { extending = false }
+}
+async function renew() {
   const list = await call<Extra[]>('/api/plugins/tools').catch(() => null); if (!list) return
   for (const [name, x] of extras) if (JSON.stringify(list.find(t => t.name === name)) !== x.text) { x.tool.remove(); extras.delete(name) }
-  for (const t of list) if (!extras.has(t.name)) extras.set(t.name, { text: JSON.stringify(t), tool: server.registerTool(t.name, { title: t.title, description: t.about, inputSchema: Object.fromEntries(t.input.map(f => [f.key, shape(f)])), annotations: t.changes ? write : read }, async (input: object) => say(text((await call<{ text: string }>('/api/plugins/tool', { name: t.name, input })).text))) })
+  // One plugin with something odd in it doesn't take the tools of the others with it.
+  for (const t of list) if (!extras.has(t.name)) try { extras.set(t.name, { text: JSON.stringify(t), tool: server.registerTool(t.name, { title: t.title, description: t.about, inputSchema: Object.fromEntries(t.input.map(f => [f.key, shape(f)])), annotations: t.changes ? write : read }, async (input: object) => say(text((await call<{ text: string }>('/api/plugins/tool', { name: t.name, input })).text))) }) } catch (e) { console.error(`${t.name}: ${(e as Error).message}`) }
 }
 await extend()
 await server.connect(new StdioServerTransport())

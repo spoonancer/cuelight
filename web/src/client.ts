@@ -62,7 +62,7 @@ function applyLook(s: AppSettings) {
   for (const d of mirrors) { d.documentElement.dataset.theme = root.dataset.theme; d.documentElement.style.cssText = root.style.cssText }
 }
 // Remembered here too, so the right colours are there before the server answers.
-let app = appSettingsSchema.parse((() => { try { return JSON.parse(localStorage.getItem('look') ?? '{}') } catch { return {} } })())
+let app = appSettingsSchema.parse((() => { try { const v = JSON.parse(localStorage.getItem('look') ?? '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {} } catch { return {} } })())
 applyLook(app)
 dark.addEventListener('change', () => applyLook(app))
 export const useApp = () => useSyncExternalStore(subscribe, () => app)

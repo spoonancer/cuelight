@@ -291,7 +291,7 @@ export class Assistant {
           else if (e.type === 'rate_limit_event') this.#limits(e.rate_limit_info ?? {}, (_, why) => end(why))
           else if (e.type === 'result') { if (e.is_error || e.subtype !== 'success') end(String(e.result || e.errors?.join(' ') || 'Claude stopped before finishing. Try again.')); else ok(String(e.result ?? '')) }
         })
-        child.on('error', no); child.on('close', () => { clearTimeout(timer); setImmediate(() => no(new EditError(err.trim().split('\n').at(-1) || 'Claude Code closed unexpectedly. Try again.'))) })
+        child.on('error', e => { clearTimeout(timer); no(e) }); child.on('close', () => { clearTimeout(timer); setImmediate(() => no(new EditError(err.trim().split('\n').at(-1) || 'Claude Code closed unexpectedly. Try again.'))) })
         child.stdin!.end(text)
       })
     } finally { this.#aside.delete(child); void this.readUsage(0) }

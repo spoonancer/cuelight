@@ -85,7 +85,9 @@ export class WindowExport {
     if (this.#ff) return
     const { W, H } = outputSize(this.job.project, this.job.quality), fps = String(this.job.project.settings.fps)
     this.#tmp = await mkdtemp(path.join(os.tmpdir(), 'cuelight-'))
-    const args = await fileArgs(this.job, this.#tmp, kind === 'h264' ? ['-fflags', '+genpts', '-framerate', fps, '-f', 'h264', '-i', 'pipe:0'] : ['-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', fps, '-i', 'pipe:0'], kind === 'h264')
+    // Mixing the sound of a long video can take longer than the window may be quiet for.
+    const busy = setInterval(() => { if (!this.#over) this.#listen() }, 15_000)
+    const args = await fileArgs(this.job, this.#tmp, kind === 'h264' ? ['-fflags', '+genpts', '-framerate', fps, '-f', 'h264', '-i', 'pipe:0'] : ['-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', fps, '-i', 'pipe:0'], kind === 'h264').finally(() => clearInterval(busy))
     if (this.#over) return
     const ff = this.#ff = spawn(FFMPEG, args, { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] })
     ff.stderr!.on('data', d => { this.#err = (this.#err + d).slice(-4000) })

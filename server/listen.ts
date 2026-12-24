@@ -27,7 +27,7 @@ export async function beatsIn(file: string): Promise<{ beats: number[]; tempo: n
   let lag = 0, top = 0
   for (let l = Math.round(hz * 60 / 190); l <= Math.round(hz * 60 / 62); l++) { let s = 0; for (const m of [1, 2, 4]) { let v = 0; for (let i = 0; i + l * m < n; i++) v += even[i] * even[i + l * m]; s += v / (n - l * m || 1) / m } s *= Math.exp(-0.5 * (Math.log2(60 * hz / l / 118) / 0.9) ** 2); if (s > top) { top = s; lag = l } }
   if (!lag || top <= 1e-9) return { beats: [], tempo: 0 }
-  const score = new Float32Array(n), back = new Int32Array(n).fill(-1), size = Math.max(...even) || 1
+  const score = new Float32Array(n), back = new Int32Array(n).fill(-1), size = even.reduce((a, b) => Math.max(a, b), 0) || 1
   for (let i = 0; i < n; i++) { let best = 0, from = -1; for (let j = Math.max(0, i - lag * 2); j <= i - Math.round(lag / 2); j++) { const v = score[j] - 6 * Math.log((i - j) / lag) ** 2; if (v > best) { best = v; from = j } } score[i] = even[i] / size * 2 + best; back[i] = from }
   let at = n - 1; for (let i = Math.max(0, n - lag * 2); i < n; i++) if (score[i] > score[at]) at = i
   const beats: number[] = []; for (; at >= 0; at = back[at]) beats.unshift(Math.round(at / hz * 1000) / 1000)

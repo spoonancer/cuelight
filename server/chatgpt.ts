@@ -75,7 +75,8 @@ export class ChatGPT {
       createInterface({ input: child.stdout! }).on('line', line => { try { this.#hear(JSON.parse(line)) } catch { /* not a message */ } })
       await this.#call('initialize', { clientInfo: { name: 'cuelight', title: 'Cuelight', version: VERSION }, capabilities: { experimentalApi: true, requestAttestation: false } })
       child.stdin!.write('{"method":"initialized"}\n')
-    })().catch(e => { this.#starting = null; throw e })
+    // One that didn't answer is ended, or the next try would leave two of them running.
+    })().catch(e => { this.#starting = null; this.#child?.kill(); throw e })
   }
   #call(method: string, params: Json = {}, wait = 45000) {
     return new Promise<Json>((ok, no) => {

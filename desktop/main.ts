@@ -12,7 +12,7 @@ const HERE = path.dirname(path.dirname(fileURLToPath(import.meta.url))), ext = p
 const mac = process.platform === 'darwin', windows = process.platform === 'win32'
 // Computers with two graphics cards would otherwise often choose the slower one.
 app.commandLine.appendSwitch('force_high_performance_gpu')
-let server: ChildProcess | null = null, win: BrowserWindow | null = null, port = 0, quitting = false, leaving: (() => Promise<void> | void) | null = null
+let server: ChildProcess | null = null, win: BrowserWindow | null = null, port = 0, quitting = false, asking = false, leaving: (() => Promise<void> | void) | null = null
 
 const folder = () => process.env.CUELIGHT_HOME ?? path.join(app.getPath('videos'), 'Cuelight')
 const serverFile = (name: string) => path.join(HERE, 'server', name + ext)
@@ -167,6 +167,8 @@ else {
   app.on('before-quit', e => {
     if (quitting) return
     e.preventDefault()
+    if (asking) return
+    asking = true
     void (async () => {
       const s = await fetch(`http://127.0.0.1:${port}/api/state`).then(r => r.json()).catch(() => null) as { exporting?: { status: string }; working?: boolean } | null
       if (s?.exporting?.status === 'running') {
@@ -181,7 +183,7 @@ else {
       // Letting go of the server makes it finish saving and close by itself.
       if (server?.connected) await new Promise<void>(ok => { const t = setTimeout(() => { server?.kill(); ok() }, 4000); server!.once('exit', () => { clearTimeout(t); ok() }); server!.disconnect() })
       if (leaving) await leaving(); else app.quit()
-    })()
+    })().finally(() => { asking = false })
   })
   // Not awaited here: Electron only becomes ready once this file has finished loading.
   void app.whenReady().then(ready)

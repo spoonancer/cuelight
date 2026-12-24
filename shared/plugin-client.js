@@ -21,7 +21,7 @@ export function connectCuelight(post) {
     asset: name => ask('asset', name),
     /** Websites named in plugin.json. */
     fetch: async (url, options = {}) => {
-      const r = await ask('fetch', String(url), { method: options.method, headers: options.headers && Object.fromEntries(Object.entries(options.headers)), body: options.body }), data = bytes(r.data)
+      const r = await ask('fetch', String(url), { method: options.method, headers: options.headers && Object.fromEntries(typeof options.headers.entries === 'function' ? options.headers.entries() : Object.entries(options.headers)), body: options.body }), data = bytes(r.data)
       return { status: r.status, ok: r.status >= 200 && r.status < 300, headers: r.headers, bytes: async () => data, text: async () => new TextDecoder().decode(data), json: async () => JSON.parse(new TextDecoder().decode(data)) }
     },
     /** What the person is doing. */

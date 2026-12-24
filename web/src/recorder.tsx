@@ -36,6 +36,7 @@ async function record(source: Source | null, clean: boolean, o: Options, tell: (
     if (m.name === 'NotAllowedError' && !desktop) return
     return notify(m.name === 'NotAllowedError' || m.name === 'NotReadableError' || m.name === 'AbortError' ? 'The screen could not be recorded. Check that Cuelight is allowed to under your system\'s privacy settings.' : m.message, true)
   }
+  try {
   const tracks = [...screen.getVideoTracks()], heard = [screen, mic].filter(s => s?.getAudioTracks().length) as MediaStream[]
   if (heard.length) { audio = new AudioContext({ sampleRate: 48000 }); const mix = audio.createMediaStreamDestination(); for (const s of heard) audio.createMediaStreamSource(s).connect(mix); tracks.push(...mix.stream.getAudioTracks()) }
   // The picture's own detail matters more than motion for text on a screen.
@@ -60,8 +61,7 @@ async function record(source: Source | null, clean: boolean, o: Options, tell: (
     await finished; release()
     const log = desktop ? await post<Log>('/api/record/stop').catch((): Log => ({ mouse: [], areas: [] })) : { mouse: [], areas: [] }
     line.postMessage({ state: null })
-    if (keep && parts.length && spans.length) await place(new File(parts, `${name(source)}.${rec.mimeType.includes('mp4') ? 'mp4' : 'webm'}`), log, when, at, clean, o)
-    tell(null)
+    try { if (keep && parts.length && spans.length) await place(new File(parts, `${name(source)}.${rec.mimeType.includes('mp4') ? 'mp4' : 'webm'}`), log, when, at, clean, o) } catch (e) { notify((e as Error).message, true) } finally { tell(null) }
   }
   live = { stop: k => void stop(k), pause: () => {
     if (rec.state === 'recording') { rec.pause(); spans.at(-1)![1] = Date.now() } else if (rec.state === 'paused') { rec.resume(); spans.push([Date.now(), Infinity]) }
@@ -73,6 +73,10 @@ async function record(source: Source | null, clean: boolean, o: Options, tell: (
     if (count > 1) return say({ phase: 'count', count: --count, seconds: 0 })
     if (count === 1) { count = 0; clearInterval(ticker); rec.onstart = () => { spans.push([Date.now(), Infinity]) }; rec.start(1000); ticker = window.setInterval(() => say({ phase: phase(), count: 0, seconds: length() }), 250); say({ phase: 'on', count: 0, seconds: 0 }) }
   }, 800)
+  } catch (e) {
+    live = null; release(); if (desktop) await post('/api/record/stop').catch(() => {})
+    say(null); notify(`The recording could not start. ${(e as Error).message}`, true)
+  }
 }
 const name = (s: Source | null) => (s ? s.name : 'Screen recording').replace(/[\\/:*?"<>|]/g, ' ').trim().slice(0, 60) || 'Screen recording'
 

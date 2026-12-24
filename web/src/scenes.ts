@@ -112,6 +112,8 @@ export class Scenes {
     if (l.shading === 'toon' && i.kind !== 'layer' && i.kind !== 'plane') body.add(this.#outline(mesh, i.size, trash))
     return { group, body, mixer: null, tall, wide, texture: i.kind === 'layer' ? map : null, material }
   }
+  /** Lets go of scenes that are gone. */
+  tidy(ids: Set<string>) { for (const [id, b] of this.#built) if (!ids.has(id)) { b.trash.forEach(x => x.dispose()); this.#built.delete(id) } }
   #scene(l: Stage, picture: (id: string) => Picture | null): Built {
     // Whatever can move is left out, so moving something never builds the scene again.
     const key = JSON.stringify([l.shading, l.light, l.floor, l.background, l.items.map(i => [i.id, i.kind, i.assetId, i.color, i.metal, i.rough, i.glow, i.clip, l.shading === 'toon' ? i.size : 0, i.kind === 'model' ? !!this.#models.get(i.assetId)?.gltf : i.assetId ? !!picture(i.assetId) : 0])]), had = this.#built.get(l.id)

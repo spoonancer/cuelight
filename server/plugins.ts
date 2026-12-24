@@ -26,7 +26,7 @@ type Editor = {
 export function repo(link: string) {
   const m = /^(?:https?:\/\/)?(?:www\.)?(?:github\.com\/)?([\w-]+)\/([\w.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/([\w.-]+)(?:\/(.*?))?)?\/?(?:[?#].*)?$/.exec(link.trim())
   if (!m || /^https?:/.test(link) && !/github\.com\//.test(link) || m[1].includes('.') || m[2] === '..') return null
-  const folder = decodeURIComponent(m[4] ?? '').replace(/\/?plugin\.json$/, '')
+  let folder = ''; try { folder = decodeURIComponent(m[4] ?? '').replace(/\/?plugin\.json$/, '') } catch { return null }
   if (folder.split('/').includes('..')) return null
   return { owner: m[1], name: m[2], ref: m[3] ?? 'HEAD', folder, url: `https://github.com/${m[1]}/${m[2]}${m[3] ? `/tree/${m[3]}${folder ? `/${folder}` : ''}` : ''}` }
 }
@@ -38,7 +38,7 @@ export class Plugins {
   #kept: Record<string, Kept> = {}
   #revs = new Map<string, number>(); #problems = new Map<string, string>(); #updates = new Map<string, string>()
   #staged = new Map<string, { files: Entry[]; staged: Staged }>()
-  #watching = new Map<string, FSWatcher>()
+  #watching = new Map<string, { dir: string; w: FSWatcher }>()
   #running = new Map<string, Background>()
   #tell: () => void
   #editor: Editor
@@ -54,7 +54,10 @@ export class Plugins {
     for (const d of await readdir(PLUGIN_DIR, { withFileTypes: true }).catch(() => [])) if (d.isDirectory() && ID.test(d.name) && !this.#kept[d.name]) this.#kept[d.name] = { on: false, granted: [], from: { kind: 'file', name: d.name } }
     await this.refresh()
   }
-  async refresh() {
+  /** One at a time, so what an earlier look found never replaces what a later one did. */
+  refresh() { return this.#fresh = this.#fresh.catch(() => {}).then(() => this.#look()) }
+  #fresh: Promise<void> = Promise.resolve()
+  async #look() {
     const list = await Promise.all(Object.entries(this.#kept).filter(([id]) => ID.test(id)).map(async ([id, k]): Promise<Plugin | null> => {
       const dir = this.folder(id), had = this.list.find(p => p.id === id)
       const base = { id, on: k.on, from: k.from, rev: this.#revs.get(id) ?? 1, update: this.#updates.get(id) ?? '' }
@@ -75,12 +78,12 @@ export class Plugins {
   /** Plugins that are being worked on are loaded again as soon as one of their files is saved. */
   #watch() {
     const dirs = new Map(this.list.filter(p => p.from.kind === 'folder' && existsSync(this.folder(p.id))).map(p => [p.id, this.folder(p.id)]))
-    for (const [id, w] of this.#watching) if (!dirs.has(id)) { w.close(); this.#watching.delete(id) }
+    for (const [id, on] of this.#watching) if (dirs.get(id) !== on.dir) { on.w.close(); this.#watching.delete(id) }
     for (const [id, dir] of dirs) if (!this.#watching.has(id)) {
       let timer: NodeJS.Timeout | undefined
       try {
         const w = watch(dir, { recursive: true }, (_, f) => { if (f && /(^|[\\/])(\.|node_modules|preview)/.test(String(f))) return; clearTimeout(timer); timer = setTimeout(() => { this.#revs.set(id, (this.#revs.get(id) ?? 1) + 1); this.#problems.delete(id); void this.refresh() }, 200) })
-        w.on('error', () => {}); w.unref(); this.#watching.set(id, w)
+        w.on('error', () => {}); w.unref(); this.#watching.set(id, { dir, w })
       } catch { /* changes are still seen when the plugin is turned off and on */ }
     }
   }
@@ -122,7 +125,7 @@ export class Plugins {
     const s = this.#staged.get(String(token)); if (!s) throw new EditError('That was a while ago. Add the plugin again.')
     this.#staged.delete(String(token)); await this.#install(s.files, s.staged, s.staged.asks.map(a => a.key)); return s.staged.manifest.id
   }
-  async #install(files: Entry[], { manifest, from }: Staged, granted: string[]) {
+  async #install(files: Entry[], { manifest, from }: Staged, granted: string[], on = true) {
     const { id } = manifest, dir = path.join(PLUGIN_DIR, id)
     this.#running.get(id)?.stop(); this.#running.delete(id)
     if (from.kind !== 'folder') {
@@ -133,7 +136,7 @@ export class Plugins {
         await rename(tmp, dir).catch(async e => { if (had) await rename(old, dir); throw e })
       } finally { await Promise.all([tmp, old].map(d => rm(d, { recursive: true, force: true }).catch(() => {}))) }
     }
-    this.#kept[id] = { on: true, granted, from }; this.#revs.set(id, (this.#revs.get(id) ?? 1) + 1); this.#problems.delete(id); this.#updates.delete(id)
+    this.#kept[id] = { on, granted, from }; this.#revs.set(id, (this.#revs.get(id) ?? 1) + 1); this.#problems.delete(id); this.#updates.delete(id)
     await this.#save(); await this.refresh()
   }
   async turn(id: unknown, on: boolean) { const p = this.find(id); this.#kept[p.id].on = on; if (on) { this.#problems.delete(p.id); this.#revs.set(p.id, p.rev + 1) } await this.#save(); await this.refresh() }
@@ -161,10 +164,10 @@ export class Plugins {
   async update(id: unknown) {
     const p = this.find(id); if (p.from.kind !== 'github') throw new EditError('Only plugins from GitHub can be updated this way.')
     const s = await this.stage({ link: p.from.url }); if (s.manifest.id !== p.id) throw new EditError('There is a different plugin at that link now, so it was not updated.')
-    const { granted } = this.#kept[p.id], more = ungranted(s.manifest, granted), { files } = this.#staged.get(s.token)!
+    const { granted, on } = this.#kept[p.id], more = ungranted(s.manifest, granted), { files } = this.#staged.get(s.token)!
     // More access than before is asked about first.
     if (more.length) return { ask: { ...s, asks: more } }
-    this.#staged.delete(s.token); await this.#install(files, s, granted); return { done: s.manifest.version }
+    this.#staged.delete(s.token); await this.#install(files, s, granted, on); return { done: s.manifest.version }
   }
 
   /** Runs something in a plugin's own code, wherever that is. */
@@ -177,7 +180,7 @@ export class Plugins {
     try {
       if ((x ? placeOf(m, x) : m.background ? 'background' : 'script') === 'script') return await this.#editor.window(p.id, kind, name, input)
       let b = this.#running.get(p.id)
-      if (!b || b.over) this.#running.set(p.id, b = new Background(p.id, p.rev, path.resolve(this.folder(p.id), m.background!), (what, args) => this.ask(p.id, what, args, true), e => void this.problem(p.id, e, false)))
+      if (!b || b.over) this.#running.set(p.id, b = new Background(p.id, p.rev, path.resolve(this.folder(p.id), m.background!), (what, args) => this.ask(p.id, what, args, true), e => void this.problem(p.id, e, false).catch(() => {})))
       return await b.call(kind, name, input)
     } catch (e) { throw e instanceof EditError ? e : new EditError(`${m.name}: ${(e as Error).message}`) }
     finally { if (source === 'claude') this.#helping.set(p.id, this.#helping.get(p.id)! - 1) }
@@ -239,7 +242,7 @@ export class Plugins {
   #size() { return (this.#editor.project() as { settings: { width: number; height: number } }).settings }
   #storing: Promise<unknown> = Promise.resolve()
   async #data(id: string) { try { const v = JSON.parse(await readFile(path.join(DATA_DIR, `${id}.json`), 'utf8')); return Object.assign(Object.create(null), v) as Record<string, unknown> } catch { return Object.create(null) as Record<string, unknown> } }
-  close() { for (const b of this.#running.values()) b.stop(); for (const w of this.#watching.values()) w.close() }
+  close() { for (const b of this.#running.values()) b.stop(); for (const { w } of this.#watching.values()) w.close() }
 }
 
 /** The program that runs a plugin's background code. It starts when it is first needed. */
@@ -250,34 +253,39 @@ class Background {
   #count = 0
   #waiting = new Map<number, { ok: (v: unknown) => void; no: (e: Error) => void }>()
   #ready: Promise<void>
+  #give: (e: Error) => void = () => {}
   constructor(id: string, rev: number, file: string, ask: (what: string, args: unknown[]) => Promise<unknown>, problem: (text: string) => void) {
     this.rev = rev
     // It gets the usual surroundings of a program, but none of Cuelight's own, and no keys.
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CUELIGHT|CLAUDE|ANTHROPIC|OPENAI|CODEX|ELEVENLABS)|TOKEN|SECRET|API_?KEY|PASSWORD/i.test(k)))
     const c = this.#child = fork(script('plugin-host'), [], { cwd: path.dirname(file), env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], serialization: 'advanced', windowsHide: true, execArgv: [] })
-    let last = '', begun = false
+    let last = '', begun = false, told = false
     for (const s of [c.stdout!, c.stderr!]) s.on('data', d => { last = (last + d).slice(-1500); console.log(`[${id}] ${String(d).trimEnd()}`) })
     this.#ready = new Promise((ok, no) => {
+      this.#give = no
       c.on('message', (m: { ready?: true; broken?: string; done?: number; ask?: number; what?: string; args?: unknown[]; value?: unknown; error?: string }) => {
         if (m.ready) { begun = true; return ok() }
-        if (m.broken) { problem(m.broken); return no(new Error(m.broken.split('\n')[0])) }
+        if (m.broken) { told = true; problem(m.broken); return no(new Error(m.broken.split('\n')[0])) }
         if (m.done) { const w = this.#waiting.get(m.done); this.#waiting.delete(m.done); if (w) { if (m.error !== undefined) w.no(new Error(m.error)); else w.ok(m.value) } return }
         if (m.ask) void ask(String(m.what), Array.isArray(m.args) ? m.args : []).then(value => this.#say({ answer: m.ask, value }), e => this.#say({ answer: m.ask, error: String(e?.message ?? e) }))
       })
-      const end = (why: string) => { if (this.over) return; this.over = true; const e = new Error(why); no(e); for (const w of this.#waiting.values()) w.no(e); this.#waiting.clear(); if (begun) problem(why) }
+      const end = (why: string) => { if (this.over) return; this.over = true; const e = new Error(why); no(e); for (const w of this.#waiting.values()) w.no(e); this.#waiting.clear(); if (begun && !told) problem(why) }
       c.on('error', e => end(e.message)); c.on('exit', () => end(`Its background program stopped.${last ? ` ${last.trim().split('\n').slice(-3).join(' ')}` : ''}`))
     })
     this.#ready.catch(() => {}); this.#say({ start: file })
+    const late = setTimeout(() => { if (!begun && !this.over) { problem('Its background program did not start.'); this.stop('Its background program did not start.') } }, 60e3); late.unref()
+    void this.#ready.catch(() => {}).then(() => clearTimeout(late))
   }
   #say(m: object) { if (this.#child.connected) try { this.#child.send(m) } catch { /* it has just stopped */ } }
   async call(kind: string, name: string, input: unknown) {
-    await this.#ready; const n = ++this.#count
+    await this.#ready; if (this.over) throw new Error('The plugin was stopped.')
+    const n = ++this.#count
     return new Promise<unknown>((ok, no) => {
       const timer = setTimeout(() => { this.#waiting.delete(n); no(new Error('It took too long to answer.')) }, 30 * 60e3)
       this.#waiting.set(n, { ok: v => { clearTimeout(timer); ok(v) }, no: e => { clearTimeout(timer); no(e) } }); this.#say({ call: n, kind, name, input })
     })
   }
-  stop() { if (this.over) return; this.over = true; for (const w of this.#waiting.values()) w.no(new Error('The plugin was stopped.')); this.#waiting.clear(); const c = this.#child; if (c.connected) c.disconnect(); setTimeout(() => { if (c.exitCode === null) c.kill('SIGKILL') }, 1500).unref() }
+  stop(why = 'The plugin was stopped.') { if (this.over) return; this.over = true; const e = new Error(why); this.#give(e); for (const w of this.#waiting.values()) w.no(e); this.#waiting.clear(); const c = this.#child; if (c.connected) c.disconnect(); setTimeout(() => { if (c.exitCode === null) c.kill('SIGKILL') }, 1500).unref() }
 }
 
 async function download(url: string, most: number, what: string): Promise<Buffer> {
@@ -288,9 +296,9 @@ async function download(url: string, most: number, what: string): Promise<Buffer
 }
 async function gather(body: ReadableStream<Uint8Array>, most: number) { const parts: Uint8Array[] = []; let n = 0; for await (const d of body) { n += d.length; if (n > most) throw new EditError(`That is larger than ${Math.round(most / MB)} MB, which is too large.`); parts.push(d) } return Buffer.concat(parts) }
 
-const own = (host: string) => /^(localhost|127\.|0\.0\.0\.0$|\[?::1?\]?$|.*\.localhost$)/i.test(host)
+const own = (host: string) => /^(localhost|127(\.\d{1,3}){3}|0\.0\.0\.0|\[?::1?\]?|.*\.localhost)$/i.test(host)
 /** An address on this computer or the home network, where a website has no business. */
-const inside = (ip: string) => /^(0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::1?$|f[cd]|fe[89ab]|::ffff:(0|10|127|169\.254|192\.168)\.)/i.test(ip)
+const inside = (ip: string) => /^(0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::1?$|f[cd]|fe[89ab])/i.test(ip.replace(/^::ffff:(?=\d+\.)/i, ''))
 export function allowed(m: Manifest, url: URL) {
   const names = m.access.websites.map(w => w.toLowerCase()), host = url.host.toLowerCase(), name = url.hostname.toLowerCase(), local = own(name)
   if (!names.some(w => w === host || w === name && !url.port || w.startsWith('*.') && name.endsWith(w.slice(1)) && !url.port)) return `This plugin may not use ${host}. Name it under access.websites in plugin.json.`

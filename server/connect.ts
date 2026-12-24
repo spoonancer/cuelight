@@ -57,7 +57,8 @@ export async function connectApp(id: string, entry: Entry | null) {
     let config: Record<string, any>
     try { config = await read(file) } catch { failed.push(file); continue }
     if (!entry && !config[a.key]?.cuelight) continue
-    if (existsSync(file)) await copyFile(file, file + '.before-cuelight')
+    // Only from before Cuelight was added, so adding it again doesn't replace the original.
+    if (existsSync(file) && !config[a.key]?.cuelight) await copyFile(file, file + '.before-cuelight')
     await mkdir(path.dirname(file), { recursive: true })
     const { cuelight: _, ...rest } = config[a.key] ?? {}
     config[a.key] = entry ? { ...rest, cuelight: a.key === 'servers' ? { type: 'stdio', ...entry } : entry } : rest

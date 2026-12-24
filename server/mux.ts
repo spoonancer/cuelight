@@ -17,8 +17,16 @@ export const countFrames = (job: Job) => Math.max(1, Math.round((job.to - job.fr
 /** The same three bands as the preview's filters in web/src/player.ts. */
 const tone = (low: number, mid: number, high: number) => [...(low ? [`bass=g=${low}:f=120:t=s:w=1`] : []), ...(mid ? [`equalizer=f=1000:t=q:w=1:g=${mid}`] : []), ...(high ? [`treble=g=${high}:f=6000:t=s:w=1`] : [])]
 
+type Input = { file: string; seek?: number; length?: number }
+type Mix = { inputs: Input[]; graph: string }
+const opened = (list: Input[]) => list.flatMap(i => [...(i.seek ? ['-ss', i.seek.toFixed(3), '-t', i.length!.toFixed(3)] : []), '-i', i.file])
+/** Files that can be opened part-way without missing the moment. */
+const JUMPS = /\.(mp4|mov|m4v|m4a|mkv|webm|wav)$/i
+/** So many sounds are opened at once. More are mixed in groups first: every open file costs memory, and Windows limits how long a command may be. */
+const GROUP = 48
+
 /** Every sound on the timeline, mixed into one filter graph and then cut to the exported section. */
-async function sound(p: Project, from: number, length: number) {
+async function sound(p: Project, from: number, length: number, tmp: string): Promise<Mix | null> {
   const heard = new Map<string, Span[]>(await Promise.all(spokenFiles(p).map(async (id): Promise<[string, Span[]]> => [id, await voiceIn(assetPath(p, p.assets.find(a => a.id === id)!.file)).catch(() => [])])))
   const spans = heard.size ? speech(p, id => heard.get(id)) : []
   const clips = [
@@ -28,30 +36,47 @@ async function sound(p: Project, from: number, length: number) {
       .flatMap(l => stretches(l, l.trim, l.trim + endOf(p, l) - l.start, 0.25).map((s, i, all) => ({ assetId: l.assetId, start: l.start + s.from - l.trim, offset: s.file, duration: s.to - s.from, volume: l.volume, fadeIn: i ? 0.004 : 0, fadeOut: i < all.length - 1 ? 0.004 : 0, speed: s.speed, low: [] as ReturnType<typeof duckPoints>, bass: 0, mid: 0, treble: 0, clean: 0 }))),
   ].flatMap(c => { const a = p.assets.find(a => a.id === c.assetId); return a && (a.kind === 'audio' || a.hasAudio) && c.duration > 0 && c.start < from + length && c.start + c.duration > from ? [{ c, file: assetPath(p, a.file) }] : [] })
   if (!clips.length) return null
-  const graph = clips.map(({ c }, i) => {
-    const f = [`atrim=start=${c.offset}:duration=${c.duration * c.speed}`, 'asetpts=PTS-STARTPTS']
+  type Clip = typeof clips[number]
+  const open = ({ c, file }: Clip): Input => c.offset > 3 && JUMPS.test(file) ? { file, seek: c.offset - 1, length: c.duration * c.speed + 2 } : { file }
+  const part = (clip: Clip, i: number, zero: number) => {
+    const { c } = clip, f = [`atrim=start=${open(clip).seek ? 1 : c.offset}:duration=${c.duration * c.speed}`, 'asetpts=PTS-STARTPTS']
     for (let s = c.speed; Math.abs(s - 1) > 1e-6;) { const k = Math.min(2, Math.max(0.5, s)); f.push(`atempo=${k}`); s /= k }
     f.push('aresample=48000', 'aformat=channel_layouts=stereo', ...tidied(c.clean), ...tone(c.bass, c.mid, c.treble), `volume=${c.volume}`)
     // Short pieces, so the change in loudness is smooth.
     if (c.low.length) f.push('asetnsamples=n=256:p=0', `volume='${duckFormula(c.low)}':eval=frame`)
     if (c.fadeIn) f.push(`afade=t=in:d=${c.fadeIn}`)
     if (c.fadeOut) f.push(`afade=t=out:st=${Math.max(0, c.duration - c.fadeOut)}:d=${c.fadeOut}`)
-    f.push(`adelay=${Math.round(c.start * 1000)}:all=1`)
-    return `[${i + 1}:a]${f.join(',')}[a${i}]`
-  })
-  graph.push(`${clips.map((_, i) => `[a${i}]`).join('')}amix=inputs=${clips.length}:normalize=0:dropout_transition=0,GAINalimiter=limit=0.97:level=0,apad,atrim=start=${from}:duration=${length},asetpts=PTS-STARTPTS[mix]`)
-  return { files: clips.map(c => c.file), graph: graph.join(';\n') }
+    f.push(`adelay=${Math.round(c.start * 1000) - zero}:all=1`)
+    return `[${i}:a]${f.join(',')}[a${i}]`
+  }
+  const added = (n: number) => `${Array.from({ length: n }, (_, i) => `[a${i}]`).join('')}amix=inputs=${n}:normalize=0:dropout_transition=0`
+  const last = `GAINalimiter=limit=0.97:level=0,apad,atrim=start=${from}:duration=${length},asetpts=PTS-STARTPTS[mix]`
+  if (clips.length <= GROUP) return { inputs: clips.map(open), graph: [...clips.map((c, i) => part(c, i, 0)), `${added(clips.length)},${last}`].join(';\n') }
+  clips.sort((a, b) => a.c.start - b.c.start)
+  const groups = Array.from({ length: Math.ceil(clips.length / GROUP) }, (_, i) => clips.slice(i * GROUP, (i + 1) * GROUP)), made: { file: string; zero: number }[] = []
+  let next = 0
+  await Promise.all(Array.from({ length: 3 }, async () => {
+    while (next < groups.length) {
+      const n = next++, g = groups[n], zero = Math.round(g[0].c.start * 1000), script = path.join(tmp, `part${n}.txt`), file = path.join(tmp, `part${n}.wav`)
+      await writeFile(script, [...g.map((c, i) => part(c, i, zero)), `${added(g.length)}[mix]`].join(';\n'))
+      const r = await run(['-v', 'error', '-y', ...opened(g.map(open)), '-filter_complex_script', script, '-map', '[mix]', '-c:a', 'pcm_f32le', '-rf64', 'auto', file])
+      if (r.code !== 0) throw new Error(`The sound could not be mixed. ${r.stderr.trim().split('\n').slice(-2).join(' ')}`)
+      made[n] = { file, zero }
+    }
+  }))
+  return { inputs: made.map(m => ({ file: m.file })), graph: [...made.map((m, i) => `[${i}:a]adelay=${m.zero}:all=1[a${i}]`), `${added(made.length)},${last}`].join(';\n') }
 }
 /** How loud a mix is, in LUFS. Null when there is next to nothing to hear. */
-export async function loudnessOf(files: string[], graph: string, tmp: string) {
+async function loudnessOf({ inputs, graph }: Mix, tmp: string) {
   const script = path.join(tmp, 'measure.txt'); await writeFile(script, `${graph.replace('GAIN', '')};\n[mix]ebur128=framelog=quiet[out]`)
-  const r = await run(['-nostats', ...files.flatMap(f => ['-i', f]), '-filter_complex_script', script, '-map', '[out]', '-f', 'null', '-']), at = Number([...r.stderr.matchAll(/^\s*I:\s+(-?[\d.]+) LUFS/gm)].at(-1)?.[1])
+  const r = await run(['-nostats', ...opened(inputs), '-filter_complex_script', script, '-map', '[out]', '-f', 'null', '-']), at = Number([...r.stderr.matchAll(/^\s*I:\s+(-?[\d.]+) LUFS/gm)].at(-1)?.[1])
   return r.code === 0 && Number.isFinite(at) && at > -65 ? at : null
 }
 /** A mix brought to the loudness the project asks for. Peaks that would then be too high are held back. */
-async function level(p: Project, mix: { files: string[]; graph: string }, tmp: string) {
-  const goal = p.settings.loudness, now = goal ? await loudnessOf(mix.files, mix.graph.replaceAll(/\[(\d+):a\]/g, (_, n) => `[${Number(n) - 1}:a]`), tmp) : null
-  return mix.graph.replace('GAIN', now === null ? '' : `volume=${Math.min(24, goal - now).toFixed(2)}dB,`)
+async function level(p: Project, mix: Mix, tmp: string) {
+  const goal = p.settings.loudness, now = goal ? await loudnessOf(mix, tmp) : null
+  // The picture comes in first, so every sound moves up one.
+  return mix.graph.replaceAll(/\[(\d+):a\]/g, (_, n) => `[${Number(n) + 1}:a]`).replace('GAIN', now === null ? '' : `volume=${Math.min(24, goal - now).toFixed(2)}dB,`)
 }
 
 /**
@@ -59,8 +84,8 @@ async function level(p: Project, mix: { files: string[]; graph: string }, tmp: s
  * already encoded, and only have to be put in the file.
  */
 export async function fileArgs(job: Job, tmp: string, input: string[], ready = false) {
-  const total = countFrames(job), length = total / job.project.settings.fps, mix = await sound(job.project, job.from, length), args = ['-v', 'error', '-y', ...input]
-  for (const f of mix?.files ?? []) args.push('-i', f)
+  const total = countFrames(job), length = total / job.project.settings.fps, mix = await sound(job.project, job.from, length, tmp), args = ['-v', 'error', '-y', ...input]
+  if (mix) args.push(...opened(mix.inputs))
   if (mix) { const script = path.join(tmp, 'mix.txt'); await writeFile(script, await level(job.project, mix, tmp)); args.push('-filter_complex_script', script, '-map', '0:v', '-map', '[mix]') }
   const matrix = 'scale=out_color_matrix=bt709:out_range=tv'
   if (job.format === 'prores') args.push('-vf', `${matrix},format=${job.transparent ? 'yuva444p10le' : 'yuv422p10le'}`, '-c:v', 'prores_ks', '-profile:v', job.transparent ? '4' : '3', '-vendor', 'apl0', '-c:a', 'pcm_s16le')

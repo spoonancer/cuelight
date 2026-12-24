@@ -180,7 +180,7 @@ async function startExport(o: Record<string, unknown>) {
   const finish = (r: Running, patch: Partial<ExportState>) => {
     if (running !== r) return
     running = null; exporting = { ...exporting, ...patch, seconds: (Date.now() - began) / 1000 }; broadcast(); store.tidy()
-    if (patch.status !== 'done') setTimeout(() => void rm(made.output, { force: true }).catch(() => {}), 500)
+    if (patch.status !== 'done') void scrap(made.output)
     else if (app.reveal) openIt(EXPORTS)
   }
   const step = (r: Running, done: number, total: number) => { if (running === r) { exporting = { ...exporting, done, total, seconds: (Date.now() - began) / 1000 }; broadcast() } }
@@ -204,11 +204,13 @@ async function startExport(o: Record<string, unknown>) {
   }
   broadcast()
 }
-function cancelExport() {
+/** Removes an unfinished video. Whatever was writing it needs a moment to let go of the file. */
+async function scrap(file: string) { for (let n = 0; n < 6; n++) { await new Promise(r => setTimeout(r, 400)); if (await rm(file, { force: true }).then(() => true, () => false) && n) return } }
+async function cancelExport() {
   if (!running) { if (exporting.status === 'running') { exporting = { ...exporting, status: 'cancelled' }; broadcast() } return }
   const r = running, file = exporting.file
   running = null; exporting = { ...exporting, status: 'cancelled' }
-  void r.cancel().then(() => { store.tidy(); setTimeout(() => void rm(file, { force: true }).catch(() => {}), 800) }); broadcast()
+  broadcast(); await r.cancel().catch(() => {}); store.tidy(); await scrap(file)
 }
 
 const frames = (times: number[], width: number) => store.using(() => drawFrames(times, width))
@@ -340,9 +342,9 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, root: string,
   const head: http.OutgoingHttpHeaders = { 'Content-Type': TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream', 'Cache-Control': cache, 'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff' }
   // Frames only ever hold plugins, and those are handed over as text. None of them may load a page, which could carry something out.
   if (path.extname(file) === '.html') head['Content-Security-Policy'] = "frame-src 'none'; object-src 'none'; base-uri 'self'"
-  const m = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/)
+  const asks = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/), m = asks && (asks[1] || asks[2]) ? asks : null
   let start = 0, end = info.size - 1
-  if (m && (m[1] || m[2])) {
+  if (m) {
     start = m[1] ? +m[1] : Math.max(0, info.size - +m[2]); if (m[1] && m[2]) end = Math.min(end, +m[2])
     if (start > end) { res.writeHead(416, { 'Content-Range': `bytes */${info.size}` }); return res.end() }
     head['Content-Range'] = `bytes ${start}-${end}/${info.size}`
@@ -598,7 +600,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       return send(res, 200, {})
     }
     case 'POST /api/export': await startExport(b); return send(res, 200, exporting)
-    case 'POST /api/export/cancel': cancelExport(); return send(res, 200, exporting)
+    case 'POST /api/export/cancel': void cancelExport(); return send(res, 200, exporting)
     case 'POST /api/export/reveal': await exportsReady(); openIt(EXPORTS); return send(res, 200, {})
   }
   send(res, 404, { error: 'Not found' })
@@ -652,7 +654,7 @@ const snapshot = () => JSON.stringify({ ...store.state(), exporting })
 const talk = () => JSON.stringify({ assistant: { ...helper().state, busy: working(), tasks: work.tasks, group: working() ? '' : reply, question: work.question, unfinished: !working() && !!work.request && work.left.length > 0, provider: app.provider, visitors: [...visitors.values()].filter(v => Date.now() - v.at < 75000).sort((a, b) => b.at - a.at) }, chatgpt: { ...gpt.state, messages: [] } })
 let telling = false
 function tell() {
-  if (gpt.connected ? !section('chatgpt') : section('chatgpt') && gpt.state.account === 'out' && !gpt.state.detail) void saveSection({ chatgpt: gpt.connected })
+  if (gpt.connected ? !section('chatgpt') : section('chatgpt') && gpt.state.account === 'out' && !gpt.state.detail) void saveSection({ chatgpt: gpt.connected }).catch(() => {})
   if (telling) return
   telling = true
   setTimeout(() => { telling = false; const s = talk(); for (const c of sockets.clients) if (c.readyState === 1) c.send(s) }, 40)
@@ -716,4 +718,5 @@ for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, quit)
 // The desktop app starts this server, and closing the app must close it too.
 process.on('disconnect', quit)
 setInterval(() => { if ([...visitors.values()].some(v => Date.now() - v.at > 70000 && Date.now() - v.at < 120000)) tell() }, 20000).unref()
-function quit() { halt(); assistant.close(); gpt.close(); local.close(); references.close(); plugins.close(); cancelExport(); void Promise.all([store.close(), settingsSaved()]).finally(() => process.exit(0)) }
+let quits = false
+function quit() { if (quits) return; quits = true; halt(); assistant.close(); gpt.close(); local.close(); references.close(); plugins.close(); void Promise.allSettled([cancelExport(), store.close(), settingsSaved()]).finally(() => process.exit(0)) }

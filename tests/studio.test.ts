@@ -11,6 +11,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { run } from '../server/ffmpeg.ts'
 import { beatsIn } from '../server/listen.ts'
+import { whole, wrap } from '../shared/render.ts'
 import { ROOT } from '../server/paths.ts'
 import { follow } from '../server/track.ts'
 import type { LayerOf, Project } from '../shared/schema.ts'
@@ -103,4 +104,13 @@ test('a video is taken apart into a recipe with its real numbers', () => {
   for (const x of [/0s to 4s, Hook/, /4s to 10s, Proof/, /0\.5s: text "Look at this", top \(50% across, 19% down\), for 2 s\. It comes in with pop over 0\.4 s/, /10% of the short side/, /50% of the width and 50% of the height/, /5s to 2× in 0\.8 s/, /Said: "Hello there"/, /handheld movement of 1/, /#ff0000/, /no sound/, /120 words a minute/]) assert.match(r, x)
   assert.doesNotMatch(r, /Unseen|undefined|NaN|Infinity/); assert.doesNotMatch(recipeOf(newProject('e')), /undefined|NaN|Infinity/)
   assert.equal(missing('').length, PARTS.length); assert.deepEqual(missing(PARTS.map(x => `## ${x}\n${'word '.repeat(20)}`).join('\n')), [])
+})
+test('the beat is found in sounds of any length', async () => {
+  const long = path.join(dir, 'long.wav'), r = await run(['-v', 'error', '-y', '-f', 'lavfi', '-i', "aevalsrc='if(lt(mod(t,0.5),0.03),0.8*sin(2*PI*150*t),0)':s=8000:d=1500", long]); assert.equal(r.code, 0, r.stderr)
+  assert.ok(Math.abs((await beatsIn(long)).tempo - 120) < 2)
+})
+test('an emoji is never cut in half', () => {
+  const ctx = { measureText: (s: string) => ({ width: s.length * 10 }) } as never, broken = (s: string) => /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(s)
+  for (const max of [5, 10, 15, 25, 30, 55]) for (const text of ['🎬🎥🎞️🎬🎥', 'a🎬b🎥c🎞️', 'plain words here', '🎬']) { const out = wrap(ctx, text, max); assert.ok(!out.some(broken), `${max} ${out}`); assert.equal(out.join('').replaceAll(' ', ''), text.replaceAll(' ', '')); assert.ok(out.every(Boolean)) }
+  assert.deepEqual([whole('a🎬b', 2), whole('a🎬b', 3), whole('a🎬b', 9), whole('ab', 0)], ['a', 'a🎬', 'a🎬b', ''])
 })

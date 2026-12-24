@@ -45,3 +45,14 @@ test('older projects open, and sound separated from a video counts as speech', (
   const { voice: _, duck: __, ...old } = project().audio[0] as Record<string, unknown>, p = parseProject({ ...project(), version: 3, audio: [{ ...old, link: 'x' }, { ...old, id: 'z', link: '' }] })
   assert.deepEqual(p.audio.map(c => [c.voice, c.duck]), [[true, 0], [false, 0]])
 })
+test('a video cut into many pieces keeps every piece of its sound in the right place', async () => {
+  const at = path.join(dir, 'many', 'assets'), n = 110; await mkdir(at, { recursive: true })
+  // Every second of the file has its own pitch, so each piece can be recognized.
+  assert.equal((await ff.run(['-v', 'error', '-f', 'lavfi', '-i', `aevalsrc='0.3*sin(2*PI*(300+20*floor(t))*t)':s=48000:d=${n}`, '-c:a', 'aac', path.join(at, 'talk.m4a')])).code, 0)
+  const from = (i: number) => (i * 37) % n, p = applyEdits({ ...newProject('many', 'Many'), assets: [{ id: 'talk', name: 'talk', kind: 'audio' as const, file: 'talk.m4a', duration: n }] }, [{ op: 'set_project', patch: { duration: n / 2 } }, ...Array.from({ length: n }, (_, i) => ({ op: 'add_audio' as const, clip: { id: `c${i}`, assetId: 'talk', start: i / 2, offset: from(i) + 0.2, duration: 0.5 } }))])
+  const out = path.join(dir, 'many.mov'), job = { project: { ...p, settings: { ...p.settings, width: 64, height: 64, fps: 30 as const } }, from: 0, to: n / 2, quality: 64, format: 'prores' as const, transparent: false, encoder: { id: 'libx264', label: '', args: [] }, output: out }
+  const args = await mux.fileArgs(job, dir, ['-f', 'lavfi', '-i', `color=black:s=64x64:r=30:d=${n / 2}`]); assert.ok(args.join(' ').length < 8000)
+  const r = await ff.run(args); assert.equal(r.code, 0, r.stderr)
+  const pcm = (await ff.run(['-v', 'error', '-i', out, '-ac', '1', '-ar', '16000', '-f', 'f32le', '-'])).stdout
+  for (let i = 0; i < n; i++) for (const t of [0.02, 0.28]) { let up = 0; const a = Math.round((i / 2 + t) * 16000), m = 3200; for (let k = 1; k < m; k++) if (pcm.readFloatLE((a + k - 1) * 4) < 0 && pcm.readFloatLE((a + k) * 4) >= 0) up++; assert.ok(Math.abs(up / 0.2 - (300 + 20 * from(i))) <= 10, `piece ${i} at ${t}: ${up / 0.2} instead of ${300 + 20 * from(i)}`) }
+})
