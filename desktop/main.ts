@@ -193,6 +193,8 @@ async function ready() {
   session.defaultSession.setPermissionRequestHandler((wc, permission, ok, d) => {
     const mine = new URL(d.requestingUrl || wc.getURL()).origin === origin()
     if (mine && permission === 'display-capture') return ok(true)
+    // The copy buttons. Writing only: reading what was copied stays off, and so do plugins' frames.
+    if (mine && d.isMainFrame && permission === 'clipboard-sanitized-write') return ok(true)
     if (!mine || permission !== 'media' || ('mediaTypes' in d && d.mediaTypes?.includes('video'))) return ok(permission === 'fullscreen' && mine)
     if (mac) void systemPreferences.askForMediaAccess('microphone').then(ok); else ok(true)
   })
