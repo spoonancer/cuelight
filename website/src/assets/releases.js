@@ -1,12 +1,11 @@
-// The newest versions, read from GitHub in the visitor's browser.
-const API = 'https://api.github.com/repos/spoonancer/cuelight/releases'
+// The newest versions. functions/releases.json.js looks them up on GitHub.
 export const RELEASES = 'https://github.com/spoonancer/cuelight/releases'
 export const LATEST = RELEASES + '/latest'
 
-const get = async url => { const r = await fetch(url, { headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(9000) }); if (!r.ok) throw new Error(String(r.status)); return r.json() }
+const get = async url => { const r = await fetch(url, { signal: AbortSignal.timeout(12000) }); if (!r.ok) throw new Error(String(r.status)); return r.json() }
 const size = n => n >= 1e9 ? (n / 1e9).toFixed(1) + '\u00a0GB' : Math.round(n / 1e6) + '\u00a0MB'
-const file = (r, end) => { const a = r.assets?.find(a => a.name.endsWith(end) && a.browser_download_url.startsWith(RELEASES + '/download/')); return a && { name: a.name, url: a.browser_download_url, size: size(a.size) } }
-const tidy = r => ({ version: String(r.tag_name).replace(/^v/, ''), date: new Date(r.published_at).toLocaleDateString('en-US', { dateStyle: 'medium' }), mac: file(r, '.dmg'), win: file(r, '.exe') })
+const file = f => f && f.url.startsWith(RELEASES + '/download/') ? { url: f.url, size: size(f.size) } : undefined
+const tidy = r => ({ version: r.version, date: new Date(r.date).toLocaleDateString('en-US', { dateStyle: 'medium' }), mac: file(r.mac), win: file(r.win) })
 
 /** Below zero when version a is older than b. A beta comes before the stable version of the same number. */
 export function compare(a, b) {
@@ -16,13 +15,9 @@ export function compare(a, b) {
 }
 
 let asked
-/** { stable, beta }. Each is undefined when GitHub can't be reached, and beta is null when there is none. */
+/** { stable, beta }. Each is undefined when the versions can't be looked up, and beta is null when there is none. */
 export function releases() {
-  asked ??= Promise.allSettled([get(API + '/latest'), get(API + '?per_page=50')]).then(([one, many]) => {
-    if (one.status === 'rejected' || many.status === 'rejected') asked = undefined
-    const betas = many.value?.filter(r => r.prerelease && !r.draft).sort((a, b) => b.published_at.localeCompare(a.published_at))
-    return { stable: one.value && tidy(one.value), beta: betas && (betas[0] ? tidy(betas[0]) : null) }
-  })
+  asked ??= get('/releases.json').then(r => ({ stable: r.stable ? tidy(r.stable) : undefined, beta: r.beta ? tidy(r.beta) : null })).catch(() => { asked = undefined; return {} })
   return asked
 }
 

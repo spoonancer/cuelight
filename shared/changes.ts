@@ -2,6 +2,8 @@
 export type Change = { version: string; date: string; added?: string[]; fixed?: string[]; notes?: string[] }
 
 export const CHANGES: Change[] = [
+  { version: '0.5.0-beta.2', date: '2026-12-23',
+    fixed: ['The beta channel finds updates again when GitHub has been asked too often from your internet connection. It used to tell you to check your connection'] },
   { version: '0.5.0-beta.1', date: '2026-12-23',
     added: ['Plugins: add new visuals, effects, panels, commands and assistant tools by pasting a GitHub link in Settings > Plugins', 'You see what a plugin asks for before you add it, and most run sealed off from your files and the internet', 'Have an AI make a plugin for you: Settings > Plugins has a prompt to copy', 'Five example plugins: Confetti, Charts, Glitch and pixels, YouTube chapters and Newest screenshot', 'Cuelight is now under the GPL-3.0 license'],
     notes: ['The built-in characters are gone. Characters in your projects are kept, hidden, so a plugin can bring them back later', 'Projects you open in this version no longer open in earlier ones'] },

@@ -101,7 +101,7 @@ await put('index.html', (await read('index.html')).replace('{{head}}', () => hea
 await put('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${['/', '/guides/', ...all.map(p => p.url)].map(u => `<url><loc>${CANONICAL}${u}</loc></url>`).join('')}</urlset>\n`)
 await put('robots.txt', `User-agent: *\nAllow: /\nSitemap: ${CANONICAL}/sitemap.xml\n`)
 await put('_headers', `/*
-  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: no-referrer

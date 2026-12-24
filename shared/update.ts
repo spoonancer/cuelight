@@ -10,15 +10,10 @@ export function newer(a: string, b: string) {
   for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] > y[i]
   return false
 }
-/** The newest release, test versions included, that has the list this system needs. Returns its tag. */
-export function newestTag(releases: unknown, list: string) {
-  let best = ''
-  for (const r of Array.isArray(releases) ? releases : []) {
-    const tag = String(r?.tag_name ?? '')
-    if (r?.draft || !tag.startsWith('v') || !VERSION.test(tag.slice(1)) || !Array.isArray(r.assets) || !r.assets.some((a: { name?: unknown }) => a?.name === list)) continue
-    if (!best || newer(tag.slice(1), best.slice(1))) best = tag
-  }
-  return best
+/** The tags of the releases in GitHub's public release feed, test versions included, newest version first. */
+export function tagsIn(feed: string) {
+  const all = [...feed.matchAll(/<entry>\s*<id>[^<]*\/(v[\w.-]{1,40})<\/id>/g)].map(m => m[1]).filter(t => VERSION.test(t.slice(1)))
+  return [...new Set(all)].sort((a, b) => newer(a.slice(1), b.slice(1)) ? -1 : 1)
 }
 
 /** Reads the small list published beside the installers: the version, and each file's name, SHA-512 and size. */

@@ -11,7 +11,7 @@ import test from 'node:test'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { installClaude, installedClaude } from '../server/claude-setup.ts'
-import { newer, newestTag, readFeed } from '../shared/update.ts'
+import { newer, readFeed, tagsIn } from '../shared/update.ts'
 
 test('only a higher plain version counts as newer', () => {
   assert.ok(newer('0.2.0', '0.1.9')); assert.ok(newer('0.1.10', '0.1.9')); assert.ok(newer('1.0.0', '0.99.99'))
@@ -43,10 +43,10 @@ test('a test version is offered the finished one, and nothing older', () => {
   assert.ok(newer('0.3.0', '0.3.0-beta.1')); assert.ok(newer('0.3.1', '0.3.0-beta.1')); assert.ok(!newer('0.2.2', '0.3.0-beta.1')); assert.ok(newer('0.3.0-beta.2', '0.3.0-beta.1')); assert.ok(newer('0.3.0-beta.10', '0.3.0-beta.9')); assert.ok(newer('0.3.0-beta.1', '0.2.2')); assert.ok(!newer('0.3.0-beta.1', '0.3.0')); assert.ok(!newer('0.3.0', '0.3.0'))
 })
 
-test('the newest release is chosen by version, and only if it can be installed here', () => {
-  const r = (tag_name: string, more = {}) => ({ tag_name, draft: false, assets: [{ name: 'latest.yml' }], ...more })
-  assert.equal(newestTag([r('v0.2.2'), r('v0.3.0-beta.9'), r('v0.3.0-beta.10'), r('v0.3.0-beta.11', { draft: true }), r('v0.3.0-beta.12', { assets: [] }), r('../../v9.9.9'), r('v9.9.9-rc.1')], 'latest.yml'), 'v0.3.0-beta.10')
-  assert.equal(newestTag([r('v0.3.0-beta.10'), r('v0.3.0')], 'latest.yml'), 'v0.3.0'); assert.equal(newestTag([r('v1.0.0')], 'latest-mac.yml'), ''); assert.equal(newestTag({ message: 'rate limit' }, 'latest.yml'), '')
+test('releases are read from the public feed, newest version first', () => {
+  const feed = (...tags: string[]) => `<feed><id>tag:github.com,2008:https://github.com/x/y/releases</id>${tags.map(t => `<entry>\n    <id>tag:github.com,2008:Repository/1/${t}</id>\n<title>v9.9.9</title></entry>`).join('')}</feed>`
+  assert.deepEqual(tagsIn(feed('v0.2.2', 'v0.3.0-beta.9', 'v0.3.0-beta.10', 'v9.9.9-rc.1', 'nightly', '../../v9.9.9x', 'v0.2.2')), ['v0.3.0-beta.10', 'v0.3.0-beta.9', 'v0.2.2'])
+  assert.deepEqual(tagsIn(feed('v0.3.0-beta.10', 'v0.3.0')), ['v0.3.0', 'v0.3.0-beta.10']); assert.deepEqual(tagsIn('<html>busy</html>'), [])
 })
 
 test('the update log covers this version, newest first', () => {

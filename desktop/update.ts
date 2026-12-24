@@ -4,26 +4,32 @@ import { mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { app, shell } from 'electron'
 import updater from 'electron-updater'
-import { isBeta, newer, newestTag, readFeed, type Update } from '../shared/update.ts'
+import { isBeta, newer, readFeed, tagsIn, type Update } from '../shared/update.ts'
 
 /**
  * Updates come from the newest finished release on GitHub, or the newest of all for people who want test versions. Windows installs them by itself when Cuelight closes.
  * macOS only lets apps signed with a paid Apple developer certificate do that, so there the new version
  * is downloaded and checked, and the person drags it into Applications.
  */
-const REPO = 'https://github.com/spoonancer/cuelight/releases/', RELEASES = 'https://api.github.com/repos/spoonancer/cuelight/releases?per_page=30'
+const REPO = 'https://github.com/spoonancer/cuelight/releases/', FEED = 'https://github.com/spoonancer/cuelight/releases.atom'
 // Tests may point at a stand-in on this computer, and nowhere else.
 const local = process.env.CUELIGHT_UPDATES
 const test = local && /^http:\/\/127\.0\.0\.1:\d+\/$/.test(local) ? local : ''
 const mac = process.platform === 'darwin'
 let feed = ''
+/** GitHub answered, but not with what was asked for. That isn't the person's connection. */
+class Busy extends Error {}
+const ask = async (url: string, method = 'GET') => { const r = await fetch(url, { method, headers: { 'User-Agent': 'Cuelight' }, signal: AbortSignal.timeout(20000) }); if (!r.ok && r.status !== 404) throw new Busy(`HTTP ${r.status}`); return r }
 async function chooseFeed(betas: boolean) {
   feed = test || `${REPO}latest/download/`
   if (!betas) return
-  const r = await fetch(test ? `${test}releases` : RELEASES, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Cuelight' }, signal: AbortSignal.timeout(20000) })
-  if (!r.ok) throw new Error(`HTTP ${r.status}`)
-  const tag = newestTag(await r.json(), mac ? 'latest-mac.yml' : 'latest.yml')
-  if (tag) feed = test ? `${test}${tag}/` : `${REPO}download/${tag}/`
+  // The feed, and not GitHub's API: that only answers 60 times an hour for everyone who shares an internet address.
+  const r = await ask(test ? `${test}releases.atom` : FEED); if (!r.ok) throw new Busy(`HTTP ${r.status}`)
+  for (const tag of tagsIn(await r.text()).slice(0, 5)) {
+    const from = test ? `${test}${tag}/` : `${REPO}download/${tag}/`
+    // A release that is still being put together, or has nothing for this system, is passed over.
+    if ((await ask(from + (mac ? 'latest-mac.yml' : 'latest.yml'), 'HEAD')).ok) { feed = from; return }
+  }
 }
 
 let tell: (u: Update) => void = () => {}, file = '', hooked = false
@@ -53,7 +59,7 @@ async function look(betas: boolean, back: boolean) {
   if (!app.isPackaged || now.state === 'checking' || now.state === 'loading' || now.state === 'ready') return
   set({ state: 'checking', detail: '', back })
   try { await chooseFeed(betas); await (mac ? onMac(back) : onWindows(back)); if (ready() && isBeta(now.version) && !wantsBetas) forget() }
-  catch (e) { console.error(`Update: ${(e as Error).message}`); set({ state: 'failed', detail: 'Could not get the update. Check your internet connection and try again.' }) }
+  catch (e) { console.error(`Update: ${(e as Error).message}`); set({ state: 'failed', detail: e instanceof Busy ? 'GitHub could not be asked for updates right now. Try again in a few minutes.' : 'Could not get the update. Check your internet connection and try again.' }) }
 }
 
 async function onWindows(back: boolean) {
@@ -73,10 +79,9 @@ async function onWindows(back: boolean) {
 
 const digest = async (f: string) => { const h = createHash('sha512'); for await (const d of createReadStream(f)) h.update(d); return h.digest('base64') }
 async function onMac(back: boolean) {
-  const r = await fetch(feed + 'latest-mac.yml', { signal: AbortSignal.timeout(20000) })
+  const r = await ask(feed + 'latest-mac.yml')
   // Nothing has been published yet.
   if (r.status === 404) return set({ state: 'latest' })
-  if (!r.ok) throw new Error(`HTTP ${r.status}`)
   const { version, files } = readFeed(await r.text()), want = files.find(f => f.name.endsWith(`-${process.arch}.dmg`))
   if (!wanted(version, back)) return set({ state: 'latest' })
   if (!want) throw new Error('This release has no Mac installer.')
