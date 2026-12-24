@@ -3,6 +3,7 @@
 import { releases, compare, fill, RELEASES, LATEST } from './releases.js'
 import { Player, opening, NAMES } from './show.js'
 import { fluid } from './fluid.js'
+import { sign } from './sign.js'
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)]
 function el(tag, props = {}, ...kids) {
@@ -13,7 +14,7 @@ function el(tag, props = {}, ...kids) {
 function icon(name) { const ns = 'http://www.w3.org/2000/svg', s = document.createElementNS(ns, 'svg'), u = document.createElementNS(ns, 'use'); u.setAttribute('href', '#i-' + name); s.setAttribute('aria-hidden', 'true'); s.append(u); return s }
 const outside = { target: '_blank', rel: 'noopener' }
 const desk = $('#desk'), bar = $('#bar'), body = document.body, root = document.documentElement, phone = matchMedia('(max-width: 760px)'), REPO = RELEASES.replace('/releases', '')
-let calm; const setCalm = v => { calm = v; root.dataset.calm = v ? 'on' : 'off' }; setCalm(matchMedia('(prefers-reduced-motion: reduce)').matches)
+let calm, letters; const setCalm = v => { calm = v; root.dataset.calm = v ? 'on' : 'off'; if (body.dataset.state === 'in') letters?.start(v) }; setCalm(matchMedia('(prefers-reduced-motion: reduce)').matches)
 const library = name => $$(`#library [data-folder=${name}] a`).map(a => ({ name: a.textContent, note: a.title, url: a.getAttribute('href') }))
 const guides = library('guides'), topics = library('about')
 
@@ -198,7 +199,7 @@ const APPS = {
   },
 
   settings(w) {
-    const theme = (id, name) => el('label', { class: 'swatch' }, el('input', { type: 'radio', name: 'theme', value: id, checked: id === 'graphite', onchange: () => { root.dataset.theme = id; player?.draw() } }), el('i', { 'data-theme': id }), el('span', {}, name))
+    const theme = (id, name) => el('label', { class: 'swatch' }, el('input', { type: 'radio', name: 'theme', value: id, checked: id === 'graphite', onchange: () => { root.dataset.theme = id; letters?.paint(); player?.draw() } }), el('i', { 'data-theme': id }), el('span', {}, name))
     w.body.append(
       el('fieldset', {}, el('legend', {}, 'Colors'), el('p', {}, 'For everything on this desktop. The app has the same five themes.'), el('div', { class: 'swatches' }, theme('graphite', 'Graphite'), theme('light', 'Light'), theme('midnight', 'Midnight'), theme('forest', 'Forest'), theme('plum', 'Plum'))),
       el('fieldset', {}, el('legend', {}, 'Motion'), el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: calm, onchange: e => setCalm(e.target.checked) }), 'Less motion')),
@@ -225,20 +226,24 @@ function visit(spot) {
   else if (guides.some(g => g.url === `/${spot}/`)) read(`/${spot}/`)
 }
 /* ---------- the start screen ---------- */
+/** The letters on the desktop. Their font has to be there before they can be cut out. */
+const ready = Promise.race([document.fonts.load('700 semi-condensed 100px "Cue Sans"', 'Cuelight'), new Promise(r => setTimeout(r, 2500))]).catch(() => {})
+function cut() { if (letters === undefined) try { letters = sign($('#sign'), 'Cuelight', () => Boolean(front()) && (phone.matches || front().max)) } catch (e) { letters = null; console.warn('Desktop letters:', e) } }
+function stand() { ready.then(() => { cut(); if (body.dataset.state === 'in') letters?.start(calm) }) }
 let liquid, resting; try { liquid = fluid($('#fluid'), $('#title')) } catch (e) { console.warn('Start screen:', e) }
 function pour() { clearTimeout(resting); if (!liquid) return; body.classList.add('liquid'); calm ? liquid.hold() : (liquid.again(), liquid.start()) }
 /** Nobody signs in to anything: this only leaves the start screen. */
 function login(show = true) {
   body.dataset.state = 'in'; body.classList.toggle('at-once', !show); $('#login').inert = true; desk.inert = bar.inert = false; refresh()
   if (show && !calm) { const b = $('#enter').getBoundingClientRect(); liquid?.burst(b.left + b.width / 2, b.top + b.height / 2, 3.2) }
-  clearTimeout(resting); resting = setTimeout(() => liquid?.stop(), show && !calm ? 1000 : 0)
+  stand(); clearTimeout(resting); resting = setTimeout(() => liquid?.stop(), show && !calm ? 1000 : 0)
   if (!show) return
   history.replaceState(null, '', '#desktop'); say('You are on the desktop')
   if (phone.matches) return $('#icons button').focus({ preventScroll: true })
   steps = []; last = snap(); $('.replay', bar).hidden = true; $('#icons button').focus({ preventScroll: true, focusVisible: false })
 }
 function logout() {
-  player?.pause(); body.classList.remove('at-once'); body.dataset.state = 'out'; pour(); $('#login').inert = false; desk.inert = bar.inert = true
+  player?.pause(); body.classList.remove('at-once'); body.dataset.state = 'out'; pour(); setTimeout(() => { if (body.dataset.state === 'out') letters?.stop() }, 700); $('#login').inert = false; desk.inert = bar.inert = true
   for (const w of wins.values()) w.open = w.min = w.max = false; steps = []; last = []; refresh(); $('.replay', bar).hidden = true; if (player) choose(false); history.replaceState(null, '', location.pathname); $('#enter').focus()
 }
 const button = $('#enter'); button.setAttribute('role', 'button'); button.addEventListener('click', e => { e.preventDefault(); login() }); button.addEventListener('keydown', e => { if (e.key === ' ') { e.preventDefault(); login() } })
@@ -247,5 +252,5 @@ if (/Windows/.test(navigator.userAgent)) $('.direct').prepend($('.direct p:last-
 fill($('#login'))
 const start = () => { const s = decodeURIComponent(location.hash.slice(1)); if (s === 'desktop') { if (body.dataset.state !== 'in') login() } else if (s) visit(s) }
 addEventListener('hashchange', start); start()
-if (body.dataset.state === 'out') Promise.race([document.fonts.load('700 semi-condensed 100px "Cue Sans"', 'Cuelight'), new Promise(r => setTimeout(r, 2500))]).catch(() => {}).then(() => { if (body.dataset.state === 'out') pour() })
+if (body.dataset.state === 'out') ready.then(() => { cut(); if (body.dataset.state === 'out') pour() })   // cutting the letters takes a moment, so it is done before anything moves
 new ResizeObserver(() => { for (const w of wins.values()) { fit(w); place(w) } refresh(); last = snap() }).observe(desk)
