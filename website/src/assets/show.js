@@ -58,58 +58,57 @@ const FONT = '"Cue Sans", sans-serif'
 function box(c, x, y, w, h, r, fill) { c.beginPath(); c.roundRect(x, y, Math.max(0, w), Math.max(0, h), r); c.fillStyle = fill; c.fill() }
 function words(c, text, x, y, size, fill, weight = 500, align = 'left') { c.font = `${weight} ${size}px ${FONT}`; c.fillStyle = fill; c.textAlign = align; c.fillText(text, x, y) }
 const LINES = [['> places, please', 500], ['Windows standing by', 1300], ['Mouse standing by', 1600], ['Camera standing by', 1900]]
-const split = (c, a) => { box(c, a.x, a.y + 34, a.w, a.h - 34, [0, 0, 9, 9], '#faf8fb'); box(c, a.x, a.y + 34, a.w * .28, a.h - 34, [0, 0, 0, 9], '#efecf2') }
+const split = (c, a) => { box(c, a.x, a.y + 34, a.w, a.h - 34, [0, 0, 9, 9], '#323236'); box(c, a.x, a.y + 34, a.w * .28, a.h - 34, [0, 0, 0, 9], '#29292c') }
 const INSIDE = {
   terminal(c, a) {
-    box(c, a.x, a.y + 34, a.w, a.h - 34, [0, 0, 9, 9], '#1f1d2e')
-    LINES.forEach(([t, from], i) => { const n = i ? (a.age > from ? t.length : 0) : clamp(Math.floor((a.age - from) / 42), 0, t.length); if (n) words(c, t.slice(0, n), a.x + 28, a.y + 84 + i * 42, 26, i ? '#9fb0dc' : '#ffffff', i ? 450 : 600) })
+    box(c, a.x, a.y + 34, a.w, a.h - 34, [0, 0, 9, 9], '#1b1b1d')
+    LINES.forEach(([t, from], i) => { const n = i ? (a.age > from ? t.length : 0) : clamp(Math.floor((a.age - from) / 42), 0, t.length); if (n) words(c, t.slice(0, n), a.x + 28, a.y + 84 + i * 42, 26, i ? '#b4b4bd' : '#ffffff', i ? 450 : 600) })
     if (a.age % 1000 < 550 && a.age > 1900) box(c, a.x + 28, a.y + 84 + 4 * 42 - 22, 13, 27, 1, '#ffbe55')
   },
   browser(c, a) {
-    box(c, a.x, a.y + 34, a.w, a.h - 34, [0, 0, 9, 9], '#f5f6fb'); box(c, a.x, a.y + 34, a.w, 36, 0, '#ece8f0'); box(c, a.x + 14, a.y + 41, a.w * .62, 22, 11, '#fff')
-    words(c, 'example.com', a.x + 28, a.y + 57, 14, '#4a5680')
-    const x = a.x + 40, w = a.w - 80; words(c, 'Now showing', x, a.y + 134, Math.min(46, a.w * .066), '#1c2850', 700)
-    for (let i = 0; i < 3; i++) box(c, x, a.y + 160 + i * 22, w * [.55, .5, .32][i], 9, 4, '#bfc8df')
+    box(c, a.x, a.y + 34, a.w, a.h - 34, [0, 0, 9, 9], '#f4f4f6'); box(c, a.x, a.y + 34, a.w, 36, 0, '#e2e2e6'); box(c, a.x + 14, a.y + 41, a.w * .62, 22, 11, '#fff')
+    words(c, 'example.com', a.x + 28, a.y + 57, 14, '#5e5e66')
+    const x = a.x + 40, w = a.w - 80; words(c, 'Now showing', x, a.y + 134, Math.min(46, a.w * .066), '#232326', 700)
+    for (let i = 0; i < 3; i++) box(c, x, a.y + 160 + i * 22, w * [.55, .5, .32][i], 9, 4, '#c6c6cd')
     box(c, x, a.y + 240, 130, 38, 7, '#ffbe55'); words(c, 'Open', x + 65, a.y + 265, 17, '#1d1503', 650, 'center')
-    if (a.h > 380) for (let i = 0; i < 3; i++) box(c, x + i * (w / 3 + 4), a.y + 306, w / 3 - 12, a.h - 334, 5, ['#8fa4d8', '#b99bcf', '#e8b08c'][i])
+    if (a.h > 380) for (let i = 0; i < 3; i++) box(c, x + i * (w / 3 + 4), a.y + 306, w / 3 - 12, a.h - 334, 5, ['#9fa0ab', '#c4c5ce', '#ffd48c'][i])
   },
   files(c, a) {
-    split(c, a); for (let i = 0; i < 5 && 60 + i * 30 < a.h; i++) box(c, a.x + 16, a.y + 58 + i * 28, a.w * .17, 8, 4, i ? '#c3bccd' : '#ffbe55')
-    for (let i = 0; i < Math.min(6, Math.floor((a.h - 60) / 56)); i++) { const x = a.x + a.w * .28 + 20, y = a.y + 54 + i * 56; box(c, x, y + 4, 34, 26, 3, '#ffbe55'); box(c, x, y, 16, 8, 2, '#ffbe55'); box(c, x + 50, y + 4, a.w * .3, 9, 4, '#4a4557'); box(c, x + 50, y + 20, a.w * .42, 7, 3, '#c3bccd') }
+    split(c, a); for (let i = 0; i < 5 && 60 + i * 30 < a.h; i++) box(c, a.x + 16, a.y + 58 + i * 28, a.w * .17, 8, 4, i ? '#6d6d76' : '#ffbe55')
+    for (let i = 0; i < Math.min(6, Math.floor((a.h - 60) / 56)); i++) { const x = a.x + a.w * .28 + 20, y = a.y + 54 + i * 56; box(c, x, y + 4, 34, 26, 3, '#ffbe55'); box(c, x, y, 16, 8, 2, '#ffbe55'); box(c, x + 50, y + 4, a.w * .3, 9, 4, '#d6d6dc'); box(c, x + 50, y + 20, a.w * .42, 7, 3, '#6d6d76') }
   },
   guides(c, a) {
-    split(c, a); for (let i = 0; i < 6 && 70 + i * 28 < a.h; i++) box(c, a.x + 16, a.y + 58 + i * 28, a.w * .19, 8, 4, i ? '#c3bccd' : '#7f76bd')
-    box(c, a.x + a.w * .33, a.y + 62, a.w * .4, 22, 5, '#4a4557'); for (let i = 0; 114 + i * 22 < a.h - 14; i++) box(c, a.x + a.w * .33, a.y + 106 + i * 22, a.w * [.58, .55, .6, .3][i % 4], 8, 4, '#cbc4d4')
+    split(c, a); for (let i = 0; i < 6 && 70 + i * 28 < a.h; i++) box(c, a.x + 16, a.y + 58 + i * 28, a.w * .19, 8, 4, i ? '#6d6d76' : '#ffbe55')
+    box(c, a.x + a.w * .33, a.y + 62, a.w * .4, 22, 5, '#d6d6dc'); for (let i = 0; 114 + i * 22 < a.h - 14; i++) box(c, a.x + a.w * .33, a.y + 106 + i * 22, a.w * [.58, .55, .6, .3][i % 4], 8, 4, '#62626a')
   },
   settings(c, a) {
-    box(c, a.x, a.y + 34, a.w, a.h - 34, [0, 0, 9, 9], '#faf8fb')
-    ;['#2c3f7a', '#4a4a50', '#2f5a48', '#6b3350', '#dfe4f2'].forEach((f, i) => box(c, a.x + 24 + i * (a.w - 40) / 5, a.y + 62, (a.w - 40) / 5 - 12, 54, 6, f)); for (let i = 0; 156 + i * 34 < a.h - 14; i++) box(c, a.x + 24, a.y + 144 + i * 34, a.w * [.6, .45, .52][i % 3], 9, 4, '#cbc4d4')
+    box(c, a.x, a.y + 34, a.w, a.h - 34, [0, 0, 9, 9], '#323236')
+    ;['#2c3f7a', '#4a4a50', '#2f5a48', '#6b3350', '#dfe4f2'].forEach((f, i) => box(c, a.x + 24 + i * (a.w - 40) / 5, a.y + 62, (a.w - 40) / 5 - 12, 54, 6, f)); for (let i = 0; 156 + i * 34 < a.h - 14; i++) box(c, a.x + 24, a.y + 144 + i * 34, a.w * [.6, .45, .52][i % 3], 9, 4, '#62626a')
   },
-  note(c, a) { box(c, a.x, a.y + 34, a.w, a.h - 34, [0, 0, 9, 9], '#eef1fa'); for (let i = 0; 76 + i * 22 < a.h; i++) box(c, a.x + 24, a.y + 60 + i * 22, a.w * [.7, .8, .5, .76][i % 4], 8, 4, '#8b98bd') },
+  note(c, a) { box(c, a.x, a.y + 34, a.w, a.h - 34, [0, 0, 9, 9], '#323236'); for (let i = 0; 76 + i * 22 < a.h; i++) box(c, a.x + 24, a.y + 60 + i * 22, a.w * [.7, .8, .5, .76][i % 4], 8, 4, '#77777f') },
   cuelight(c, a, paint) {
-    box(c, a.x, a.y + 34, a.w, a.h - 34, [0, 0, 9, 9], '#faf8fb'); const h = Math.min((a.w - 28) * 9 / 16, a.h * .6), w = h * 16 / 9, x = a.x + (a.w - w) / 2
+    box(c, a.x, a.y + 34, a.w, a.h - 34, [0, 0, 9, 9], '#323236'); const h = Math.min((a.w - 28) * 9 / 16, a.h * .6), w = h * 16 / 9, x = a.x + (a.w - w) / 2
     c.save(); c.beginPath(); c.rect(x, a.y + 46, w, h); c.clip(); paint(c, x, a.y + 46, w, h); c.restore()
-    box(c, x + w * .2, a.y + 46 + h * .24, w * .4, h * .46, 4, '#10172c'); box(c, x + w * .42, a.y + 46 + h * .38, w * .38, h * .44, 4, '#f4f5fa')
+    box(c, x + w * .2, a.y + 46 + h * .24, w * .4, h * .46, 4, '#1b1b1d'); box(c, x + w * .42, a.y + 46 + h * .38, w * .38, h * .44, 4, '#f4f4f6')
     ;['#a96f3a', '#4d5a88', '#6079be'].forEach((f, i) => { const y = a.y + 64 + h + i * 20; if (y < a.y + a.h - 16) box(c, a.x + 60 + [80, 0, 30][i], y, a.w * [.3, .8, .55][i], 13, 3, f) })
   },
 }
 function windowOn(c, a, front, paint) {
   c.save(); c.globalAlpha = a.alpha ?? 1
-  if (a.app === 'title') { c.fillStyle = 'rgba(38,30,66,.45)'; c.fillRect(-4000, -4000, 12000, 12000); words(c, 'Cue the desktop', a.x + a.w / 2, a.y + a.h * .68, a.h * .72, '#fff', 700, 'center'); c.restore(); return }
+  if (a.app === 'title') { c.fillStyle = 'rgba(12,12,14,.5)'; c.fillRect(-4000, -4000, 12000, 12000); words(c, 'Cue the desktop', a.x + a.w / 2, a.y + a.h * .68, a.h * .72, '#fff', 700, 'center'); c.restore(); return }
   if (a.alpha != null) { const s = .9 + .1 * a.alpha; c.translate(a.x + a.w / 2, a.y + a.h / 2); c.scale(s, s); c.translate(-a.x - a.w / 2, -a.y - a.h / 2) }
-  c.shadowColor = 'rgba(8,12,30,.5)'; c.shadowBlur = 36; c.shadowOffsetY = 12; box(c, a.x, a.y, a.w, a.h, 9, a.app === 'terminal' ? '#34314a' : '#e6e1ea'); c.shadowColor = 'transparent'
+  c.shadowColor = 'rgba(0,0,0,.5)'; c.shadowBlur = 36; c.shadowOffsetY = 12; box(c, a.x, a.y, a.w, a.h, 9, a.app === 'terminal' ? '#3a3a3f' : '#424247'); c.shadowColor = 'transparent'
   c.beginPath(); c.roundRect(a.x, a.y, a.w, a.h, 9); c.clip()
   INSIDE[a.app]?.(c, a, paint)
-  c.beginPath(); c.arc(a.x + 19, a.y + 17, 5, 0, 7); c.fillStyle = front ? '#f3a53f' : '#a9a1b5'; c.fill(); words(c, NAMES[a.app], a.x + 34, a.y + 22, 15, a.app === 'terminal' ? '#e9e5f2' : front ? '#2a2733' : '#7c7588', 600)
-  c.strokeStyle = '#8d859b'; c.lineWidth = 1.6; const x = a.x + a.w - 20, y = a.y + 17; c.beginPath(); c.moveTo(x - 4, y - 4); c.lineTo(x + 4, y + 4); c.moveTo(x + 4, y - 4); c.lineTo(x - 4, y + 4); c.stroke(); c.restore()
+  c.beginPath(); c.arc(a.x + 19, a.y + 17, 5, 0, 7); c.fillStyle = front ? '#f3a53f' : '#77777f'; c.fill(); words(c, NAMES[a.app], a.x + 34, a.y + 22, 15, a.app === 'terminal' ? '#e9e9ee' : front ? '#f1f1f4' : '#a3a3ac', 600)
+  c.strokeStyle = '#a3a3ac'; c.lineWidth = 1.6; const x = a.x + a.w - 20, y = a.y + 17; c.beginPath(); c.moveTo(x - 4, y - 4); c.lineTo(x + 4, y + 4); c.moveTo(x + 4, y - 4); c.lineTo(x - 4, y + 4); c.stroke(); c.restore()
 }
 const ARROW = [[0, 0], [0, 19], [4.6, 14.8], [7.6, 21.6], [10.6, 20.3], [7.7, 13.6], [14, 13.6]]
 
 /** The player: a canvas, a play button, and a timeline whose playhead can be dragged. */
 export class Player {
   constructor({ canvas, button, clock, seek, tracks, timeline }) {
-    Object.assign(this, { canvas, button, clock, seek, tracks, timeline, time: 0, playing: false, follow: true, wall: new Image() })
-    this.wall.onload = () => this.draw(); this.wall.src = getComputedStyle(document.querySelector('.set')).backgroundImage.match(/url\("(.+?)"\)/)?.[1] ?? ''
+    Object.assign(this, { canvas, button, clock, seek, tracks, timeline, time: 0, playing: false, follow: true })
     button.addEventListener('click', () => this.playing ? this.pause() : this.play())
     seek.addEventListener('input', () => { this.pause(); this.time = Number(seek.value); this.draw() })
     new ResizeObserver(() => this.draw()).observe(canvas); document.fonts?.ready.then(() => this.draw())
@@ -138,13 +137,13 @@ export class Player {
     this.clock.textContent = `${stamp(this.time)} of ${stamp(show.length)}`; this.seek.value = this.time; this.seek.setAttribute('aria-valuetext', stamp(this.time)); this.timeline.style.setProperty('--at', show.length ? this.time / show.length : 0)
     const d = Math.min(2, devicePixelRatio || 1), W = Math.round(canvas.clientWidth * d), H = Math.round(canvas.clientHeight * d); if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H }
     const c = canvas.getContext('2d'), css = getComputedStyle(document.documentElement), sky = ['--sky-1', '--sky-2', '--sky-3'].map(v => css.getPropertyValue(v).trim())
-    const paint = (c, x, y, w, h) => { const i = this.wall; if (i.complete && i.naturalWidth) { const k = Math.max(w / i.naturalWidth, h / i.naturalHeight), sw = w / k, sh = h / k; c.drawImage(i, (i.naturalWidth - sw) / 2, (i.naturalHeight - sh) / 2, sw, sh, x, y, w, h); return } const g = c.createLinearGradient(x, y, x + w * .3, y + h); g.addColorStop(0, sky[0]); g.addColorStop(.55, sky[1]); g.addColorStop(1, sky[2]); c.fillStyle = g; c.fillRect(x, y, w, h) }
+    const paint = (c, x, y, w, h) => { const g = c.createLinearGradient(x, y, x + w * .3, y + h); g.addColorStop(0, sky[0]); g.addColorStop(.5, sky[1]); g.addColorStop(1, sky[2]); c.fillStyle = g; c.fillRect(x, y, w, h) }
     const f = at(show, this.time), z = this.follow ? f.view.z : 1, s = Math.min(W / show.w, H / show.h) * z, half = { x: W / 2 / s, y: H / 2 / s }
     const aim = (v, half, full) => half * 2 >= full ? full / 2 : clamp(v, half, full - half), x = aim(f.view.x, half.x, show.w), y = aim(f.view.y, half.y, show.h)
     const fw = Math.max(show.w, W / (s / z)), fh = Math.max(show.h, H / (s / z)); c.setTransform(s, 0, 0, s, W / 2 - x * s, H / 2 - y * s); paint(c, (show.w - fw) / 2, (show.h - fh) / 2, fw, fh)
     f.wins.forEach((a, i) => windowOn(c, a, i === f.wins.length - 1, paint))
     const m = f.mouse, k = show.w / 1600 * 1.7 * (m.down ? .88 : 1); if (m.down) { c.beginPath(); c.arc(m.x, m.y, 20 * k, 0, 7); c.fillStyle = 'rgba(255,190,85,.35)'; c.fill() }
-    c.save(); c.translate(m.x, m.y); c.scale(k, k); c.beginPath(); ARROW.forEach(([a, b], i) => i ? c.lineTo(a, b) : c.moveTo(a, b)); c.closePath(); c.lineJoin = 'round'; c.lineWidth = 3; c.strokeStyle = '#fff'; c.stroke(); c.fillStyle = '#18223f'; c.fill(); c.restore()
+    c.save(); c.translate(m.x, m.y); c.scale(k, k); c.beginPath(); ARROW.forEach(([a, b], i) => i ? c.lineTo(a, b) : c.moveTo(a, b)); c.closePath(); c.lineJoin = 'round'; c.lineWidth = 3; c.strokeStyle = '#fff'; c.stroke(); c.fillStyle = '#232326'; c.fill(); c.restore()
   }
 }
 

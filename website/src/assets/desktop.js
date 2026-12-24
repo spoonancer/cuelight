@@ -2,6 +2,7 @@
 // Everything is kept in memory and is gone when the page closes.
 import { releases, compare, fill, RELEASES, LATEST } from './releases.js'
 import { Player, opening, NAMES } from './show.js'
+import { fluid } from './fluid.js'
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)]
 function el(tag, props = {}, ...kids) {
@@ -197,9 +198,9 @@ const APPS = {
   },
 
   settings(w) {
-    const theme = (id, name) => el('label', { class: 'swatch' }, el('input', { type: 'radio', name: 'theme', value: id, checked: id === 'light', onchange: () => { root.dataset.theme = id; player?.draw() } }), el('i', { 'data-theme': id }), el('span', {}, name))
+    const theme = (id, name) => el('label', { class: 'swatch' }, el('input', { type: 'radio', name: 'theme', value: id, checked: id === 'graphite', onchange: () => { root.dataset.theme = id; player?.draw() } }), el('i', { 'data-theme': id }), el('span', {}, name))
     w.body.append(
-      el('fieldset', {}, el('legend', {}, 'Colors'), el('p', {}, 'For windows and the dock. The app has the same five themes.'), el('div', { class: 'swatches' }, theme('light', 'Light'), theme('midnight', 'Midnight'), theme('graphite', 'Graphite'), theme('forest', 'Forest'), theme('plum', 'Plum'))),
+      el('fieldset', {}, el('legend', {}, 'Colors'), el('p', {}, 'For everything on this desktop. The app has the same five themes.'), el('div', { class: 'swatches' }, theme('graphite', 'Graphite'), theme('light', 'Light'), theme('midnight', 'Midnight'), theme('forest', 'Forest'), theme('plum', 'Plum'))),
       el('fieldset', {}, el('legend', {}, 'Motion'), el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: calm, onchange: e => setCalm(e.target.checked) }), 'Less motion')),
       el('div', { class: 'keys' }, el('h2', {}, 'Windows without a mouse'), el('p', {}, el('kbd', {}, 'F6'), ' goes to the next window. With its name selected, the arrow keys move it, and ', el('kbd', {}, 'Shift'), ' with the arrow keys resizes it.')),
       el('p', { class: 'hint' }, 'Nothing here is saved. It all goes back to normal when you reload the page.'))
@@ -223,18 +224,21 @@ function visit(spot) {
   else if (spot === 'about') browse('/about/')
   else if (guides.some(g => g.url === `/${spot}/`)) read(`/${spot}/`)
 }
-/** Nobody signs in to anything: this only opens the curtain. */
+/* ---------- the start screen ---------- */
+let liquid, resting; try { liquid = fluid($('#fluid'), $('#title')) } catch (e) { console.warn('Start screen:', e) }
+function pour() { clearTimeout(resting); if (!liquid) return; body.classList.add('liquid'); calm ? liquid.hold() : (liquid.again(), liquid.start()) }
+/** Nobody signs in to anything: this only leaves the start screen. */
 function login(show = true) {
   body.dataset.state = 'in'; body.classList.toggle('at-once', !show); $('#login').inert = true; desk.inert = bar.inert = false; refresh()
-  const back = () => { if (body.dataset.state === 'in') body.classList.add('set-back') }
-  if (calm || !show) back(); else { $('.curtain .left').addEventListener('transitionend', back, { once: true }); $('.set').animate([{ transform: 'scale(1.07)' }, { transform: 'none' }], { duration: 2400, easing: 'cubic-bezier(.2,.7,.2,1)' }) }
+  if (show && !calm) { const b = $('#enter').getBoundingClientRect(); liquid?.burst(b.left + b.width / 2, b.top + b.height / 2, 3.2) }
+  clearTimeout(resting); resting = setTimeout(() => liquid?.stop(), show && !calm ? 1000 : 0)
   if (!show) return
   history.replaceState(null, '', '#desktop'); say('You are on the desktop')
   if (phone.matches) return $('#icons button').focus({ preventScroll: true })
   steps = []; last = snap(); $('.replay', bar).hidden = true; $('#icons button').focus({ preventScroll: true, focusVisible: false })
 }
 function logout() {
-  player?.pause(); body.classList.remove('set-back', 'at-once'); body.dataset.state = 'out'; $('#login').inert = false; desk.inert = bar.inert = true
+  player?.pause(); body.classList.remove('at-once'); body.dataset.state = 'out'; pour(); $('#login').inert = false; desk.inert = bar.inert = true
   for (const w of wins.values()) w.open = w.min = w.max = false; steps = []; last = []; refresh(); $('.replay', bar).hidden = true; if (player) choose(false); history.replaceState(null, '', location.pathname); $('#enter').focus()
 }
 const button = $('#enter'); button.setAttribute('role', 'button'); button.addEventListener('click', e => { e.preventDefault(); login() }); button.addEventListener('keydown', e => { if (e.key === ' ') { e.preventDefault(); login() } })
@@ -243,4 +247,5 @@ if (/Windows/.test(navigator.userAgent)) $('.direct').prepend($('.direct p:last-
 fill($('#login'))
 const start = () => { const s = decodeURIComponent(location.hash.slice(1)); if (s === 'desktop') { if (body.dataset.state !== 'in') login() } else if (s) visit(s) }
 addEventListener('hashchange', start); start()
+if (body.dataset.state === 'out') Promise.race([document.fonts.load('700 semi-condensed 100px "Cue Sans"', 'Cuelight'), new Promise(r => setTimeout(r, 2500))]).catch(() => {}).then(() => { if (body.dataset.state === 'out') pour() })
 new ResizeObserver(() => { for (const w of wins.values()) { fit(w); place(w) } refresh(); last = snap() }).observe(desk)

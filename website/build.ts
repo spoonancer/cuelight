@@ -63,7 +63,7 @@ ${url ? `<link rel="canonical" href="${CANONICAL}${url}">
 <meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${CANONICAL}${url}"><meta property="og:image" content="${CANONICAL}/share.jpg">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">` : '<meta name="robots" content="noindex">'}
-<meta name="theme-color" content="#3b3560">
+<meta name="theme-color" content="#19191b">
 <link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/icon.png">
 <link rel="preload" href="${ASSETS}/sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${ASSETS}/site.css">`
